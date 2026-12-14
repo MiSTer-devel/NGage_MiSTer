@@ -99,58 +99,10 @@ but the core has no radio.
 
 - [**alanswx**](https://github.com/MiSTer-devel/EXL100_MiSTer/commits?author=alanswx)
   for assistance with core development.
-- **Revanth Kamaraj** for [ZAP](https://github.com/krevanth/ZAP), the source
-  of the [CPU's caches, MMU, register file and writeback stage](rtl/cpu/NOTICE).
-- **Alexey Melnikov (Sorgelig)** for the [MiSTer framework](sys/) and the
-  [SDRAM controller](rtl/mem/sdram.sv) based on **Mike Field**'s design.
-- **zg** for [FixQD](web/fixqd/), which stops the QD's background card scans.
-- **plasticbugs** for [tracing Glimmerati's freeze](https://github.com/plasticbugs/n-gage/releases/tag/v1.4.0)
-  to the [way the CPU saves the stack pointer](sim/cpu/tests/stm_base.S).
-- **nortido** for showing how the original N-Gage handles
-  [vibration commands](https://github.com/nortido/NGage-MiSTer/blob/main/hps/guest/nos_isi.c).
-- **TheJesusFish** for the Atari Lynx profile and **cajunpanda** for
-  [rtink](https://github.com/cajunpanda/retrotink-skill). We used both
-  to make the [RetroTINK 4K profile](docs/RETROTINK4K.md).
-
-### Firmware and game cards
-
-- **g3gg0** for [TriX](https://github.com/g3gg0/TriX) and **Florin9doi**
-  for [romdump](https://github.com/Florin9doi/romdump), the references
-  for our [Nokia flash reader](tools/fls2bin.py).
-- **mroussev** for the QD 4.60 ROM dump we used to check the flash images.
-- The [**EKA2L1 team**](https://github.com/EKA2L1/EKA2L1) for the Symbian 6
-  system call names in the [trace analyzer](model/tools/excstat.py).
-- **Natalia Portillo** and the [**Aaru team**](https://github.com/aaru-dps/Aaru)
-  for the card image format that preserves the original card ID.
-- **Igor Pavlov** for 7-Zip, **Alexander Roshal** for the original unRAR
-  code and **Alexandru Ciuca** for the browser port,
-  [7z-wasm](https://github.com/use-strict/7z-wasm).
-
-### MiSTer framework
-
-| Contributors | Work |
-| --- | --- |
-| Till Harbaum and Sorgelig | [HPS I/O](sys/hps_io.sv), [SD card interface](sys/sd_card.sv) and [scan doubler](sys/scandoubler.v) |
-| Grabulosaure and TEMLIB | [Video cropping](sys/video_freak.sv) and the [Avalon scaler](sys/ascal.vhd) |
-| Ludvig Strigeus and Sorgelig | [HQ2x](sys/hq2x.sv) |
-| Mike Simone | [Luma and chroma output](sys/yc_out.sv) |
-| Ultra-Embedded | [S/PDIF transmitter](sys/spdif.v) |
-| Kitrinx and Sorgelig | [MT32-pi interface](sys/mt32pi.sv) |
-| bellwood420 | [SDRAM reset handling](sys/f2sdram_safe_terminator.sv) |
-| Jeff Wiencrot and Sorgelig | [Build timestamp](sys/build_id.tcl) |
-
-### Development and testing
-
-- **Julian Smolka** for the [ARM and Thumb tests](https://github.com/jsmolka/gba-tests)
-  in the [CPU test suite](sim/cpu/ext/gba-tests/NOTICE).
-- **Zachary Snow** for [sv2v](https://github.com/zachjs/sv2v), which converts
-  the CPU to Verilog for Quartus, and **Tom Hawkins** for its original parser.
-- **Fabrice Bellard** and the **QEMU team** for the emulator that runs the
-  [phone model](docs/BUILDING.md#qemu-reference-model).
-- **Wilson Snyder** and the **Verilator team** for the simulator we use
-  to [test the RTL](docs/BUILDING.md#tests).
-- **Nguyen Anh Quynh** and **Dang Hoang Vu** for [Unicorn](https://github.com/unicorn-engine/unicorn),
-  used to check the [CPU benchmarks](sim/cpu/payload-bench/).
+- **Revanth Kamaraj** for [ZAP](https://github.com/krevanth/ZAP), the basis
+  of the [ARM925T's caches and MMU](rtl/cpu/NOTICE).
+- **Sorgelig** for the [MiSTer framework](sys/) and [SDRAM controller](rtl/mem/sdram.sv).
+- **zg** for [FixQD](web/fixqd/).
 
 AI tools assisted with firmware analysis, flash descrambling and Verilog development.
 
