@@ -1,4 +1,4 @@
-# Nokia N-Gage for MiSTer
+# [Nokia N-Gage](https://en.wikipedia.org/wiki/N-Gage) for MiSTer
 
 The core runs N-Gage games and Symbian OS 6.1 applications using
 Nokia's original firmware.
@@ -30,7 +30,7 @@ Nokia's original firmware.
 
 ## Setup
 
-1. Drop the ZIP into the [firmware unpacker](https://ngage-mister.vercel.app/).
+1. Drop the firmware ZIP into the [firmware unpacker](https://ngage-mister.vercel.app/).
    Save `boot0.rom` and `boot1.rom` in `games/NGage/`.
 2. Click **Create C: and settings**. Extract `boot0.vhd` and `boot1.vhd`
    from `NGage-drives.zip` into the same folder.
