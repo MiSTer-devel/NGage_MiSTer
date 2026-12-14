@@ -1,20 +1,13 @@
 #!/bin/zsh
-# Build QDBench.app: the payload bench's kernels (sim/cpu/payload-bench) as a
-# program for a real N-Gage QD and for the core. Needs arm-none-eabi-gcc and a
-# Python with Unicorn and Pillow (PYTHON=..., default python3).
+# Build QDBench for the N-Gage QD and MiSTer.
 #
 #   tools/phonebench/build.sh --rom core.bin --spmark-dir DIR --fixtures DIR
 #
-# The three inputs are the bench's own (its README says what they are). The
-# outputs, build/phonebench/QDBench.app and QDBenchQ.app (a short first try:
-# about a minute and a half), hold the parts of those files that the
-# kernels run: they are for the builder's own phone, not for passing on.
-#
-# Use: copy it to System/Apps/QDBench/QDBench.app on a game card, start
-# "QDBench" from the phone's menu and leave the phone alone until the menu is
-# back (about six minutes; the screen stays white). The figures are in
-# System/Apps/QDBench/result.txt on the card; tools/phonebench/report.py
-# prints one or more such files side by side.
+# Requires arm-none-eabi-gcc and Python with Unicorn and Pillow (PYTHON
+# defaults to python3). See sim/cpu/payload-bench/README.md for inputs.
+# Both apps in build/phonebench/ embed code from your dumps. Keep them
+# for personal use. QDBenchQ runs the shorter, single-pass test.
+# See docs/PROGRESS-LOG.md for card paths, runtime and result analysis.
 set -euo pipefail
 here=${0:A:h}
 probe=$here/../phoneprobe
@@ -27,7 +20,7 @@ arm-none-eabi-gcc $flags -c $probe/kernels.S -o $out/kernels.o
 arm-none-eabi-gcc $flags -c $probe/entry.S -o $out/entry.o
 arm-none-eabi-gcc $flags -c $here/tramp.S -o $out/tramp.o
 arm-none-eabi-gcc $flags -I$here -c $out/cases.c -o $out/cases.o
-# QDBench: eight seconds a kernel, two passes. QDBenchQ: two seconds, one pass (a first try).
+# QDBench runs two eight-second passes per kernel. QDBenchQ runs one two-second pass.
 for app uid def in QDBench 0x0A51D0C0 "" QDBenchQ 0x0A51D0C1 "-DTARGET=128u -DPASSES=1u"; do
     arm-none-eabi-gcc $flags -DAPPNAME=\"$app\" ${=def} -c $here/bench.c -o $out/$app.o
     arm-none-eabi-gcc $flags -nostdlib -Wl,-T,$probe/link.ld -Wl,--emit-relocs -Wl,--no-warn-rwx-segments \

@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Every failing endpoint of a tree's fits, grouped by register family.
+"""Group failing endpoints by register family across Quartus fits.
 
     tools/fit_endpoints.py [--by to|from|pair] [--top N] [--corner 100c|40c] [--seeds a,b] NAME...
 
-Reads build/sweeps/t-NAME-sSEED/timing-detail/endpoints-*.tsv
-(tools/timing_detail.tcl through tools/fit_remote.sh). A group is the end
-register's family (or the start's, or the pair): the name without indexes,
-duplicates and retiming suffixes. Per group, summed over the fits: failing
-endpoints, their slack summed, the worst slack, and the means of the logic
-levels, cell delay and wire delay of the endpoints' worst paths. A wide
-register or a RAM's many address registers count once a bit.
+Read build/sweeps/t-NAME-sSEED/timing-detail/endpoints-*.tsv.
+Family names omit indexes, duplicate and retiming suffixes. Each bit
+counts separately. The report lists endpoint counts, total and worst
+slack, and mean logic depth, cell delay and wire delay on the worst
+path to each endpoint.
 """
 import sys, re, collections
 from pathlib import Path

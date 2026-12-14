@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-"""Read QDBench's result.txt: processor clocks a window, one file or several side by side.
+"""Compare QDBench results in processor clocks per window.
 
-usage: report.py RESULT.txt [OTHER.txt ...]
+    report.py RESULT.txt [OTHER.txt ...]
 
-A kernel's line is  k NAME PASS : ok WINDOWS UNITS TICKS TICKS-OF-NOTHING
-(bench.c): WINDOWS windows took TICKS ticks, the same calls with nothing
-behind them TICKS-OF-NOTHING. The difference is the kernel's own time. Of
-two passes the faster reading counts (other threads only add time).
-
-The clock comes from the file itself, as in QDProbe's report: the loop with
-eight adds against the loop with none takes eight clocks more a turn. So a
-phone and a core compare in clocks of their own, and what the system's
-interrupts take of the time is in both sides of that division.
+Subtract the empty call time from each kernel measurement and take
+the faster pass. Estimate each device's clock rate from the difference
+between the eight-add and empty loops in its own log.
 """
 import sys
 

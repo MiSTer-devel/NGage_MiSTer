@@ -1,88 +1,32 @@
 #!/usr/bin/env python3
-"""Make N-Gage game-card images from a card dump or a game folder, for the
-reference model and for the MiSTer core.
+"""Build a game card for MiSTer and QEMU.
 
-Input, one of:
-  aaru    an Aaru dump of the card (.aaruf, or the .zip it came in): sectors
-          plus the card's CID, CSD and OCR as Aaru read them
-  raw     a raw sector image (.img) with --cid and --csd given as hex
-  folder  a game folder (the card's root, which holds System/Apps/...), or an
-          archive of one (.rar, .7z, a .zip without an .aaruf; anything unar
-          reads with --folder), as cracked games are passed around
+  python3 -I tools/mkcard.py game.aaruf OUT
+  python3 -I tools/mkcard.py --cid HEX --csd HEX game.img OUT
+  python3 -I tools/mkcard.py --folder game.zip OUT
 
-Output, for OUT (e.g. model/.out/cards/sonicn):
-  OUT.img, OUT.img.cid, OUT.img.csd
-        the model's card (NGAGE_MMC=OUT.img): the sectors, and CID and CSD as
-        32 hex digits each, card order, byte 15 = CRC7 << 1 | 1 (the form
-        model/hw/ngage_mmc.c reads)
-  OUT.mmc
-        the core's card image (OSD "Mount MMC card"): the sectors followed by
-        the 512-byte sidecar that rtl/board/mmc_card.sv reads from the last
-        block of the image:
-          0   "NGAGEMMC"
-          8   version, 1
-          16  CID, 16 bytes, card order (the core recomputes byte 15)
-          32  CSD, the same
-          48  OCR, 4 bytes, most significant first
+Use OUT.mmc with MiSTer. For QEMU set NGAGE_MMC=OUT.img and keep
+OUT.img.cid and OUT.img.csd alongside it. Each sidecar contains 32 hex
+digits in card order. Some games check the original card ID.
 
-aaru and raw: the CID and CSD are the card's own, as copy protection may
-check the CID (research/peripherals/MMC.md section 4). The CRC7 of each
-(x^7 + x^3 + 1 over bytes 0-14) is computed here; Aaru stores the registers
-as Linux reports them, with byte 15 zero. Aaru's OCR is the voltage window
-Linux negotiated, not the card's register, so the OCR written is --ocr
-(default 0x00FF8000, 2.7-3.6 V, the core's and the model's default).
+OUT.mmc contains the image sectors followed by a 512-byte trailer.
+Offsets are in bytes from the start of the trailer.
 
-The Aaru reader covers what these dumps use: AaruFormat 1.x, index INDX,
-data blocks DBLK (raw or LZMA), the user-data deduplication table DDT* and
-the media-tag blocks 55, 56, 57 (MMC CID, CSD, OCR). Every stored block
-CRC64 is checked, and the sectors against the image's own MD5/SHA-1/SHA-256
-(block CKSM) or, without one, the CICM sidecar's content checksums. The dump
-is read as data only; nothing in it is run.
+   0   NGAGEMMC (eight ASCII bytes)
+   8   Version 1
+  16   CID, 16 bytes
+  32   CSD, 16 bytes
+  48   OCR, 4 bytes, most significant byte first
 
-folder: builds a writable card like an ordinary MMC of the time, laid out as
-the retail cards are (MMC.md 3.3): an MBR with one partition at LBA 32 that
-ends on a cylinder boundary (32 sectors a track), and in it FAT12 (16 MB) or
-FAT16 (32, 64, 128 MB) with 4 KB clusters, 1 reserved sector, 2 FATs, 512
-root entries, media 0xF8, OEM "MSWIN4.1", volume serial 0, "NO NAME".
+AaruFormat 1.x dumps (.aaruf or zipped) supply CID and CSD. The tool
+recomputes their CRC7 and uses --ocr for the voltage window. It checks
+block CRC64 values and any available image or CICM sector checksums.
 
-  size   the smallest of 16, 32, 64 and 128 MB that holds the files with
-         --free KB to spare (default 128), or --size. Capacities: 32760,
-         65520, 131040, 262080 blocks (C_SIZE 4094, C_SIZE_MULT 1-4, as the
-         16, 32 and 64 MB retail cards of MID 0x07); heads 2, 4, 8, 16.
-  files  copied with mtools (mmd, mcopy: VFAT long names, so the names keep
-         the folder's case; Symbian's FAT is case-insensitive) with their
-         modification times (folders: the newest file's, so an input always
-         gives the same image), archive attribute only. Left out: Thumbs.db,
-         desktop.ini, .DS_Store, ._* and __MACOSX. Two packaging slips are
-         put right and reported (--as-is keeps the tree unchanged): Apps,
-         Libs or Programs beside System instead of in it, and System/App
-         for System/Apps. Every file is then read back from the image with a
-         FAT reader of its own and compared with the source.
-  CID    synthetic: MID 0x00, OID 0x0000, PNM the first six letters and
-         digits of the folder's name, PRV 1.0, PSN the CRC-32 of the name,
-         MDT the month of the newest file. Cracked games do not check it.
-  CSD    the SonicN retail CSD made writable: CCC 0x017 (block write added),
-         WRITE_BL_LEN 9, R2W_FACTOR 2, no PERM/TMP_WRITE_PROTECT; TAAC 10 ms
-         and NSAC 0 as the core's default card (its reads wait for the HPS);
-         C_SIZE_MULT for the size.
-  --cid and --csd override them; the CSD's capacity should then match.
-
-An archive is extracted with unar (no nested archives, no resource forks)
-into --src/<archive name> (default model/.out/cards/src); an earlier
-extraction there is used again (delete it to extract afresh). The game's root
-is the folder holding System; it must be unique. Archive contents are data:
-nothing from them is run. Packages that are not folders (.blz, .sis) are
-reported and not built.
-
---batch OUTDIR INPUT...: a folder card for each input, OUTDIR/<name>.img etc.
-(name: the input's name in lower case, other characters as '-'), and
-OUTDIR/cards.csv: input, card, size, file system, files, content and free
-space, the Apps folders, notes. Inputs that make no card get a row saying why.
-
-Usage: tools/mkcard.py [--cid HEX --csd HEX] [--ocr HEX] INPUT OUT
-       tools/mkcard.py [--size MB] [--free KB] [--src DIR] [--as-is] FOLDER|ARCHIVE OUT
-       tools/mkcard.py --batch OUTDIR [folder options] INPUT...
-Run with python3 -I. Folder mode needs unar (archives) and mtools.
+Folder mode needs mtools and a single game root containing System/.
+Archives also need unar. The tool reuses files extracted under --src.
+It builds a writable FAT12 or FAT16 card, generates the registers and
+reads back every file to verify it. By default it moves misplaced Apps,
+Libs and Programs folders into System/ and renames System/App to Apps.
 """
 import argparse
 import csv
@@ -910,16 +854,16 @@ def batch(a, ocr):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                  usage='%(prog)s [options] INPUT OUT  |  %(prog)s --batch OUTDIR [options] INPUT...')
-    ap.add_argument('inputs', nargs='+', metavar='INPUT OUT', help='input and output (--batch: inputs)')
-    ap.add_argument('--cid', help='CID, 15 or 16 bytes of hex (raw input; overrides aaru and folder)')
-    ap.add_argument('--csd', help='CSD, 15 or 16 bytes of hex (the same)')
+    ap.add_argument('inputs', nargs='+', metavar='INPUT OUT', help='source and output prefix, or sources with --batch')
+    ap.add_argument('--cid', help='CID in hex (15 or 16 bytes). Required for raw images.')
+    ap.add_argument('--csd', help='CSD in hex (15 or 16 bytes). Required for raw images.')
     ap.add_argument('--ocr', default='00FF8000', help='OCR to record (default 00FF8000)')
     ap.add_argument('--folder', action='store_true', help='treat INPUT as a folder or an archive of one')
-    ap.add_argument('--size', type=int, help='folder: card size in MB (16, 32, 64, 128); default the smallest that fits')
-    ap.add_argument('--free', type=int, default=128, help='folder: KB to leave free when choosing the size (default 128)')
-    ap.add_argument('--src', default=SRC_DEFAULT, help='folder: where archives are extracted (default model/.out/cards/src)')
-    ap.add_argument('--as-is', action='store_true', help='folder: copy the tree without the packaging fixes')
-    ap.add_argument('--batch', metavar='OUTDIR', help='a folder card for each INPUT into OUTDIR, with OUTDIR/cards.csv')
+    ap.add_argument('--size', type=int, help='card size in MB (16, 32, 64, 128). Defaults to the smallest that fits.')
+    ap.add_argument('--free', type=int, default=128, help='minimum free space in KiB for automatic sizing (default 128)')
+    ap.add_argument('--src', default=SRC_DEFAULT, help='extract archives here (default model/.out/cards/src)')
+    ap.add_argument('--as-is', action='store_true', help='keep the original folder layout')
+    ap.add_argument('--batch', metavar='OUTDIR', help='build one card per input and write a summary to OUTDIR/cards.csv')
     a = ap.parse_args()
     ocr = struct.pack('>I', int(a.ocr, 16))
 

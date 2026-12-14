@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
-"""One build's figures as JSON, and several builds' as a table.
+"""Collect Quartus results for one fitter seed or compare a set of builds.
 
-    tools/ci_summary.py leg SEED OUT.json    in a finished build's tree
+    tools/ci_summary.py leg SEED OUT.json
     tools/ci_summary.py table DIR [ARTIFACTS.tsv RUN_URL]
-                                             every *.json under DIR, as Markdown
 
-leg reads build/timing-corners.tsv (tools/report_timing.tcl),
-build/timing-detail/totals.tsv (tools/timing_detail.tcl) and
-output_files/NGage.fit.summary. table prints one row a seed, then the mean
-and the best seed by the worse of the two slow corners. With ARTIFACTS.tsv
-(the run's artifacts, a name and an id a line) and the run's address, each
-row links its build's timing reports and core. It exits 1 when there is no
-build to show or one has no setup slack.
-.github/workflows/ci_build.yml runs both for a pull request's builds.
+Run leg in a completed build. It reads build/timing-corners.tsv,
+build/timing-detail/totals.tsv and output_files/NGage.fit.summary.
 
-The menu's version string (rtl/version.vh) is part of the logic, so a
-seed's figures hold for one version date: with the same date, builds of
-different days compare (docs/BUILDING.md).
+Table mode reads JSON files under DIR and ranks builds by their worst
+setup slack across both slow corners. Provide artifact names and IDs
+as tab-separated pairs with the run URL to link each RBF and report.
+The command exits with status 1 for missing builds or setup slack.
 """
 import json
 import re

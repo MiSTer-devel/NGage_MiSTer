@@ -33,20 +33,20 @@
 	}
 
 	function explain(error, name) {
-		const self = 'Unpack it yourself and drop the game\'s folder.';
+		const self = 'Extract the archive and drop the game folder here.';
 		switch (error.code) {
-			case 'blz': return name + ' is a BLZ package, which the phone unpacks with its BLZ installer. No card can be made from it here.';
-			case 'sis': return name + ' is a SIS installer, which is installed on the phone and not put on a card as it is.';
-			case 'no-system': return name + ' has no System folder in it, so it is not a game card\'s files.';
-			case 'not-game': return name + ' is not a game archive, a game\'s folder or a card dump.';
-			case 'damaged': return name + ' is cut short or damaged (' + error.message + '). Get it again.';
-			case 'unsupported': return name + ' cannot be read here: ' + error.message + '. ' + self;
-			case 'too-large': return name + ' is ' + error.message + '. ' + self;
-			case 'names': return name + ': ' + error.message + '.';
-			case 'clash': return name + ' is not on the card: ' + error.message + '. Give it a card of its own.';
-			case 'too-big': return name + ' does not fit: ' + error.message + '.';
+			case 'blz': return name + ' requires the BLZ installer on the phone.';
+			case 'sis': return name + ' is a SIS package. Install it on the phone.';
+			case 'no-system': return name + ' has no game files. Choose a folder containing System.';
+			case 'not-game': return name + ' is unrecognized. Use a game archive, folder or card dump.';
+			case 'damaged': return name + ' is incomplete or damaged (' + error.message + '). Try another copy.';
+			case 'unsupported':
+			case 'too-large': return name + ' (' + error.message + '). ' + self;
+			case 'names': return name + ' (' + error.message + ').';
+			case 'clash': return name + ' needs a separate card (' + error.message + ').';
+			case 'too-big': return name + ' does not fit (' + error.message + ').';
 			case 'fixqd': return error.message;
-			default: return name + ' could not be read: ' + error.message;
+			default: return 'Could not read ' + name + '. ' + error.message;
 		}
 	}
 
@@ -62,7 +62,7 @@
 		card.querySelector('h2').textContent = made.save;
 		card.querySelector('.role').textContent = made.mb + ' MB card, ' + what;
 		card.querySelector('.meta').textContent = count(made.blob.size) + ' bytes'
-			+ (made.kept ? ', the card as it was read' : ', ' + mb(made.free) + ' free');
+			+ (made.kept ? ', original sectors preserved' : ', ' + mb(made.free) + ' free');
 		const link = card.querySelector('.save');
 		link.href = URL.createObjectURL(made.blob);
 		link.download = made.save;
@@ -106,7 +106,7 @@
 				}
 				options.fixqd = moduleData;
 			} catch {
-				return ['Could not load and verify FixQD. Try again or uncheck Add FixQD to make a normal card.'];
+				return ['Could not verify FixQD. Try again or uncheck Add FixQD.'];
 			}
 		}
 		if (shared || games.length === 1) {
@@ -117,8 +117,8 @@
 			} catch (e) {
 				if (!(e instanceof CardError)) throw e;
 				if (e.code === 'fixqd') return [e.message];
-				wrong.push(e.code === 'clash' ? 'These games cannot share one card: ' + e.message + '. Remove one of them, or make a card each.'
-					: 'These games do not fit one card: ' + e.message + '. Remove some, or make a card each.');
+				wrong.push(e.code === 'clash' ? 'These games conflict (' + e.message + '). Choose separate cards.'
+					: 'The games exceed the card capacity (' + e.message + '). Choose separate cards.');
 			}
 		} else {
 			for (const g of games) {
@@ -141,8 +141,8 @@
 	function ready() {
 		if (!games.length) return 'Waiting for a game.';
 		const n = cards.querySelectorAll('.save').length;
-		if (!n) return 'No card could be made.';
-		return n === 1 ? 'The card is ready. Save it, then copy it to the MiSTer.' : n + ' cards are ready. Save them, then copy them to the MiSTer.';
+		if (!n) return 'Could not build a card.';
+		return n === 1 ? 'Card ready. Save it in games/NGage/.' : n + ' cards ready. Save them in games/NGage/.';
 	}
 
 	// after a game was removed or the choice of cards changed (while games
@@ -190,7 +190,7 @@
 				try {
 					found = it.file ? await read(it.file, name, opts) : await readFolder(it.entries, it.dirs, name, opts);
 				} catch (e) {
-					wrong.push(name + ' could not be read: ' + e.message);
+					wrong.push('Could not read ' + name + '. ' + e.message);
 					continue;
 				}
 				wrong.push(...found.problems.map((p) => explain(p.error, p.name)));
@@ -215,7 +215,7 @@
 			say(ready(), !!wrong.length && !cards.querySelector('.save'));
 		} catch (e) {
 			complain(wrong);
-			say('Something went wrong: ' + e.message, true);
+			say('Could not build the card. ' + e.message, true);
 		} finally {
 			mode.disabled = fixqd.disabled = false;
 			waiting.length = 0;
@@ -279,7 +279,7 @@
 	let depth = 0;
 	const over = (on) => {
 		document.body.classList.toggle('is-over', on);
-		ask.textContent = on ? 'Let go to put it on the card' : askText;
+		ask.textContent = on ? 'Drop to add games' : askText;
 	};
 	const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
 	window.addEventListener('dragenter', (e) => {
@@ -301,6 +301,6 @@
 		e.preventDefault();
 		depth = 0;
 		over(false);
-		dropped(e.dataTransfer).then(take, (error) => say('The folder could not be read: ' + error.message, true));
+		dropped(e.dataTransfer).then(take, (error) => say('Could not read the folder. ' + error.message, true));
 	});
 })();

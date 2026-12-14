@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Read QDProbe's result.txt: figures in processor clocks, one file or two side by side.
+"""Convert QDProbe timings to processor clocks and compare two runs.
 
-usage: report.py RESULT.txt [OTHER.txt]
+    report.py RESULT.txt [OTHER.txt]
 
-A timed line of the file is  name p1 p2 : iters units ticks ps  (probe.c).
-The clock comes from the file itself: the loop with eight adds against the
-loop with none takes eight clocks more a turn (an add is one clock on an
-ARM9). Everything else is then given in clocks of that file's own clock, so
-a phone and a core at different clock rates compare directly.
+Each file supplies its own clock estimate. The eight-add loop takes
+eight more clocks per iteration than the empty loop.
 """
 import sys
 

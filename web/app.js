@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The page around unpack.js: takes dropped or chosen files and, once it has
-// the firmware file and a language pack, shows the two boot files made from
-// them as cards and hands them out as downloads.
+// Build both ROM downloads once the firmware and language pack are available.
 (function () {
 	'use strict';
 
@@ -30,17 +28,17 @@
 	}
 
 	function explain(error, name) {
-		const want = 'Drop ' + ARCHIVE.name + ', or ' + PACKAGE.name + ' from it.';
+		const want = 'Drop ' + ARCHIVE.name + ' or ' + PACKAGE.name + '.';
 		switch (error.code) {
-			case 'not-package': return name + ' is not the firmware archive or a data package from it. ' + want;
-			case 'other-version': return name + (error.version ? ' holds firmware ' + error.version + ', and this unpacker needs QD 4.10. '
-				: ' does not hold the firmware file for 4.10. ') + want;
-			case 'no-pack': return name + ' holds the firmware file, but no language pack for it. ' + want;
-			case 'damaged': return name + ' is cut short or damaged. Download it again: ' + ARCHIVE.name + ' is ' + count(ARCHIVE.size)
-				+ ' bytes, the package ' + count(PACKAGE.size) + '.';
+			case 'not-package': return name + ' is in an unrecognized format. ' + want;
+			case 'other-version': return name + (error.version ? ' contains firmware ' + error.version + '. This tool requires QD 4.10. '
+				: ' has no QD 4.10 firmware. ') + want;
+			case 'no-pack': return name + ' is missing the 4.10 language pack. ' + want;
+			case 'damaged': return name + ' is incomplete or damaged. Download it again. ' + ARCHIVE.name + ' is ' + count(ARCHIVE.size)
+				+ ' bytes. The EXE is ' + count(PACKAGE.size) + ' bytes.';
 			case 'mismatch': return 'The firmware in ' + name + ' does not match QD 4.10. Download it again.';
-			case 'unsupported': return name + ' is packed in a way this page cannot read. ' + want;
-			default: return name + ' could not be read: ' + error.message;
+			case 'unsupported': return name + ' uses an unsupported compression format. ' + want;
+			default: return 'Could not read ' + name + '. ' + error.message;
 		}
 	}
 
@@ -80,9 +78,9 @@
 					return;
 				}
 			}
-			if (have.firmware && have.pack) say('Both files are ready. Save them, then copy them to the MiSTer.');
-			else if (have.firmware) say(FIRMWARE.source + ' is taken. Drop a language pack too (' + PACK.source + ', say): the boot files are made from the two.');
-			else say(have.pack.source + ' is taken. Drop the firmware file too (' + FIRMWARE.source + '): the boot files are made from the two.');
+			if (have.firmware && have.pack) say('Save both ROMs in games/NGage/.');
+			else if (have.firmware) say(FIRMWARE.source + ' loaded. Add a 4.10 language pack such as ' + PACK.source + '.');
+			else say(have.pack.source + ' loaded. Add the firmware file ' + FIRMWARE.source + '.');
 		} finally {
 			bar.hidden = true;
 			busy = false;
@@ -96,7 +94,7 @@
 	let depth = 0;
 	const over = (on) => {
 		document.body.classList.toggle('is-over', on);
-		if (on) ask.textContent = 'Let go to unpack it';
+		if (on) ask.textContent = 'Drop to unpack';
 		else ask.textContent = askText;
 	};
 	const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');

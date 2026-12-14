@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N-Gage QD firmware unpacker</title>
-<meta name="description" content="Makes boot0.rom and boot1.rom for the N-Gage QD core on MiSTer from Nokia's N-Gage QD firmware archive. It runs in your browser; nothing is uploaded.">
+<meta name="description" content="Extract N-Gage QD 4.10 ROMs and create a blank C: drive and settings file for MiSTer.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -17,10 +17,8 @@
 	</nav>
 	<h1>Unpack the <span class="nowrap">N-Gage QD</span> firmware</h1>
 	<p class="lead">
-		The N-Gage QD core for MiSTer boots from the contents of the phone's two
-		flash chips. Nokia shipped them packed inside its service software for the
-		phone. Drop the archive of it here and save the two files made from it. It
-		is read in your browser and is not uploaded.
+		Extract the two ROMs for MiSTer from Nokia's QD 4.10 firmware.
+		Your files stay in your browser.
 	</p>
 
 	<section class="bay" id="bay" aria-label="Unpack the firmware archive">
@@ -30,7 +28,7 @@
 				<p class="bay-name file">N-GageQD RH-29.zip</p>
 			</div>
 			<input class="picker" type="file" id="file" multiple>
-			<label class="button" for="file">Choose the file</label>
+			<label class="button" for="file">Choose files</label>
 		</div>
 		<progress id="bar" max="1" value="0" hidden></progress>
 		<p class="status" id="status" role="status" aria-live="polite">Waiting for the file.</p>
@@ -53,66 +51,32 @@
 		</div>
 	</section>
 
-	<noscript><p class="status is-error">This page unpacks the file with JavaScript, which is switched off in this browser.</p></noscript>
+	<noscript><p class="status is-error">Enable JavaScript to unpack the firmware.</p></noscript>
 
 	<section class="notes" id="drives">
-		<h2>Create a new phone</h2>
+		<h2>C: drive and settings</h2>
 		<p>
-			For a first install, make a blank C: drive and settings file here in your
-			browser. The same files work with the QD and the original N-Gage.
-			On first boot, allow about two minutes for the phone to format C:.
+			The QD and the original N-Gage both need a blank drive and settings
+			file. The phone formats C: on first boot. Allow about two minutes.
 		</p>
-		<p><b>Already have saves?</b> Skip this step. Replacing either file can erase your saves.</p>
 		<button type="button" class="button" id="new-phone">Create C: and settings (.zip)</button>
+		<p>
+			Extract <span class="file">boot0.vhd</span> (4 MiB) and
+			<span class="file">boot1.vhd</span> (64 KiB) to
+			<span class="file">games/NGage/</span> alongside the ROMs.
+			Keep both files writable and back them up together.
+			A fresh settings file makes the phone erase C:.
+		</p>
+		<p><a href="cards.html">Make a game card</a></p>
 	</section>
 
 	<section class="notes">
-		<h2>Set up the N-Gage QD</h2>
-		<ol>
-			<li>Save <span class="file">boot0.rom</span> and <span class="file">boot1.rom</span> above.</li>
-			<li>For a new phone, unzip <span class="file">NGage-drives.zip</span> to get
-				<span class="file">boot0.vhd</span> and <span class="file">boot1.vhd</span>.</li>
-			<li>Copy the files into <span class="file">games/NGage/</span> on the MiSTer's SD card
-				and start NGage from the Console menu.</li>
-		</ol>
+		<h2>Firmware files</h2>
 		<p>
-			Keep both files writable. For the December 14 build and earlier, use
-			<span class="file">boot2.vhd</span> for the 64 KiB settings file.
-			When upgrading, move any card named <span class="file">boot1.vhd</span>
-			to a free .mmc name before renaming your settings file to <span class="file">boot1.vhd</span>.
-			If games pause on a crowded card, the card maker offers
-			<a href="cards.html#about-fixqd">optional FixQD</a>.
-		</p>
-		<p>
-			Games go in the same folder as card images, which the
-			<a href="cards.html">game card maker</a> makes. The
-			<a href="https://github.com/jakesjews/NGage_MiSTer#setup">core's README</a> has the whole setup.
-		</p>
-	</section>
-
-	<section class="notes">
-		<h2>The firmware archive</h2>
-		<p>
-			It holds Nokia's service packages for the N-Gage QD (model RH-29). The
-			firmware is Nokia's and is not part of this page or of the core.
-		</p>
-		<p>
-			To find it, search the Internet Archive for
-			<span class="file">Nokia DCT4 firmwares</span>. From that collection's file
-			list, download <span class="file">N-GageQD RH-29.zip</span> (811,528,203
-			bytes) and drop it here as it is. The page extracts QD firmware 4.10.
-		</p>
-	</section>
-
-	<section class="notes">
-		<h2>A smaller download</h2>
-		<p>
-			In the same file list, the zip's View Contents link shows the packages
-			inside, and one of them downloads from there by itself. Drop that instead
-			of the zip. Take this one, which is also the one the page picks from the
-			zip: of the others named for 4.10 only
-			<span class="file">RH-29_dp_apac_v_3_0_MCUSW4_10.exe</span> has the
-			firmware as well, with the language packs of Asia and the Pacific.
+			The Internet Archive's <i>Nokia DCT4 firmwares</i> collection lists
+			<span class="file">N-GageQD RH-29.zip</span> (811,528,203 bytes).
+			Drop the ZIP here or use <b>View Contents</b> to download just the
+			European package below. You can drop the EXE here without running it.
 		</p>
 		<dl>
 			<dt>Name</dt>
@@ -123,9 +87,11 @@
 			<dd class="file hash">2f8c8d66177aaf4f8321c14607c991691e15490dc7887a749c5764c54fc1eee5</dd>
 		</dl>
 		<p>
-			If you already have <span class="file">RH2941.0C1</span> and one of its
-			language packs (<span class="file">RH2941.021</span> is the one this page
-			takes), drop those two: the boot files are made from them.
+			For Asia-Pacific languages, use
+			<span class="file">RH-29_dp_apac_v_3_0_MCUSW4_10.exe</span>.
+			If you have the individual files, drop
+			<span class="file">RH2941.0C1</span> and a 4.10 language pack
+			such as <span class="file">RH2941.021</span> together.
 		</p>
 	</section>
 </main>

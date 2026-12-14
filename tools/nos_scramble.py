@@ -1,35 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The UPP_WD2 flash scrambler: the cellular software (NOS) is stored scrambled
-in CS0 and the ASIC decodes it on array reads.
+"""Encode or decode the NOS region of an N-Gage CS0 image.
 
-Each 16-bit word is decoded by itself. With C the stored word and A the byte
-address of the word in CS0 (even), every plaintext bit is
+    nos_scramble.py --selftest
+    nos_scramble.py --emit-c
+    nos_scramble.py --check-c model/hw/ngage_scramble.h
+    nos_scramble.py decode IN OUT
+    nos_scramble.py encode IN OUT
+
+Andrea Bogazzi derived the formulas for NEM-4 firmware 4.03. See
+rtl/ngage_descramble.v in https://github.com/asturur/test_template_1
+(GPL-2.0). They also reproduce the bootstrap MD5 at 0x8F18 for QD 4.10
+and 4.60. Both use the range [0xA000, 0x2AD000) from CS0 offsets
+0x174 and 0x178.
+
+For stored halfword C at even byte address A, each row of TABLE gives
+one plaintext bit. An absent partner contributes zero.
 
     P[i] = C[i] ^ C[j(i)] ^ k(i) ^ parity(A & amask(i)) ^ (A[a]&A[b]) ^ (A[c]&A[d])
 
-(TABLE below: one row a bit). The formulas were worked out by Andrea Bogazzi
-for the N-Gage (NEM-4, firmware 4.03) and are in his core as
-rtl/ngage_descramble.v (https://github.com/asturur/test_template_1, GPL-2.0).
-They hold unchanged for the N-Gage QD: decoding CS0 0xA000-0x2ACFFF of the
-RH-29 4.10 and 4.60 images gives the MD5 the bootstrap's integrity table
-carries for 0x50009000 upward (entry 0x8F18), which no other bytes would.
-Only address bits 1-21 enter; nothing is known about a word above 4 MB.
-
-The scrambled area is named by the flash image itself: the words at CS0 0x174
-(first byte) and 0x178 (the byte after the last), both 0xA000 / 0x2AD000 in
-RH-29 4.10 and 4.60. Nothing in the firmware reads them; the ASIC's boot ROM
-is taken to. window() reads them the way the core does (rtl/mem/ddram_flash.sv).
-
-The same table is in rtl/mem/ddram_flash.sv (the core) and
-model/hw/ngage_scramble.h (the model and the benches).
-
-  nos_scramble.py --selftest            the fast path against the formulas
-  nos_scramble.py --emit-c              the tables of model/hw/ngage_scramble.h
-  nos_scramble.py --check-c FILE        FILE holds exactly those tables
-  nos_scramble.py decode IN OUT         CS0 image with the area decoded
-  nos_scramble.py encode IN OUT         the reverse (the header names the area)
-Run with python3 -I.
+Only address bits 1–21 enter the formula. Addresses above 4 MiB are
+untested. rtl/mem/ddram_flash.sv and model/hw/ngage_scramble.h implement
+the same transformation. Run the self-test to compare the fast path
+against the formulas and check that encoding reverses decoding.
 """
 import sys
 

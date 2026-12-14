@@ -1,52 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The phone's permanent memory (PMM) before its first start.
-
-NOS keeps PMM in the top 64 KiB of CS0. The QD uses eight 8 KiB sectors
-at 0xFF0000. The original N-Gage uses four 16 KiB sectors at 0x7F0000.
-Both start with the same first catalogue. Leave the rest erased so NOS
-creates the other sectors at its own spacing. The second catalogue starts
-two sectors from the end (0xC000 for the QD, 0x8000 for the original).
-
-Group 212, record 3 is the two-byte AUX startup reason. EStart asks for
-it through HelperDrv ("auxstart") at every boot. The fresh PMM requests
-105 to format the blank C: once. The firmware writes 100 at first boot.
-Use tools/mkphone.py to make both files together.
-
-Group 50 is there because of an order the firmware does not keep by itself.
-At the first start Startup.app asks NOS for record 1 of group 50 and waits
-for the answer; on "no such record" it never goes on, and the phone stays
-at the Nokia logo. NOS writes the group's two records, from the defaults in
-its own tables (00 02 00 00 and 04 00 00 00, at 0x516F6A9C in RH-29 4.10),
-when its network server starts, and nothing makes that come first. On the
-core it does (the first start was run at both cache sizes); in the
-reference model, whose processor and memory are quicker, Startup.app asks
-first. A phone from the factory has the records. With them in the image
-the first start does not depend on which comes first.
-
-The record also erases a C: that is in use: EStart asks at every start and
-formats on 105 whatever C: holds. To go on with an existing C: under a new
-PMM, start from an erased one (--erased, every byte FF): NOS fills it in,
-without the record, and C: stays as it is.
-
-The layout was read from what RH-29 4.10's NOS wrote to an erased PMM on the
-core (2026-11-26); it is not from Nokia documentation:
-
-  a sector in use     F0 F0 F8 FF 02 00 "PMMCAT" 01 00 00 00, a 32-bit word
-                      (0 in the first catalogue, 0x00020000 in the second),
-                      FF FF FF FF 02 00, then records from offset 0x20
-  a free sector       F0 F0 FE, and 01 00 00 00 at offset 0x0C
-  a record            F4, group, record (16 bits), 55 FF FF FF, length (16
-                      bits), the offset of the next record in the sector (16
-                      bits), then the data. Numbers are little-endian. When
-                      a record is written again the old one's first byte is
-                      programmed down to A4.
-
-  mkpmm.py OUT            write the PMM for a new blank C: (65536 bytes)
-  mkpmm.py --erased OUT   write an erased PMM, for a C: that is to be kept
-  mkpmm.py --check FILE   FILE is exactly the image this tool writes
-  mkpmm.py --list FILE    the records in use in a PMM image
-  Add --original to list records from a used 4.03 PMM.
+"""Create or inspect a 64 KiB N-Gage settings file (PMM). Use mkphone.py
+to create both startup files. A fresh PMM contains format request 105
+in group 212, record 3. EStart checks it on every boot and will erase
+even a valid C: drive. The firmware writes 100 after formatting.
 """
 import argparse
 import struct
@@ -57,7 +14,8 @@ SIZE = 64 * 1024
 RECORDS_AT = 0x20
 AUX_GROUP, AUX_RECORD = 212, 3
 AUX_FORMAT = 105
-# Both models wrote these defaults on first start (RH-29 4.10 table at 0x516F6A9C).
+# Startup.app can request group 50 before the NOS network server creates
+# it. Seed both records from RH-29 4.10 at 0x516F6A9C to avoid a boot hang.
 NET_GROUP, NET_DEFAULTS = 50, (bytes.fromhex("00020000"), bytes.fromhex("04000000"))
 
 
@@ -66,6 +24,8 @@ def record(at, group, number, data):
             + struct.pack("<HH", len(data), at + 12 + len(data)) + data)
 
 
+# Both models share the first catalogue. NOS formats the remaining space
+# in 8 KiB sectors on the QD and 16 KiB sectors on the original N-Gage.
 def image():
     img = bytearray(b"\xFF" * SIZE)
     header = b"\xF0\xF0\xF8\xFF\x02\x00PMMCAT" + struct.pack("<IIIH", 1, 0, 0xffffffff, 2)
@@ -104,7 +64,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="show records in use")
     mode.add_argument("--check", action="store_true", help="check a generated PMM")
-    mode.add_argument("--erased", action="store_true", help="write an empty PMM")
+    mode.add_argument("--erased", action="store_true", help="write 64 KiB of 0xFF without a format request")
     args = parser.parse_args()
     if args.list:
         img = args.path.read_bytes()

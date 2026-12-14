@@ -3,48 +3,29 @@
 # requires-python = ">=3.11"
 # dependencies = ["pillow>=10"]
 # ///
-"""Decode the core's debug overlay from a MiSTer screenshot.
+"""Decode the debug overlay in an uncropped MiSTer screenshot.
 
-With the OSD option "Debug overlay" on, NGage.sv draws the CPU's committed
-PC (32 bits, bit 31 leftmost) in panel rows 0-2 at x 16..47 and eight status
-bits in rows 4-6 at x 16..23: cpu_reset, irq, fiq, bus activity, CS0 loaded,
-CS1 loaded, CS1 save present, memory-test master (0 in cores from 2026-11-10 on). White = 1. Rows 8, 12, 16,
-20, 24, 28, 32 and 36 (3 lines each, x 16..47) hold 32-bit words: interrupt
-sources of bank 0, the IRQ-plane and FIQ-plane enables of bank 0, the three
-words the kernel writes to on-chip RAM 0x0C0047F0/F4/F8 on Kern::Fault
-(category text, then the reason), the hardware trace's first trigger PC
-(rtl/mister/dbg_trace.sv), {dumps[7:0], triggers[7:0], kernel-text
-bytes[15:0]} (rtl/mister/dbg_sti.sv), then the wall clock {valid, 10'b0,
-hour[4:0], 2'b0, min[5:0], 2'b0, sec[5:0]} (rows 40-42), its date
-year << 16 | month << 8 | day (rows 44-46), the audio peaks of the last
-frame {left[15:0], right[15:0]} (rows 48-50), {kernel-text writes
-dropped[7:0], 7'b0, dumping, 16'b0} (rows 52-54), then the 33 per-second
-counters of rtl/mister/dbg_counters.sv (rows 56-186; NGage.sv names them).
+    tools/mister_dbg.py SHOT.png [SHOT.png ...]
 
-A second column at x 56..87 (the same rows from 8 on; cores from 2026-11-10)
-starts with a marker ("NGE2", "NGE3" or "NGE4") and holds the exception counters of NGage.sv
-(dbg_ev2): per second, the SWI, IRQ, FIQ, data-abort, prefetch-abort and
-undefined exceptions taken; the clocks in User mode; the privileged clocks
-after each of those six (charged to the exception that last took the CPU out
-of User mode); the instructions retired in User mode; the aborts/undefined,
-SWIs and interrupts taken in a privileged mode; the kernel calls of 4,096
-clocks or more and of 65,536 or more; with the marker "NGE3" also the
-clocks in Supervisor, Undefined and IRQ mode and the RH-29 kernel's
-process switches with their I-cache, I-TLB and D-TLB invalidations and
-D-cache clean loops; with "NGE4" also the display: the clocks of picture
-uploads (a RAMWR from the top line to its last pixel) in all, in Undefined
-mode and in User mode, the video frames that were torn (a pixel written on
-the line being scanned out) and fresh (an upload ended since the frame
-before), the uploads ended, and the fresh frames sorted by the video frames
-since the fresh one before (1, 2, 3, 4, 5 or 6, 7 and more).
-Then the PC of one SWI in 64, of the last data abort,
-prefetch abort and undefined instruction (address + 8, + 4 in Thumb) and
-the low CPSR byte before each. A capture without a marker is decoded
-without this part.
+Build with NGAGE_DEBUG=1, use direct_video=0 and turn on Debug overlay.
+Capture the full 176 × 208 picture at an integer scale. The decoder
+derives the scale from the image width. White pixels represent set bits,
+most significant bit first. Each row of bits occupies three scanlines.
 
-usage: tools/mister_dbg.py SHOT.png [SHOT.png ...]
-The screenshot must be the whole 176x208 picture at an integer scale
-(direct_video=0 for the core); the scale is taken from the image width.
+The first column starts at x=16. NGage.sv defines the word layout.
+
+    y=0       Committed PC
+    y=4       Reset, IRQ, FIQ, bus activity, CS0, CS1, save, reserved
+    y=8–16    Bank 0 sources and IRQ/FIQ enables
+    y=20–28   Kern::Fault category and reason at 0x0C0047F0–0x0C0047F8
+    y=32–36   First trace PC, dump count, triggers and kernel text length
+    y=40–52   Clock, date, audio peaks, dropped trace writes and dump status
+    y=56–186  Per-second hardware counters from rtl/mister/dbg_counters.sv
+
+The marker at x=56, y=8 selects the second column layout. NGE4 includes
+exception counts, CPU mode times, process switches, cache maintenance,
+display uploads, torn frames and frame intervals. The final rows give
+sampled exception PCs and the low byte of the previous CPSR.
 """
 import sys
 

@@ -1,23 +1,14 @@
 #!/usr/bin/env python3
-"""Write QDBench's kernel table (cases.c) from the payload bench's own cases.
+"""Generate the QDBench kernel table from the CPU payload tests.
 
-usage: mkcases.py --rom core.bin --spmark-dir DIR --fixtures DIR -o cases.c
+    mkcases.py --rom core.bin --spmark-dir DIR --fixtures DIR -o cases.c
 
-The three inputs are the payload bench's (sim/cpu/payload-bench/README.md):
-the decoded NEM-4 factory core.bin, the folder with 3DTEST.DLL,
-libGLES_CM.dll and TEST.JPG, and the root of the three game folders. The
-cases, their input data and their expected results are taken from the
-bench's modules. QDBench also runs transpose4, which needs the phone's
-page layout for a meaningful measurement.
-
-What goes into the table of a program's code is what the kernels use of it
-and nothing else: the instructions they execute and the words they read,
-found by running each case once in Unicorn. Code that the bench takes from
-the original N-Gage's ROM (the signed divide of EUser.dll, two functions of
-FbsCli.dll, the error diffusion of MediaServerVideo.dll) is not copied: the
-phone runs its own ROM's, found there by file name and ordinal or offset.
-
-Needs Unicorn and Pillow, as the bench does. Files are read as data only.
+See sim/cpu/payload-bench/README.md for the input files. This tool
+requires Unicorn and Pillow. It runs each case once in Unicorn to find
+the instructions and data to embed. The phone resolves EUser.dll,
+FbsCli.dll and MediaServerVideo.dll routines in its own ROM by filename
+and ordinal or offset. QDBench includes transpose4 because its timing
+depends on the phone's page layout.
 """
 import argparse
 import hashlib

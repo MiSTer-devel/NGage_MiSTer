@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
-"""Where a tree's failing paths run: clock regions, funnels and wire.
+"""Compare routing and clock skew across Quartus fits.
 
     tools/fit_insight.py [--top N] [--seeds a,b] NAME...
 
-Reads build/sweeps/t-NAME-sSEED/timing-insight/ (tools/timing_insight.tcl,
-which the workflow runs after a fit). For each tree, as means a fit over
-its fits, at the slow 100C corner:
+Read build/sweeps/t-NAME-sSEED/timing-insight/ from tools/timing_insight.tcl.
+The report averages the slow 100 °C corner across seeds for each build.
 
-  - failing endpoints, and of the register-to-register ones how many
-    cross a spine clock region. The device's global clock tree is split
-    into regions; the timing analyzer charges a pair of registers in two
-    regions about 0.4 ns more clock skew than a pair in one (it removes
-    clock pessimism only as far as the two clock paths are common). A pair
-    counts as crossing when its skew is under -0.3 ns.
-  - funnels: the combinational nodes that the worst paths of the most
-    failing endpoints pass, by endpoints a fit (a node's "~N" suffix is
-    dropped, so that fits of different netlists line up).
-  - wire: its share of the data delay, and how far the paths run against
-    the straight distance from start to end.
+Skew below −0.3 ns suggests a path crosses clock regions. For each logic
+node, count the failing endpoints whose worst path uses it, ignoring
+the ~N suffix. Wire statistics compare routing delay with total data
+delay and routed distance with straight-line distance.
 """
 import sys, re, csv, collections, statistics as st
 from pathlib import Path

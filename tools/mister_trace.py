@@ -1,27 +1,20 @@
 #!/usr/bin/env python3
-"""Fetch and decode the core's hardware trace dumps (rtl/mister/dbg_trace.sv).
+"""Fetch or decode N-Gage hardware traces.
 
-The core writes a dump to DDR3 at 0x33000000 + n * 0x40000 on the first
-aborts; the MiSTer's Linux side reads DDR3 through /dev/mem.
+    tools/mister_trace.py fetch OUT.bin [--dumps N]
+    tools/mister_trace.py fetch-devmem OUT.bin [--dump N] [--pc N] [--data N] [--bus N]
+    tools/mister_trace.py fetch-sti OUT.txt
+    tools/mister_trace.py show DUMP.bin [--dump N] [--pc N] [--data N] [--bus N] [--rom CS0 CS1]
 
-usage:
-  tools/mister_trace.py fetch OUT.bin [--dumps N]      read N dumps (default 4) over ssh
-  tools/mister_trace.py fetch-devmem OUT.bin [--dump N] [--pc N] [--data N] [--bus N]
-                      the same through devmem (one word a call: the MiSTer
-                      kernel refuses read() of /dev/mem there): the header
-                      and the newest entries only (defaults 200, 200, 100)
-  tools/mister_trace.py fetch-sti OUT.txt               the firmware's debug text
-                      (rtl/mister/dbg_sti.sv: a 64 KB ring at 0x33100000 and
-                      its byte count at +0x10000), through devmem
-  tools/mister_trace.py show DUMP.bin [options]        decode
-    --dump N        which dump of the file (default: the last one written)
-    --pc N          PC entries to show, newest last (default 400)
-    --data N        data-port entries (default 200)
-    --bus N         bus beats (default 100)
-    --rom CS0 CS1   disassemble ROM addresses with arm-none-eabi-objdump
-                    (virtual 0x50000000: CS0, then CS1 at 0x51000000)
+Set MISTER_HOST to the SSH host (default mister). dbg_trace.sv stores
+abort dumps at 0x33000000 + n * 0x40000 in DDR3. Fetch reads four dumps
+by default. If the kernel rejects bulk reads, fetch-devmem reads the
+header and latest PC, data and bus entries individually (200, 200, 100).
+Fetch-sti reads the 64 KiB kernel log at 0x33100000.
 
-Run with python3 -I; the dump is data only.
+Show selects the most recent dump and prints up to 400 PC entries, 200
+data entries and 100 bus beats. Supply both ROMs to disassemble code with
+arm-none-eabi-objdump.
 """
 import os
 import struct

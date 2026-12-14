@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Create the same blank C: and settings files as the firmware page.
-
-Pass a new directory for MiSTer, or two explicit paths for the reference
-model. The model uses "none" to disable either file. Never generate fresh
-settings next to an existing drive. They ask the phone to format C:.
+"""Create a blank C: drive and settings in a new directory, or specify
+both paths for QEMU. Use "none" to disable either path in QEMU.
+Fresh settings tell the phone to erase C: on first boot.
 """
 import argparse
 import sys

@@ -151,9 +151,9 @@
 		if (run.code > 1) {
 			const said = run.said;
 			if (/Wrong password/i.test(said)) throw new CardError('unsupported', 'the archive is protected by a password');
-			if (/Missing volume|Multivolume = \+/i.test(said)) throw new CardError('unsupported', 'it is one part of an archive split in several');
-			if (/Unsupported/i.test(said)) throw new CardError('unsupported', 'the archive is packed in a way 7-Zip does not read');
-			if (run.code === 8 || /allocate/i.test(said)) throw new CardError('too-large', 'not enough memory to unpack it');
+			if (/Missing volume|Multivolume = \+/i.test(said)) throw new CardError('unsupported', 'incomplete multi-part archive');
+			if (/Unsupported/i.test(said)) throw new CardError('unsupported', '7-Zip cannot read this format');
+			if (run.code === 8 || /allocate/i.test(said)) throw new CardError('too-large', 'insufficient memory to extract the archive');
 			throw damaged(/Unexpected end/i.test(said) ? 'it ends early' : /CRC Failed|Data Error|Headers Error/i.test(said) ? 'a file in it fails its checksum' : 'it does not open as an archive');
 		}
 		const fs = run.fs, entries = [], dirs = [];
@@ -252,7 +252,7 @@
 			return;
 		}
 		for (const [key, f] of dir.files) {
-			if (have.files.has(key)) throw new CardError('names', have.name + '/' + f.name + ' is there twice');
+			if (have.files.has(key)) throw new CardError('names', have.name + '/' + f.name + ' appears twice');
 			have.files.set(key, f);
 		}
 		for (const d of dir.dirs.values()) graft(have, d);
@@ -310,11 +310,11 @@
 		const walk = (n, low, real) => {
 			for (const [key, f] of n.files) {
 				if (n.dirs.has(key)) throw new CardError('names', real + f.name + ' is a file and a folder');
-				if (badName(f.name)) throw new CardError('names', real + f.name + ' is not a name a card can hold');
+				if (badName(f.name)) throw new CardError('names', real + f.name + ' is an invalid FAT filename');
 				files.set(low + key, { path: real + f.name, name: f.name, data: f.data, size: f.size, time: f.time });
 			}
 			for (const [key, d] of n.dirs) {
-				if (badName(d.name)) throw new CardError('names', real + d.name + ' is not a name a card can hold');
+				if (badName(d.name)) throw new CardError('names', real + d.name + ' is an invalid FAT filename');
 				dirs.set(low + key, real + d.name);
 				walk(d, low + key + '/', real + d.name + '/');
 			}
@@ -494,7 +494,7 @@
 	// and the sectors against the dump's own SHA-256 or SHA-1 (block CKSM)
 	// or, without one, the SHA-1 of the CICM sidecar that came with it.
 	async function readAaru(bytes, name, cicm, arc) {
-		if (bytes.length < 96 || bytes[72] !== 1) throw new CardError('unsupported', 'an Aaru dump in a format version this page does not read');
+		if (bytes.length < 96 || bytes[72] !== 1) throw new CardError('unsupported', 'unsupported Aaru version');
 		const at = u64(bytes, 80);
 		if (ascii(bytes, at, 4) !== 'INDX') throw damaged('the dump has no index');
 		const index = [];
@@ -518,7 +518,7 @@
 			else if (comp === 1) {
 				if (ccrc.some((v) => v) && !equal(crc64(bytes.subarray(p, p + clen)), ccrc)) throw damaged(what + ' of the dump fails its checksum');
 				data = unpacked.get(p);
-			} else throw new CardError('unsupported', 'the dump uses a compression this page does not read');
+			} else throw new CardError('unsupported', 'unsupported compression method');
 			if (!data || data.length !== length || (crc.some((v) => v) && !equal(crc64(data), crc))) throw damaged(what + ' of the dump fails its checksum');
 			return data;
 		};
@@ -616,13 +616,13 @@
 				out.games.push(await readImage(blob, name));
 				return;
 			}
-			if (blob.size > ARCHIVE_MAX) throw new CardError('too-large', 'larger than this page unpacks');
+			if (blob.size > ARCHIVE_MAX) throw new CardError('too-large', 'archive exceeds the 512 MiB limit');
 			const bytes = await bytesOf(blob);
 			if (kind === 'aaru') {
 				out.games.push(await readAaru(bytes, name, cicm, opts.arc));
 				return;
 			}
-			if (!opts.arc) throw new CardError('unsupported', '7-Zip, which reads the archives here, did not load');
+			if (!opts.arc) throw new CardError('unsupported', '7-Zip failed to load');
 			const got = await arcEntries(opts.arc, bytes, opts.tick);
 			await readEntries(out, got.entries, got.dirs, stem(name), name, opts, depth + 1);
 		} catch (e) {
@@ -657,7 +657,7 @@
 			return;
 		}
 		if (depth > 1) {
-			out.problems.push({ name: from, error: new CardError('unsupported', 'archives inside an archive inside an archive') });
+			out.problems.push({ name: from, error: new CardError('unsupported', 'too many nested archives') });
 			return;
 		}
 		for (const e of inside.sort((a, b) => (a.path < b.path ? -1 : 1))) {
@@ -760,10 +760,10 @@
 		const notes = [];
 		const own = new Map();          // game -> its files without the card root's
 		for (const g of games) {
-			if (g.opaque) throw clash(g.name + ' is a card dump whose files this page cannot read: it can only be a card by itself');
+			if (g.opaque) throw clash(g.name + ' has an unreadable filesystem');
 			await analyse(g);
 			own.set(g, new Set([...g.files.keys()].filter((low) => low.includes('/'))));
-			if (g.rootFiles.length) notes.push(g.name + ': ' + g.rootFiles.join(', ') + ' in the card\'s root left out');
+			if (g.rootFiles.length) notes.push(g.name + ': ' + g.rootFiles.join(', ') + ' omitted from the card root');
 		}
 		const owner = new Map();
 		for (const g of games) {
@@ -853,7 +853,7 @@
 					}
 				}
 			}
-			if (given.length) notes.push(g.name + ': its own ' + given.join(', ') + ' beside its program');
+			if (given.length) notes.push(g.name + ': installed ' + given.join(', ') + ' beside its program');
 		}
 
 		// every program must find on the shared card the files its own card gave it
@@ -1017,7 +1017,7 @@
 			n.count = (n.parent ? 2 : 0) + n.items.reduce((s, it) => s + 1 + (it.long ? Math.ceil(it.name.length / 13) : 0), 0);
 			q.push(...n.items.filter((it) => it.dir).map((it) => it.dir));
 		}
-		if (top.count > ROOT_ENTRIES) throw new CardError('too-big', 'more entries in the card\'s root than it holds');
+		if (top.count > ROOT_ENTRIES) throw new CardError('too-big', 'too many files in the root directory');
 		const content = files.reduce((s, f) => s + f.size, 0);
 		let g = null, cb = 0, need = 0;
 		for (const row of SIZES) {
@@ -1218,9 +1218,9 @@
 				let mult = 0;
 				while (mult < 7 && Math.floor(blocks / 2 ** (mult + 2)) > 4096) mult++;
 				const q = Math.floor(blocks / 2 ** (mult + 2));
-				if (q > 4096 || q < 1) throw new CardError('too-big', 'the image is larger than a card can be (1 GB)');
+				if (q > 4096 || q < 1) throw new CardError('too-big', 'image exceeds 1 GB');
 				csd = madeCsd(mult, q - 1);
-				notes.push('a card image without registers: it gets the ones of a card made here');
+				notes.push('Generated CID and CSD registers for this raw image.');
 			}
 			return {
 				blob: new Blob([d.sectors, sidecar(d.cid || madeCid(name, one.newest), csd)]), save, name,

@@ -1,38 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Keys and screenshots on the MiSTer without Zaparoo.
-
-Runs ON THE MISTER (python3, no modules): makes a virtual keyboard through
-/dev/uinput, which Main sees as a USB keyboard, and serves one command a
-line on a TCP port:
-
-    tap KEY            press and release (about 40 ms)
-    hold KEY MS        hold for MS milliseconds
-    pad BUTTON MS      hold a gamepad button for MS milliseconds: a second
-                       virtual device, made at the first pad command, which
-                       Main sees as a USB pad it has no map for, so it gets
-                       Main's default map and through it the core's default
-                       button map (or NGage_input_1209_4e47_v3.map when one
-                       is in config/inputs). Buttons: a b x y l r select start
-    shot               Main's own screenshot (its command pipe), reply
-                       with the file it wrote under /media/fat/screenshots.
-                       Main then shows its "Screen saved" box on the picture
-    grab               the same picture read straight from the scaler's
-                       frame buffer, as Main's screenshot reads it: nothing
-                       appears on screen and nothing is written to the SD
-                       card. Reply with a PNG in /tmp (the RAM disk), which
-                       the caller removes
-    quit
-
-Replies: "ok <time>" (the board's time at the press) or "ok <time> <path>"
-for shot and grab, "err <reason>" otherwise. tools/jev_play.py copies this
-file to /tmp on the board, starts it with
-`python3 /tmp/mister_input.py serve PORT` and talks to it; it can also be
-used by hand:
+"""Send input and capture screenshots on MiSTer with Python 3.
 
     ssh mister 'python3 /tmp/mister_input.py tap f12'
     ssh mister 'python3 /tmp/mister_input.py shot'
     ssh mister 'python3 /tmp/mister_input.py grab'
+
+tools/jev_play.py copies this script to /tmp and starts it with
+python3 /tmp/mister_input.py serve PORT. The server accepts one TCP
+command per line and creates virtual devices through /dev/uinput.
+
+    tap KEY          Press a key for about 40 ms
+    hold KEY MS      Hold a key for MS milliseconds
+    pad BUTTON MS    Hold a, b, x, y, l, r, select or start
+    shot             Save a MiSTer screenshot under /media/fat/screenshots
+    grab             Read the scaler buffer into a PNG under /tmp
+    quit             Stop the server
+
+The first pad command creates a gamepad. MiSTer uses its default mapping
+unless config/inputs/NGage_input_1209_4e47_v3.map exists.
+
+The server replies with "ok <board time>" or "err <reason>". Screenshot
+replies include the path. Use grab to avoid the on-screen notification
+and remove the temporary PNG after reading it.
 """
 import fcntl, mmap, os, socket, struct, sys, time, zlib
 

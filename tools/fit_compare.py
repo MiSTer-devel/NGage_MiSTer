@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
-"""The fits of several trees beside the first one's, seed for seed.
+"""Compare Quartus fits using the seeds each build shares with BASE.
 
     tools/fit_compare.py [--fam] [--seeds a,b,..] BASE NAME...
 
-Reads build/sweeps/t-NAME-sSEED/ (tools/fit_remote.sh). For each tree and
-seed: the worst setup slack at the two slow corners, the total negative
-slack and the failing endpoints at each (tools/timing_detail.tcl), the
-least hold slack, ALMs, registers and block RAMs; then the means, and
-against BASE on the seeds both have: the mean change of the worse corner's
-slack and of the totals. --fam adds the path families of
-timing-detail/families.tsv. One tree is one synthesis result: its seeds
-share that result's luck, so two trees' means differ by more than the
-change between them is worth unless several trees of the same logic say
-how much (docs/PROGRESS-LOG.md, 2026-11-16 and 2026-12-02).
+Read build/sweeps/t-NAME-sSEED/ from tools/fit_remote.sh. Report setup
+slack, total negative slack and failing endpoints for both slow corners,
+plus minimum hold slack and resource use. Use --fam to group timing
+paths by family. All seeds in a build share one synthesis result.
 """
 import sys, re, statistics as st
 from pathlib import Path

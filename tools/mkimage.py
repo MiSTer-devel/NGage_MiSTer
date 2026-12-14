@@ -1,54 +1,16 @@
 #!/usr/bin/env python3
-"""Build the N-Gage QD MiSTer core's flash images (cs0.bin, cs1.bin) from a
-user's own RH-29 firmware.
+"""Build cs0.bin (16 MiB) and cs1.bin (8 MiB) for N-Gage QD (RH-29).
 
-Input, either:
-  phoenix  the Phoenix flash files: the MCU file (RH2941.0C1) and a language
-           pack (RH2941.021, or another of 4.10's), in that order, converted as
-           tools/fls2bin.py does (CS0 at 0x00000000, 16 MB; CS1 at 0x02000000,
-           8 MB; unwritten bytes 0xFF). The pack's areas (PACK_AREAS)
-           hold what the pack writes, everything else what the MCU file writes
-  flat     flat CS0 (16 MB) and CS1 (8 MB) images as flash stores them
+  python3 -I tools/mkimage.py phoenix RH2941.0C1 RH2941.021 -o build/coreboot
+  python3 -I tools/mkimage.py flat CS0.bin CS1.bin -o build/coreboot
 
-Part of CS0 is scrambled in flash (the cellular software; the image's header
-at 0x174 names the area, 0xA000-0x2ACFFF in RH-29) and the phone decodes it on
-every read (tools/nos_scramble.py). The integrity check below works on the
-bytes the phone reads; the images are written as flash stores them, which is
-what the core and the reference model load. --plain writes CS0 decoded
-instead, for reading in a disassembler: neither runs such an image.
+Phoenix mode combines the MCU file and its language pack. The pack
+supplies the ranges in PACK_AREAS. Flat mode takes two raw flash dumps.
+On MiSTer use the names boot0.rom for CS0 and boot1.rom for CS1.
 
-The firmware is written as it is: nothing in it is changed.
-
-The integrity check reads ROM virtual addresses as the bootstrap's page
-table maps them (entries at CS0 0x744): CS0 to 0x50EFFFFF, CS1
-0x000000-0x3FFFFF at 0x50F00000-0x512FFFFF, CS0 0xF00000-0xFEFFFF at
-0x51300000-0x513EFFFF (the language pack's ROM, entry 0x8F00, spans the end
-of CS1 and the top of CS0).
-The integrity table (CS0 0x8F00) is checked the way the bootstrap does
-(routine 0x3238): every entry that is not erased must hold the MD5 of its ROM
-virtual addresses.
-
-The flash files leave out 56 per-phone bytes at CS0 0x12C (after the marker
-"KaeP"); --phone-data copies them from a ROM dump that starts at flash 0
-(SDumper's ROM-0x50000000-*.dmp), as the model's image has them. Whether the
-firmware needs them is not known.
-
-usage:
-  mkimage.py phoenix MCU.C1 LANG.S5 [-o DIR] [options]
-  mkimage.py flat CS0.bin CS1.bin [-o DIR] [options]
-options:
-  -o DIR             where cs0.bin and cs1.bin go (default .)
-  --phone-data DUMP  restore the per-phone bytes from a ROM dump
-  --no-patches       write the images also when an integrity digest does not
-                     match, for inspection (the name is from when this tool
-                     could apply patches)
-  --plain            write CS0 with its scrambled area decoded (not for the core)
-  --force            go on with Phoenix files that are not the RH-29 4.10 pair
-                     (the inputs are checked by SHA-256; see KNOWN_INPUTS)
-
-Load cs0.bin and cs1.bin with the OSD's "Load flash CS0" and "Load flash CS1".
-Run with python3 -I. The firmware is read as data only; nothing from it is
-executed.
+The tool decodes the NOS area to check the bootstrap's MD5 table at
+CS0 offset 0x8F00, then restores the scrambled bytes before writing.
+Use --plain only for disassembly. Both MiSTer and QEMU expect raw flash.
 """
 import argparse
 import hashlib
@@ -205,11 +167,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("mode", choices=("phoenix", "flat"))
     p.add_argument("inputs", nargs="+")
-    p.add_argument("-o", "--outdir", default=".")
-    p.add_argument("--phone-data")
-    p.add_argument("--no-patches", action="store_true")
-    p.add_argument("--plain", action="store_true", help="write CS0 with its scrambled area decoded")
-    p.add_argument("--force", action="store_true", help="go on with Phoenix files that are not the 4.10 pair")
+    p.add_argument("-o", "--outdir", default=".", help="output directory (default current directory)")
+    p.add_argument("--phone-data", metavar="DUMP", help="restore 56 device-specific bytes at CS0 offset 0x12C from a ROM dump")
+    p.add_argument("--no-patches", action="store_true", help="ignore MD5 mismatches for inspection")
+    p.add_argument("--plain", action="store_true", help="write decoded CS0 for disassembly")
+    p.add_argument("--force", action="store_true", help="allow Phoenix files with different SHA-256 hashes, such as another 4.10 language pack")
     a = p.parse_args()
     if a.mode == "phoenix":
         cs0, cs1 = from_phoenix(a.inputs, a.force)

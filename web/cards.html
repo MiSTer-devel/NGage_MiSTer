@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N-Gage game card maker</title>
-<meta name="description" content="Makes game-card images (.mmc) for the N-Gage QD core on MiSTer from N-Gage games as archives, folders or card dumps, one game or several on a card. It runs in your browser; nothing is uploaded.">
+<meta name="description" content="Make .mmc images for the MiSTer N-Gage core from game folders, archives or card dumps.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -17,17 +17,15 @@
 	</nav>
 	<h1>Make an <span class="nowrap">N-Gage</span> game card</h1>
 	<p class="lead">
-		The N-Gage QD core for MiSTer plays games from card images. Drop a game
-		here, as the archive or folder it came in or as a dump of its card, and
-		save the card made from it. Drop several and they share one card. The
-		games are read in your browser and are not uploaded.
+		Build a single <span class="file">.mmc</span> image or a separate card
+		for each game. Your files stay in your browser.
 	</p>
 
 	<section class="bay" id="bay" aria-label="Make a game card">
 		<div class="bay-top">
 			<div class="bay-what">
 				<p class="bay-ask" id="ask">Drop games here</p>
-				<p class="bay-name">.zip, .rar or .7z, a game's folder, or a card dump</p>
+				<p class="bay-name">.zip, .rar or .7z, a game folder or a card dump</p>
 			</div>
 			<div class="bay-pick">
 				<input class="picker" type="file" id="file" multiple>
@@ -41,9 +39,9 @@
 		<ul class="problems" id="problems" hidden></ul>
 		<ul class="games" id="games" hidden></ul>
 		<fieldset class="mode" id="mode" hidden>
-			<legend>These games go on</legend>
-			<label><input type="radio" name="mode" value="one" checked> one card</label>
-			<label><input type="radio" name="mode" value="each"> a card each</label>
+			<legend>Card layout</legend>
+			<label><input type="radio" name="mode" value="one" checked> One shared card</label>
+			<label><input type="radio" name="mode" value="each"> One card per game</label>
 			<button type="button" class="link" id="clear">Remove all</button>
 		</fieldset>
 		<div class="mode" id="patch" hidden>
@@ -75,80 +73,60 @@
 		</article>
 	</template>
 
-	<noscript><p class="status is-error">This page makes the card with JavaScript, which is switched off in this browser.</p></noscript>
+	<noscript><p class="status is-error">Enable JavaScript to make a game card.</p></noscript>
 
 	<section class="notes">
-		<h2>Where the card goes</h2>
-		<ol>
-			<li>Save the <span class="file">.mmc</span> file.</li>
-			<li>Copy it into <span class="file">games/NGage/</span> on the MiSTer's SD card.</li>
-			<li>In the core's menu, choose <b>Mount MMC card</b> and pick it.</li>
-		</ol>
+		<h2>Playing a game</h2>
 		<p>
-			Setting up a new phone? <a href="./#drives">Create C: and settings</a> once.
-			Keep both files when you update the core.
+			Save the <span class="file">.mmc</span> image in
+			<span class="file">games/NGage/</span> and select <b>Mount MMC card</b>.
+			If the game doesn't start, press F5 to open the phone's menu.
+			Exit the game before changing cards.
+		</p>
+		<p><a href="./#drives">Create a C: drive and settings for first boot</a></p>
+	</section>
+
+	<section class="notes">
+		<h2 id="about-fixqd">FixQD (optional)</h2>
+		<p>
+			The QD periodically scans the card for games. On a card with many
+			files, the scan can interrupt play. To disable it, select <b>Add FixQD</b>
+			when building a card, then mount the card and reload the core.
+			Leave this off for the original N-Gage.
 		</p>
 		<p>
-			If the game does not start by itself, press Menu and open it from the
-			phone's menu. The <a href="https://github.com/jakesjews/NGage_MiSTer#setup">core's README</a>
-			has the whole setup.
+			zg's FixQD 0.666 runs in memory. To remove it, boot with an unpatched card.
+			<a href="FixQD-0.666.zip" download>Download FixQD with source and license</a>.
 		</p>
 	</section>
 
 	<section class="notes">
-		<h2 id="about-fixqd">Optional FixQD for the QD</h2>
+		<h2>Supported files</h2>
 		<p>
-			The QD can pause during play while it scans a card with many files.
-			Check <b>Add FixQD</b> to put zg’s FixQD 0.666 on a new card.
-			Leave it off for the original N-Gage (4.03). A single card dump
-			keeps its original sectors, so the option appears only when building a new card.
+			Use a folder or a ZIP, RAR or 7z archive containing the game's
+			<span class="file">System</span> folder. BLZ packages and SIS installers
+			require installation on the phone.
 		</p>
 		<p>
-			On MiSTer, mount the card and reload the QD core.
-			MiSTer remembers the card and inserts it on startup.
-			The patch runs in memory until power off. Start with an unpatched card
-			to play without it. <a href="FixQD-0.666.zip" download>Download FixQD with source and license</a>.
-		</p>
-	</section>
-
-	<section class="notes">
-		<h2>What it takes</h2>
-		<p>
-			A game as it is passed around: the files of its card, with a
-			<span class="file">System</span> folder among them, in a
-			<span class="file">.zip</span>, <span class="file">.rar</span> or
-			<span class="file">.7z</span> archive or as a folder. An archive or a
-			folder that holds several games gives all of them.
-		</p>
-		<p>
-			A dump of a card made with <a href="https://www.aaru.app">Aaru</a>
-			(<span class="file">.aaruf</span>, or the zip it came in). Such a card
-			comes out as it was read, with the card's own identity, which a game's
-			copy protection may ask for. A raw image of a card and an
-			<span class="file">.mmc</span> made earlier are taken as well.
-		</p>
-		<p>
-			Not <span class="file">.blz</span> packages and
-			<span class="file">.sis</span> installers: those are unpacked or
-			installed by the phone itself. The games are not part of this page or
-			of the core.
+			You can also use a raw image, an existing <span class="file">.mmc</span>
+			or an <a href="https://www.aaru.app">Aaru</a> dump
+			(<span class="file">.aaruf</span> or zipped). A single dump keeps
+			its original sectors, so you can't add FixQD to it. Some games check
+			the card ID, which Aaru preserves.
 		</p>
 	</section>
 
 	<section class="notes">
-		<h2>Several games on one card</h2>
+		<h2>Sharing a card</h2>
 		<p>
-			A card holds up to 1 GB; the smallest size that fits the games is
-			chosen. Every game brings its own copies of the phone's libraries.
-			Where these differ, the newest is the one all share, and a game made
-			for another gets its own copy beside its program, where the phone
-			looks first.
+			The card maker picks the smallest size that fits, up to 1 GB.
+			Games share the newest version of each library. If a game needs a
+			different version, the card maker puts a copy beside its executable.
 		</p>
 		<p>
-			The files in a card's root are left out of a shared card: they belong
-			to one game's copy protection, and other games can refuse to start
-			over them. A game that asks for its card on a shared card wants a card
-			of its own.
+			Shared cards omit files from the root of each game card to avoid
+			conflicts between copy protection checks. If a game asks for its
+			original card, give it a separate image.
 		</p>
 	</section>
 </main>

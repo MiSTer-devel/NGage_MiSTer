@@ -1,40 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Drive an N-Gage game on the MiSTer with Jev choosing the keys.
-
-Jev (TypeSafe's decision model, api.typesafe.ai) answers in a few hundred
-milliseconds, so the loop capture -> decide -> key runs at about one step a
-second, close enough to a person at the keypad for the game to be played
-rather than waited on.
+"""Drive an N-Gage game on MiSTer using Jev for screen classification and input.
 
     tools/jev_play.py GAME [--core NGage] [--overlay] [--out DIR] [--play 60] [--max 600] [--no-boot]
-    tools/jev_play.py --dry-run DIR_OF_PNGS      (classify saved captures only)
+    tools/jev_play.py --dry-run DIR_OF_PNGS
 
-GAME names the launcher CORE-GAME.mgl under /media/fat/_Console/_NGage (the
-release) or its _Debug folder (the counters and trace builds) (--core, default
-NGage; NGageDbg for the counters build). The run boots it (the formatted
-save, so the Time and Date dialogs come first), goes to the phone's menu,
-finds the game's entry, launches it, and then lets Jev pick every key from
-the screen until the game has been played for --play seconds of gameplay,
-or --max seconds in all.
+Both modes send screenshots to TypeSafe and require TYPESAFE_API_KEY
+and Pillow. A dry run classifies saved PNGs without connecting to MiSTer.
 
-Keys and captures go through tools/mister_input.py on the board (a uinput
-keyboard that Main sees as a USB keyboard, and Main's own screenshot through
-its command pipe), not through Zaparoo. Games poll the keypad once a frame and
-miss a short pulse, so in gameplay every key is held for half a second.
+Live runs require SSH access to mister. Supply a CORE-GAME.mgl launcher
+under /media/fat/_Console/_NGage or its _Debug folder for NGageDbg.
+Use --no-boot for a game already running. tools/mister_input.py sends
+the selected keys and captures the screen.
 
-With --overlay the debug overlay is switched on through the OSD once the
-core is up, checked by decoding a capture, and every capture is decoded
-with tools/mister_dbg.py: the per-second counters (frames, pixels,
-instructions, idle and bus waits) go into log.csv next to the step,
-through the boot and the game alike.
-
-Captures go to DIR (default build/hardware/jev/GAME/) as
-NNNN-<screen>-<key>.png, with log.csv: the Mac time, the MiSTer's own time
-for every key sent, Jev's screen class and confidence, the key, how much
-the screen changed since the last capture, and the counters.
-
-Needs TYPESAFE_API_KEY in the environment and `ssh mister`.
+The default run targets 60 seconds of gameplay with a 600-second limit.
+Captures and log.csv go in build/hardware/jev/GAME/ unless --out is set.
+The log includes timestamps, input, screen classification, confidence
+and image changes. With --overlay, it also records the hardware counters
+decoded by tools/mister_dbg.py.
 """
 import argparse, base64, csv, json, os, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
