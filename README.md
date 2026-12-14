@@ -1,9 +1,29 @@
 # Nokia N-Gage for MiSTer
 
-The core runs the original N-Gage and N-Gage QD firmware. It requires
-at least 32 MB of SDRAM.
+The core runs N-Gage games and Symbian OS 6.1 applications using
+Nokia's original firmware.
+
+## Features
+
+- Original N-Gage (NEM-4) or N-Gage QD (RH-29), detected automatically
+  from the firmware
+- [ARM925T processor](docs/CPU.md) at 104 MHz, 16 MiB of RAM and
+  24 MiB of NOR flash
+- 176 × 208 color display, upright or rotated 90° in either direction
+- 16-bit mono sound at 8 or 16 kHz
+- The phone's full keypad, soft keys and rocker on a [keyboard or gamepad](#controls)
+- Built-in test SIM
+- MMC images made from a single Aaru dump keep the card's ID and
+  write protection
+- Writable [game cards](#game-cards) for one or more games
+- Automatic saves for the C: drive and phone settings
+- Date and time set from MiSTer's clock at boot
+- [Launchers](docs/FIRMWARE-PROFILES.md#using-more-than-one-firmware)
+  with separate saves for each firmware version
 
 ## Setup
+
+You'll need a 32 MB or larger SDRAM module.
 
 For QD 4.10, open the [firmware unpacker](https://ngage-mister.vercel.app/)
 and drop in `N-GageQD RH-29.zip` from the Internet Archive's
@@ -23,11 +43,10 @@ and extract the ZIP to the same folder. Name the 64 KiB settings file
 | `boot1.vhd` | 64 KiB | Phone settings (PMM) |
 
 On first boot, allow about two minutes for the phone to format C:.
-Press Enter at the time and date prompts. The phone takes its time
-from MiSTer on each boot.
+Press Enter at the time and date prompts.
 
 **Back up both VHD files together.** Pairing a fresh settings file
-with an existing C: drive erases the drive. The core saves automatically.
+with an existing C: drive erases the drive.
 If you're about to power off after saving a game, choose **Save C: and
 PMM now** and wait for confirmation.
 
