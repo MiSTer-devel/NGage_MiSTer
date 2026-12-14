@@ -21,34 +21,21 @@ Nokia's original firmware.
 - [Launchers](docs/FIRMWARE-PROFILES.md#using-more-than-one-firmware)
   with separate saves for each firmware version
 
+## Requirements
+
+- MiSTer with at least 32 MB of SDRAM
+- Keyboard or gamepad
+- `N-GageQD RH-29.zip` (QD 4.10) from the Internet Archive's
+  *Nokia DCT4 firmwares* collection ([other firmware](docs/FIRMWARE-PROFILES.md))
+
 ## Setup
 
-You'll need a 32 MB or larger SDRAM module.
-
-For QD 4.10, open the [firmware unpacker](https://ngage-mister.vercel.app/)
-and drop in `N-GageQD RH-29.zip` from the Internet Archive's
-*Nokia DCT4 firmwares* collection.
-For the original N-Gage or other versions, see the [firmware guide](docs/FIRMWARE-PROFILES.md).
-
-Save both ROMs in `games/NGage/`. Select
-[Create C: and settings](https://ngage-mister.vercel.app/#drives)
-and extract the ZIP to the same folder. Name the 64 KiB settings file
-`boot1.vhd` and leave both VHD files writable.
-
-| File | Size for QD 4.10 | Contents |
-| --- | ---: | --- |
-| `boot0.rom` | 16 MiB | First flash chip |
-| `boot1.rom` | 8 MiB | Second flash chip |
-| `boot0.vhd` | 4 MiB | C: drive, including saves |
-| `boot1.vhd` | 64 KiB | Phone settings (PMM) |
-
-On first boot, allow about two minutes for the phone to format C:.
-Press Enter at the time and date prompts.
-
-**Back up both VHD files together.** Pairing a fresh settings file
-with an existing C: drive erases the drive.
-If you're about to power off after saving a game, choose **Save C: and
-PMM now** and wait for confirmation.
+1. Drop the ZIP into the [firmware unpacker](https://ngage-mister.vercel.app/).
+   Save `boot0.rom` and `boot1.rom` in `games/NGage/`.
+2. Click **Create C: and settings**. Extract `boot0.vhd` and `boot1.vhd`
+   from `NGage-drives.zip` into the same folder.
+3. Start the core. The first boot takes about two minutes.
+   Press Enter (X on a gamepad) at the time and date prompts.
 
 ## Game cards
 
@@ -65,6 +52,14 @@ On the QD, background scans of large cards can interrupt play. To stop
 the scans, select [Add FixQD](https://ngage-mister.vercel.app/cards#about-fixqd)
 when making a card, then mount it and reload the core.
 [FixQD by zg](web/fixqd/) is optional and works only on the QD.
+
+## Saves
+
+**Back up both VHD files together.** A fresh settings file (`boot1.vhd`)
+erases the C: drive (`boot0.vhd`) on the next boot.
+
+If you just saved a game, choose **Save C: and PMM now** and wait for
+confirmation before powering off.
 
 ## Controls
 
@@ -89,8 +84,8 @@ when making a card, then mount it and reload the core.
 
 | Symptom | What to do |
 | --- | --- |
-| Black screen or invalid firmware | Check both ROM names and sizes. Use a matching pair. |
-| Nokia logo for over five minutes on first boot | Check the VHD sizes and write permissions. |
+| Black screen or invalid firmware | Check the [ROM names and sizes](docs/FIRMWARE-PROFILES.md). Use a matching pair. |
+| Nokia logo for over five minutes on first boot | Check that `boot0.vhd` (4 MiB) and `boot1.vhd` (64 KiB) are both writable. |
 | Slow boot after a power cut | Let the phone finish repairing C:. |
 | Clock on a black screen | Press any key to dismiss the screen saver. |
 | Sonic N shows a muted speaker | Press 0 (Y) a few times to raise the volume. |
