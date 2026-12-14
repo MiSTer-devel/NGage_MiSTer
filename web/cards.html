@@ -44,10 +44,6 @@
 			<label><input type="radio" name="mode" value="each"> One card per game</label>
 			<button type="button" class="link" id="clear">Remove all</button>
 		</fieldset>
-		<div class="mode" id="patch" hidden>
-			<label><input type="checkbox" id="fixqd" autocomplete="off"> Add FixQD to the card (QD only)</label>
-			<a class="link" href="#about-fixqd">What does it do?</a>
-		</div>
 		<div class="slit" aria-hidden="true"></div>
 		<div class="cards" id="cards">
 			<article class="card">
@@ -83,21 +79,7 @@
 			If the game doesn't start, press F5 to open the phone's menu.
 			Exit the game before changing cards.
 		</p>
-		<p><a href="./#drives">Create a C: drive and settings for first boot</a></p>
-	</section>
-
-	<section class="notes">
-		<h2 id="about-fixqd">FixQD (optional)</h2>
-		<p>
-			The QD periodically scans the card for games. On a card with many
-			files, the scan can interrupt play. To disable it, select <b>Add FixQD</b>
-			when building a card, then mount the card and reload the core.
-			Leave this off for the original N-Gage.
-		</p>
-		<p>
-			zg's FixQD 0.666 runs in memory. To remove it, boot with an unpatched card.
-			<a href="FixQD-0.666.zip" download>Download FixQD with source and license</a>.
-		</p>
+		<p><a href="./#drives">Download the C: drive and settings for your phone</a></p>
 	</section>
 
 	<section class="notes">
@@ -110,9 +92,8 @@
 		<p>
 			You can also use a raw image, an existing <span class="file">.mmc</span>
 			or an <a href="https://www.aaru.app">Aaru</a> dump
-			(<span class="file">.aaruf</span> or zipped). A single dump keeps
-			its original sectors, so you can't add FixQD to it. Some games check
-			the card ID, which Aaru preserves.
+			(<span class="file">.aaruf</span> or zipped). A single dump keeps its
+			original sectors. Aaru also preserves the card ID some games check.
 		</p>
 	</section>
 

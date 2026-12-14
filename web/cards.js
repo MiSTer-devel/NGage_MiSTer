@@ -6,12 +6,10 @@
 (function () {
 	'use strict';
 
-	const { read, readFolder, make, loadArc, readFixQD, CardError } = window.NGageCard;
+	const { read, readFolder, make, loadArc, CardError } = window.NGageCard;
 	const $ = (id) => document.getElementById(id);
 	const status = $('status'), bar = $('bar'), ask = $('ask'), list = $('games'), problems = $('problems');
 	const mode = $('mode'), cards = $('cards'), done = $('done'), notes = $('notes'), template = $('card');
-	const patch = $('patch'), fixqd = $('fixqd');
-	let moduleData;
 	const blank = cards.firstElementChild.cloneNode(true);
 	const askText = ask.textContent;
 	const count = (n) => n.toLocaleString('en-US');
@@ -45,7 +43,6 @@
 			case 'names': return name + ' (' + error.message + ').';
 			case 'clash': return name + ' needs a separate card (' + error.message + ').';
 			case 'too-big': return name + ' does not fit (' + error.message + ').';
-			case 'fixqd': return error.message;
 			default: return 'Could not read ' + name + '. ' + error.message;
 		}
 	}
@@ -89,41 +86,25 @@
 		list.hidden = !games.length;
 		mode.hidden = games.length < 2;
 		const shared = games.length > 1 && oneCard();
-		patch.hidden = !games.length || (!shared && games.some((g) => g.dump));
-		if (patch.hidden) fixqd.checked = false;
 		links.forEach((url) => URL.revokeObjectURL(url));
 		links = [];
 		const out = [], told = [];
 		cards.replaceChildren(blank.cloneNode(true));
 		done.hidden = true;
-		const options = {};
-		if (fixqd.checked) {
-			try {
-				if (!moduleData) {
-					const response = await fetch('FixQD-0.666.zip');
-					if (!response.ok) throw new Error('HTTP ' + response.status);
-					moduleData = await readFixQD(await response.blob(), arc);
-				}
-				options.fixqd = moduleData;
-			} catch {
-				return ['Could not verify FixQD. Try again or uncheck Add FixQD.'];
-			}
-		}
 		if (shared || games.length === 1) {
 			try {
-				const made = await make(games, undefined, options);
+				const made = await make(games);
 				out.push(showCard(made, games.length === 1 ? games[0].name : plural(games.length, 'game')));
 				told.push(...made.notes);
 			} catch (e) {
 				if (!(e instanceof CardError)) throw e;
-				if (e.code === 'fixqd') return [e.message];
 				wrong.push(e.code === 'clash' ? 'These games conflict (' + e.message + '). Choose separate cards.'
 					: 'The games exceed the card capacity (' + e.message + '). Choose separate cards.');
 			}
 		} else {
 			for (const g of games) {
 				try {
-					const made = await make([g], undefined, options);
+					const made = await make([g]);
 					out.push(showCard(made, g.name));
 					told.push(...made.notes.map((n) => g.name + ': ' + n));
 				} catch (e) {
@@ -150,13 +131,13 @@
 	async function change() {
 		if (busy) return;
 		busy = true;
-		mode.disabled = fixqd.disabled = true;
+		mode.disabled = true;
 		try {
 			const wrong = await render();
 			complain(wrong);
 			say(ready(), !!wrong.length && !cards.querySelector('.save'));
 		} finally {
-			mode.disabled = fixqd.disabled = false;
+			mode.disabled = false;
 			busy = false;
 			if (waiting.length) take([]);
 		}
@@ -167,7 +148,7 @@
 		waiting.push(...items);
 		if (busy || !waiting.length) return;
 		busy = true;
-		mode.disabled = fixqd.disabled = true;
+		mode.disabled = true;
 		bar.hidden = false;
 		const wrong = [];
 		try {
@@ -217,7 +198,7 @@
 			complain(wrong);
 			say('Could not build the card. ' + e.message, true);
 		} finally {
-			mode.disabled = fixqd.disabled = false;
+			mode.disabled = false;
 			waiting.length = 0;
 			bar.hidden = true;
 			busy = false;
@@ -238,7 +219,6 @@
 		take([{ entries, dirs: [], name: entries[0].path.split('/')[0] }]);
 	});
 	mode.addEventListener('change', change);
-	fixqd.addEventListener('change', change);
 	$('clear').addEventListener('click', () => { if (!busy) { games.length = 0; change(); } });
 
 	// A dropped folder is walked here; the entries must be taken from the

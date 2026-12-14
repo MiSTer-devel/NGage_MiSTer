@@ -32,10 +32,9 @@ Nokia's original firmware.
 
 1. Drop the firmware ZIP into the [firmware unpacker](https://ngage-mister.vercel.app/).
    Save `boot0.rom` and `boot1.rom` in `games/NGage/`.
-2. Click **Create C: and settings**. Extract `boot0.vhd` and `boot1.vhd`
-   from `NGage-drives.zip` into the same folder.
-3. Start the core. The first boot takes about two minutes.
-   Press Enter (X on a gamepad) at the time and date prompts.
+2. Download the [QD drives](https://ngage-mister.vercel.app/NGage-QD-drives.zip)
+   and extract `boot0.vhd` and `boot1.vhd` into the same folder.
+3. Start the core. Press Enter (X on a gamepad) at the time and date prompts.
 
 ## Game cards
 
@@ -48,15 +47,14 @@ Choose **Mount MMC card**. If the game doesn't start, press F5 to open
 the phone's menu. Exit the game before changing cards. MiSTer remembers
 the last card you mounted.
 
-On the QD, background scans of large cards can interrupt play. To stop
-the scans, select [Add FixQD](https://ngage-mister.vercel.app/cards#about-fixqd)
-when making a card, then mount it and reload the core.
-[FixQD by zg](web/fixqd/) is optional and works only on the QD.
+The QD loads [FixQD by zg](web/fixqd/) from C: at startup. It stops
+background scans that can interrupt play on large cards.
 
 ## Saves
 
-**Back up both VHD files together.** A fresh settings file (`boot1.vhd`)
-erases the C: drive (`boot0.vhd`) on the next boot.
+**Back up and restore both VHD files together.** The original N-Gage's
+fresh settings file tells the phone to format C: on first boot, even if
+it already contains saves.
 
 If you just saved a game, choose **Save C: and PMM now** and wait for
 confirmation before powering off.

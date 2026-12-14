@@ -83,6 +83,11 @@ On the same seed 6 core, 51 of 52 long pauses coincided with the scan.
 | --- | ---: | ---: |
 | Stock | 52 | 666 ms |
 | [FixQD](../web/fixqd/) on the card | 0 | 69 ms |
+| FixQD on C: | 0 | 84 ms |
+
+For the C: test, the QD first booted without a card. After a cold
+restart it used the same unmodified card as the stock run. The
+firmware kept `C:\System\Recogs\FixQD.mdl` through both boots.
 
 The capture sampled 13 horizontal bands from each completed frame
 across all three scaler buffers. A pause meant every band stayed

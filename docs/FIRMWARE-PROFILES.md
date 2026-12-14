@@ -10,6 +10,10 @@ The core selects the phone model from the sizes of `boot0.rom` and
 
 ## N-Gage QD
 
+The [QD drives](https://ngage-mister.vercel.app/NGage-QD-drives.zip)
+include [FixQD](../web/fixqd/) on C:. Extract both VHD files to
+`games/NGage/` alongside the ROMs.
+
 The [firmware unpacker](https://ngage-mister.vercel.app/) extracts QD
 4.10. Use any one of these inputs.
 
@@ -30,16 +34,18 @@ language pack.
 
 ## Original N-Gage
 
-Use 4.03 flash images in the NEM-4 layout above and the same blank
-[drive and settings files](../README.md#setup) as the QD. Leave FixQD off.
+Use 4.03 flash images in the NEM-4 layout above. Extract both files
+from the [original N-Gage drives](https://ngage-mister.vercel.app/NGage-original-drives.zip)
+to `games/NGage/` alongside the ROMs. Allow about two minutes for the
+phone to format C: on first boot.
 
 If 4.03 reports “App. closed Main” with a large card inserted, unmount
 it and restart with a smaller card. Keep the drive and settings files.
 
 ## Using more than one firmware
 
-Give each version a separate C: drive and settings file. Both models
-start with the same blank files, but the firmware formats them differently.
+Give each firmware version its own C: drive and matching settings file.
+Use the download for that phone model.
 
 The [launchers](launchers/) look in `games/NGage/403/`, `410/`, `415/`
 or `417/`. In each folder, save the 4 MiB drive as `c.vhd` and the
@@ -76,12 +82,13 @@ ROMs preserves mounted drives. [flash_save](../rtl/mister/flash_save.sv)
 writes changed blocks after 100 ms of inactivity or two seconds of
 continuous writes. A block changed during writeback gets saved again.
 
-On first boot, PMM group 212, record 3 contains `105`. This tells
-Symbian to format C: even if it already contains a valid filesystem.
-The firmware writes `100` after formatting. Always back up and restore
+PMM group 212, record 3 tells Symbian whether to format C:. The QD
+starts at `100` to keep its preformatted drive. The original N-Gage
+starts at `105` to format the blank drive, then writes `100`. A value
+of `105` erases even a valid filesystem. Always back up and restore
 the two files together.
 
-[mkpmm.py](../tools/mkpmm.py) also seeds group 50 records 0 and 1 so
+[The generator](../web/drives.py) also seeds group 50 records 0 and 1 so
 `Startup.app` can read the network defaults before the modem software
 (NOS) writes them. The firmware creates the remaining PMM sectors.
 

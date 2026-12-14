@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N-Gage QD firmware unpacker</title>
-<meta name="description" content="Extract N-Gage QD 4.10 ROMs and create a blank C: drive and settings file for MiSTer.">
+<meta name="description" content="Extract N-Gage QD 4.10 ROMs and download the C: drive and settings for either N-Gage model on MiSTer.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -55,17 +55,22 @@
 
 	<section class="notes" id="drives">
 		<h2>C: drive and settings</h2>
-		<p>
-			The QD and the original N-Gage both need a blank drive and settings
-			file. The phone formats C: on first boot. Allow about two minutes.
+		<p class="bay-pick">
+			<a class="button" href="NGage-QD-drives.zip" download>N-Gage QD (.zip)</a>
+			<a class="button quiet" href="NGage-original-drives.zip" download>Original N-Gage (.zip)</a>
 		</p>
-		<button type="button" class="button" id="new-phone">Create C: and settings (.zip)</button>
 		<p>
-			Extract <span class="file">boot0.vhd</span> (4 MiB) and
-			<span class="file">boot1.vhd</span> (64 KiB) to
+			Extract <span class="file">boot0.vhd</span> and
+			<span class="file">boot1.vhd</span> to
 			<span class="file">games/NGage/</span> alongside the ROMs.
 			Keep both files writable and back them up together.
-			A fresh settings file makes the phone erase C:.
+			Use these files only for a new phone. Replacing the drives erases your saves.
+		</p>
+		<p id="about-fixqd">
+			The QD loads FixQD from C: at startup to stop background scans
+			that can interrupt play. The original N-Gage formats a blank drive
+			on first boot.
+			<a href="FixQD-0.666.zip" download>FixQD 0.666 by zg, with source and license</a>.
 		</p>
 		<p><a href="cards.html">Make a game card</a></p>
 	</section>
@@ -95,7 +100,6 @@
 		</p>
 	</section>
 </main>
-<script src="vendor/fflate.js"></script>
 <script src="unpack.js"></script>
 <script src="app.js"></script>
 </body>

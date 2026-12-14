@@ -711,28 +711,7 @@
 		return fromPackage(bytes, progress);
 	}
 
-	// Both phones start with the same blank flash. Only the first PMM
-	// catalogue is seeded. Nokia's firmware lays out the other sectors
-	// and replaces the format request on first boot. See tools/mkpmm.py.
-	function newPhone() {
-		const pmm = new Uint8Array(64 * 1024).fill(0xff);
-		pmm.set([
-			0xf0, 0xf0, 0xf8, 0xff, 2, 0, ...new TextEncoder().encode('PMMCAT'),
-			1, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 2, 0,
-		]);
-		let at = 0x20;
-		function record(group, number, bytes) {
-			const next = at + 12 + bytes.length;
-			pmm.set([0xf4, group, number, 0, 0x55, 0xff, 0xff, 0xff, bytes.length, 0, next, 0, ...bytes], at);
-			at = next;
-		}
-		record(212, 3, [105, 0]); // format C: once
-		record(50, 0, [0, 2, 0, 0]);
-		record(50, 1, [4, 0, 0, 0]);
-		return { 'boot0.vhd': new Uint8Array(4 * 1024 * 1024).fill(0xff), 'boot1.vhd': pmm };
-	}
-
-	const api = { unpack, images, newPhone, contents, sha256, UnpackError, PACKAGE, ARCHIVE, FIRMWARE, PACK, CHIPS };
+	const api = { unpack, images, contents, sha256, UnpackError, PACKAGE, ARCHIVE, FIRMWARE, PACK, CHIPS };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.NGageUnpack = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

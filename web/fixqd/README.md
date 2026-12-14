@@ -7,9 +7,10 @@ The QD scans the card for games in the background. On a crowded card
 this can interrupt play. FixQD disables the scan in memory until the
 phone powers off. It works only on the QD.
 
-Select **Add FixQD** in the card maker or copy `System/Recogs/FixQD.mdl`
-to the same path on your card. Mount the card and reload the core.
-Boot with an unpatched card to play without FixQD.
+The [QD drive](https://ngage-mister.vercel.app/#drives) includes
+`C:\System\Recogs\FixQD.mdl`. The phone loads it at startup, so it
+works across card changes. The card maker doesn't add FixQD.
+The original N-Gage drive starts blank.
 
 ## Checksums
 

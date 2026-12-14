@@ -13,15 +13,6 @@
 	const have = {};                    // the flash files so far: firmware, pack
 	let busy = false;
 
-	$('new-phone').addEventListener('click', () => {
-		const data = window.fflate.zipSync(window.NGageUnpack.newPhone());
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(new Blob([data], { type: 'application/zip' }));
-		link.download = 'NGage-drives.zip';
-		link.click();
-		setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-	});
-
 	function say(text, isError) {
 		status.textContent = text;
 		status.classList.toggle('is-error', !!isError);

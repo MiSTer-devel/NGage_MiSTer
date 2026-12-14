@@ -1188,28 +1188,15 @@
 		return s;
 	}
 
-	// Only the optional download includes a recognizer. Leave the source
-	// and license in the archive and copy just the verified module.
-	const FIXQD = 'System/Recogs/FixQD.mdl';
-	const FIXQD_HASH = '079beeb7045c468b475354f2e318e07d5eabacbd73864f5afc93272f095d3ef8';
-	async function readFixQD(blob, arc) {
-		const { entries } = await arcEntries(arc, await bytesOf(blob), async () => {});
-		const file = entries.find((f) => f.path === FIXQD);
-		if (!file || await digest(await bytesOf(file.data), 'SHA-256') !== FIXQD_HASH)
-			throw new CardError('fixqd', 'The FixQD download failed verification.');
-		return file.data;
-	}
-
 	// The card for these games. Returns { blob (the .mmc), save (a file
 	// name), name, mb, files, content, free (bytes, null for a card kept as
 	// read), kept (a dump or image as it was read), notes }.
-	async function make(games, title, { fixqd } = {}) {
+	async function make(games, title) {
 		if (!games.length) throw new CardError('not-game', 'no games');
 		const one = games.length === 1 ? games[0] : null;
 		const name = title || (one ? one.name : 'N-Gage games');
-		const save = (one ? slug(name) : 'games') + (fixqd ? '-fixqd.mmc' : '.mmc');
+		const save = (one ? slug(name) : 'games') + '.mmc';
 		if (one && one.dump) {
-			if (fixqd) throw new CardError('fixqd', 'A single card image must keep its original sectors. Use game files to add FixQD.');
 			const d = one.dump, blocks = d.sectors.size / SECTOR;
 			let csd = d.csd;
 			const notes = [];
@@ -1229,15 +1216,6 @@
 		}
 		const { files, dirs, notes } = await merge(games);
 		const stamp = files.reduce((t, f) => Math.max(t, f.time), 0) || NO_TIME;
-		if (fixqd) {
-			const path = FIXQD.toLowerCase();
-			const existing = files.find((f) => f.path.toLowerCase() === path);
-			if (files.some((f) => f.path.toLowerCase() === 'system/recogs') || dirs.some((d) => d.toLowerCase() === path)
-				|| (existing && await digest(await bytesOf(existing.data), 'SHA-256') !== FIXQD_HASH))
-				throw new CardError('fixqd', 'An existing file or folder conflicts with FixQD. Nothing was replaced.');
-			if (!existing) files.push({ path: FIXQD, data: fixqd, size: fixqd.size, time: stamp });
-			notes.push('Includes FixQD 0.666 for N-Gage QD only.');
-		}
 		const card = fatCard(files, dirs, stamp);
 		return {
 			blob: new Blob([...card.parts, sidecar(madeCid(name, stamp), madeCsd(card.mult, C_SIZE))]), save, name,
@@ -1245,7 +1223,7 @@
 		};
 	}
 
-	const api = { read, readFolder, make, loadArc, readFat, readFixQD, CardError, slug, SIZES: SIZES.map((r) => r[0]), ARCHIVE_MAX };
+	const api = { read, readFolder, make, loadArc, readFat, CardError, slug, SIZES: SIZES.map((r) => r[0]), ARCHIVE_MAX };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.NGageCard = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
