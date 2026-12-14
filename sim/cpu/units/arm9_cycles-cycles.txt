@@ -1,0 +1,78 @@
+# A can use a W hit immediately. The shifter still waits for S.
+# A blocked request now registers its response before a restart.
+# S captures the address adder inputs. Plain and post-indexed bases can arrive in A.
+# The S base can take a trusted hit directly into its register.
+# The pipeline's cycle counts (first taken in design session 7), warmed 0:0.
+# Name, last visit predictor on/off; optional penultimate visit on/off.
+# Exact implementation regression counts, not the design acceptance targets.
+dp 9 9
+dp_dependency 5 5
+dp_flags 5 5
+dp_regshift 3 3
+failed_regshift 3 3
+dp_pc 2 11
+dp_regshift_pc 3 12
+ldr_independent 3 3
+ldr_alu 4 4
+ldr_base 4 4
+ldr_shift_amount 7 7
+ldr_shift_value 6 6
+ldr_store 4 4
+ldrb 4 4
+ldrh 4 4
+ldrsb 4 4
+ldrsh 4 4
+ldr_unaligned 4 4
+# PC loads and returns through a vector use the captured word.
+ldr_pc 3 11
+str 2 2
+ldm1 2 2
+stm1 2 2
+ldm3 4 4
+stm3 4 4
+# The registered bus launch adds a clock to the outstanding fetch.
+ldm_pc 14 13 20 13
+swp 27 17 18 17
+swpb 28 18 19 18
+b 2 6
+bl 2 6
+bx 2 9
+mrs 2 2
+msr_flags 2 2
+msr_control 5 5
+mcr 27 19 19 19
+mrc 6 6
+mrc_use 11 11
+mrc_pc 11 11
+swi 13 21
+undefined 13 21
+cdp 13 21
+ldc 13 21
+stc 13 21
+mul_m1 3 3
+mul_m2 3 3
+mul_m3 3 3
+mul_m4 3 3
+mla_m1 4 4
+mla_m2 4 4
+mla_m3 4 4
+mla_m4 4 4
+smull_m1 3 3
+smull_m2 3 3
+smull_m3 3 3
+smull_m4 3 3
+umull_m1 3 3
+umull_m2 3 3
+umull_m3 3 3
+umull_m4 3 3
+smlal_m1 4 4
+smlal_m2 4 4
+smlal_m3 4 4
+smlal_m4 4 4
+umlal_m1 4 4
+umlal_m2 4 4
+umlal_m3 4 4
+umlal_m4 4 4
+load_distance1 4 4
+load_distance2 5 5
+load_distance3 6 6

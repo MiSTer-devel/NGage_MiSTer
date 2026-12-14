@@ -1,0 +1,10 @@
+# UPP_WD2 register read quirks for the reference model.
+# <physical address> <or-mask> <and-mask>   # meaning, evidence (firmware RH-29 v4.60 PC)
+0x0C120020 0x1C000000 0xFFFFFFFF   # bits 26-28 = DPLL locked (three DPLLs per service manual); boot polls bit 26 at 0x3770, bit 27 at 0x382C (bit 25, clock ready: ngage_upp.c)
+0x0C149000 0x00000001 0xFFFFFFFF   # bit 0 = ready; boot 0x37FC polls after writing 0x2210
+0x0C148000 0x00000001 0xFFFFFFFF   # bit 0 = ready; QD 4.10 NOS polls at 0x5167AF8A
+0x0C150504 0x000001D0 0xFFFFFFFF   # idle FBUS transmitter; QD 4.10 NOS checks TX empty in Fbus_drv.c
+0x0C150000 0x00400000 0xFFFFFFFF   # GSM system type; QD NOS reads +2 and checks bit 6 at 0x514C2886
+0x0C15021C 0x00000000 0xFFFF67E7   # MBUS command strobes; QD NOS polls bit 15 at 0x515B9188 (bit 6 of 0x0C15021E follows its bit 7: ngage_upp.c)
+0x0C14B000 0x00000080 0xFFFFFF8F   # UPP_WD2 revision in bits 7:4 = 8; QD NOS's "UPP register version" self-test
+# 0x0C150420 now modelled by ngage_cbus.c (was: 0x04000000 0xFFFFFFFF)   # halfword +0x422 bit 10 = transfer done; serial bus (likely CBUS to UEMK) polled at 0x35D4 after 0x10 to +0x420, data to +0x424

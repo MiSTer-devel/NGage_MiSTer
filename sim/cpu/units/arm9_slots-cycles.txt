@@ -1,0 +1,9 @@
+# The pipeline's cycle counts (first taken in design session 7), warmed 0:0.
+# Name, last visit predictor on/off; optional penultimate visit on/off.
+# Exact implementation regression counts, not the design acceptance targets.
+# The 16-entry queue holds the complete stream of eight posted words.
+# The same count applies to both measured visits.
+stm8 9
+ldm8 9 9
+dependent_blocks 10 10
+multiply_pair_forward 7 7

@@ -1,0 +1,16 @@
+# Whole loop, 64 passes unless noted. two_of_three runs 96, random and
+# random_ref run 128, thumb_alternate runs 32. random_ref uses a NOP.
+# Bcc +0 can discard the one ALU operation directly behind it. This
+# keeps random at the cost of random_ref on both measured visits.
+never 328
+always 264
+alternate 328
+pairs 328
+two_of_three 488
+# A read during BTB training sees the pre-update direction.
+# This pattern saves one cycle per iteration on both visits.
+three_of_four 328
+word 328
+random 776
+random_ref 776
+thumb_alternate 168

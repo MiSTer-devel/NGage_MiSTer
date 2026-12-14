@@ -1,0 +1,162 @@
+`verilator_config
+
+// MiSTer module/file naming, explicitly unused outputs, FPGA power-up values,
+// and local names do not need style diagnostics. Keep functional checks enabled.
+lint_off -rule DECLFILENAME
+lint_off -rule PINCONNECTEMPTY
+lint_off -rule PROCASSINIT
+lint_off -rule VARHIDDEN
+lint_off -rule SIMILARNAME
+
+// arm925t exports the D-cache events for the overlay's next integration.
+// NGage.sv is owned by that parallel change; only this debug output is open.
+
+// lcd_panel: the bottom fixed area of VSCRDEF follows from the other two
+// (TFA + VSA + BFA = 208); it is kept so that the register is complete.
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/lcd_panel.sv" -match "*Signal is not used: 'bfa'*"
+
+// nor_flash: the sector and bank helpers take whole addresses and use the
+// bits that select a sector or a bank.
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/nor_flash.sv" -match "*Bits of function variable are not used*"
+
+// ddram_flash: the index and tag helpers take a whole {chip, word} address.
+lint_off -rule UNUSEDSIGNAL -file "rtl/mem/ddram_flash.sv" -match "*Bits of function variable are not used: 'g'*"
+
+// upp_bus: the decoding helpers take whole bus addresses; the block RAMs use
+// the address bits of their size.
+lint_off -rule UNUSEDSIGNAL -file "rtl/upp/upp_bus.sv" -match "*Bits of function variable are not used*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/upp/upp_bus.sv" -match "*Bits of signal are not used: 'ram_raddr'*"
+// PCM interpolator keeps the fractional phase and the scaled sample step.
+lint_off -rule UNUSEDSIGNAL -file "rtl/upp/upp_pcm.v" -match "*Bits of function variable are not used: 'm'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/upp/upp_pcm.v" -match "*Bits of signal are not used: 'ph'*"
+// hps_io's RTC: the weekday and the last byte are not used
+lint_off -rule UNUSEDSIGNAL -file "rtl/mister/rtc_wall.sv" -match "*Bits of signal are not used: 'rtc'[63:48]*"
+
+// The CPU netlist is generated from the CPU's sources by sv2v (tools/gen_cpu.sh)
+// and checked by the CPU benches (sim/cpu), not by this style lint.
+lint_off -file "rtl/cpu/arm925t_gen.v"
+
+// mmc_card: a transfer with the HPS is one block, so the buffer address
+// within it is 8 bits; the image size counts whole blocks up to 2 TB; the
+// card's busy bit and the command classes it does not act on are kept in the
+// registers as loaded; sec_of takes a whole byte address.
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/mmc_card.sv" -match "*Bits of signal are not used: 'img_size'[63:41,8:0]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/mmc_card.sv" -match "*Bits of signal are not used: 'sd_buff_addr'[12:8]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/mmc_card.sv" -match "*Bits of signal are not used: 'ocr'[31]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/mmc_card.sv" -match "*Bits of signal are not used: 'ccc'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/board/mmc_card.sv" -match "*Bits of function variable are not used: 'a'*"
+
+// tdp_ram: the two ports write one array, as the Quartus template does.
+lint_off -rule MULTIDRIVEN -file "rtl/board/tdp_ram.sv"
+
+// MiSTer provides wider controls than the core consumes: of the status word
+// the reset, rotation, scandoubler, video and aspect ratio bits; of the
+// buttons the user button; of a joystick the 17 the J1 line names; of
+// ioctl_index the file number (the upper bits number the extension).
+lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'status'[127:123,120:16,6]*"
+lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'buttons'[0]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/mister/ngage_input.sv" -match "*Bits of signal are not used: 'j'[31:25]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/mister/ddram_loader.sv" -match "*Bits of signal are not used: 'ioctl_index'[15:6]*"
+
+// dbg_trace: the PC ring keeps the mode byte of the CPSR before an
+// instruction and the flags after it.
+lint_off -rule UNUSEDSIGNAL -file "rtl/mister/dbg_trace.sv" -match "*Bits of signal are not used: 'wb_cpsr'[31:8]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/mister/dbg_trace.sv" -match "*Bits of signal are not used: 'wb_cpsr_nxt'[27:0]*"
+
+
+// ngage_keys is a package of key positions; each user takes the ones it needs.
+lint_off -rule UNUSEDPARAM -file "rtl/board/ngage_keys.sv"
+
+// Only waive the hps_io outputs this core does not use. Name each port so that
+// dropping a needed connection still produces PINMISSING; every input is tied.
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_2'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_3'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_4'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_5'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_l_analog_0'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_l_analog_1'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_l_analog_2'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_l_analog_3'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_l_analog_4'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_l_analog_5'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_r_analog_0'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_r_analog_1'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_r_analog_2'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_r_analog_3'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_r_analog_4'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'joystick_r_analog_5'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'paddle_0'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'paddle_1'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'paddle_2'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'paddle_3'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'paddle_4'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'paddle_5'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'spinner_0'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'spinner_1'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'spinner_2'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'spinner_3'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'spinner_4'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'spinner_5'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ps2_kbd_clk_out'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ps2_kbd_data_out'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ps2_mouse_clk_out'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ps2_mouse_data_out'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ps2_mouse'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ps2_mouse_ext'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'direct_video'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ioctl_upload'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ioctl_rd'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'ioctl_file_ext'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'sdram_sz'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'TIMESTAMP'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'uart_mode'"
+lint_off -rule PINMISSING -file "NGage.sv" -match "*Instance has missing pin: 'uart_speed'"
+
+// Keep the MiSTer framework out of lint diagnostics while using its real
+// module interfaces for elaboration.
+lint_off -file "sys/*"
+lint_off -rule TIMESCALEMOD -file "sys/*"
+lint_off -rule SIMILARNAME -file "sys/*"
+lint_off -rule PROCASSWIRE -file "sys/*"
+lint_off -rule UNOPTFLAT -file "sys/*"
+lint_off -rule MULTIDRIVEN -file "sys/*"
+
+// The PLL is a port-only boundary, not a behavioral model.
+lint_off -file "lint/pll.sv"
+lint_off -rule TIMESCALEMOD -file "lint/pll.sv"
+
+// ---- The CPU sources (make lint's "arm925t sources" step) ----
+// The two caches share arm925t_cache_tag_ram: dirty tracking and the packed data
+// RAM are the D-cache's (TRACK_DIRTY); in the I-cache's instance these are idle.
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Signal is not used: 'dirty_write_*'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Signal is not used: 'meta_d_read'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Signal is not used: 'packed_read'*"
+// Set indices, line offsets and tags carried whole into logic that uses some
+// of their bits (the metadata banks' set groups, the walk's tag, the
+// accepted and line-operation addresses, the D-cache FSM's check address,
+// the I-cache FSM's fill word index).
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Bits of signal are not used: 'meta_*'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Bits of signal are not used: 'walk_tag'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Bits of signal are not used: 'i_accepted_address'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Bits of signal are not used: 'i_line_addr'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_dcache_fsm.sv" -match "*Bits of signal are not used: 'i_address_check'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_icache_fsm.sv" -match "*Bits of signal are not used: 'fill_lookup'*"
+// CP15's control decode reads the bits it implements of a whole word.
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cp15.sv" -match "*Bits of function variable are not used: 'd'*"
+// The pipeline's whole-record registers: the translation owner reads a few fields of
+// the next record; decode's redirect reference is a simulation copy.
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_core.sv" -match "*Bits of signal are not used: 'next_check_record'*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_decode.sv" -match "*Bits of signal are not used: 'redirect_ref'*"
+// arm925t_register_file: r0..r39 are the simulation's waveform taps of the
+// architectural view.
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_register_file.sv" -match "*Signal is not used: 'r*'*"
+
+// sim/stubs/altdpram.sv models the one configuration the register file uses;
+// the primitive's other ports and parameters are accepted and ignored.
+lint_off -rule UNUSEDSIGNAL -file "sim/stubs/altdpram.sv"
+lint_off -rule UNUSEDPARAM -file "sim/stubs/altdpram.sv"
+
+// The posted-store queue compares its counter with the integer depth, and
+// its bus lane is write-only by construction.
+lint_off -rule WIDTHEXPAND -file "rtl/cpu/arm925t_store_queue.sv" -match "*'count*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_dcache.sv" -match "*'wb_wen'*"

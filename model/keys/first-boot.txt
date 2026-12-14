@@ -1,0 +1,7 @@
+# A phone's first start with the blank files made by tools/mkphone.py.
+# Startup.app asks for the time, then the date. Accept both
+# with the left soft key (OK).
+45 down lsk
+45.2 up lsk
+50 down lsk
+50.2 up lsk

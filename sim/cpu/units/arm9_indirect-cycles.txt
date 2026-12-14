@@ -1,0 +1,3 @@
+# 64 table calls and both returns, after warm-up.
+# Each indirect dispatch and its memory return capture the target in W.
+indirect 904

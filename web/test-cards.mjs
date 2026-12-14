@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Checks web/card.js:
+//   node web/test-cards.mjs [GAME...]
+// Without arguments it runs on files made here: a card tree goes through a
+// zip and a folder onto a card, the card is read back file by file, and
+// what must be refused is refused. Each GAME (an archive, a folder, an Aaru
+// dump or a card image of real games) is made into a card of its own and
+// read back, and with more than one, all of them into one card.
+// Where dosfstools and mtools are installed, fsck.fat must find every card
+// made here in order and mtools must list it.
+// Run `npm ci` in web/ first.
+import { readFileSync, writeFileSync, statSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, basename, relative, sep, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const card = require('./card.js');
+const arc = card.loadArc(require('7z-wasm'), readFileSync(join(here, 'node_modules/7z-wasm/7zz.wasm')));
+const opts = { arc };
+
+let failed = 0;
+const check = (ok, what) => {
+	console.log((ok ? 'ok    ' : 'FAIL  ') + what);
+	if (!ok) failed++;
+};
+const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
+const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const tool = (name) => ['/opt/homebrew/sbin', '/usr/sbin', '/sbin', ...(process.env.PATH || '').split(':')].map((d) => join(d, name))
+	.find((p) => { try { return statSync(p).isFile(); } catch (e) { return false; } });
+const fsck = tool('fsck.fat'), mdir = tool('mdir');
+const scratch = mkdtempSync(join(tmpdir(), 'ngage-cards-'));
+
+// A zip of stored members: [[name, bytes], ...], with their CRC-32.
+const crc32 = (b) => { let c = 0xFFFFFFFF; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; } return (c ^ 0xFFFFFFFF) >>> 0; };
+const zip = (members) => {
+	const parts = [], dir = [];
+	let at = 0;
+	const u16 = (n) => [n & 255, n >> 8], u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24];
+	for (const [name, bytes] of members) {
+		const n = Array.from(new TextEncoder().encode(name)), sum = u32(crc32(bytes)), len = u32(bytes.length);
+		const local = Uint8Array.from([0x50, 0x4B, 3, 4, 20, 0, 0, 8, 0, 0, 0x21, 0x60, 0x47, 0x31, ...sum, ...len, ...len, ...u16(n.length), 0, 0, ...n]);
+		dir.push(Uint8Array.from([0x50, 0x4B, 1, 2, 20, 0, 20, 0, 0, 8, 0, 0, 0x21, 0x60, 0x47, 0x31, ...sum, ...len, ...len, ...u16(n.length), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32(at), ...n]));
+		parts.push(local, bytes);
+		at += local.length + bytes.length;
+	}
+	const size = dir.reduce((s, d) => s + d.length, 0);
+	parts.push(...dir, Uint8Array.from([0x50, 0x4B, 5, 6, 0, 0, 0, 0, ...u16(dir.length), ...u16(dir.length), ...u32(size), ...u32(at), 0, 0]));
+	return new Blob(parts);
+};
+
+// A made card read back: every file the games gave is on it under its name
+// with its bytes, nothing else is, and the registers block is in place.
+async function readBack(made, want, what) {
+	const size = made.blob.size;
+	const tail = await bytesOf(made.blob.slice(size - 512));
+	const csd = tail.subarray(32, 48);
+	const blocks = ((((csd[6] & 3) << 10) | (csd[7] << 2) | (csd[8] >> 6)) + 1) * 2 ** ((((csd[9] & 3) << 1) | (csd[10] >> 7)) + 2);
+	check(size % 512 === 0 && new TextDecoder().decode(tail.subarray(0, 8)) === 'NGAGEMMC' && tail[8] === 1,
+		what + ': ' + made.save + ', ' + made.mb + ' MB card, ' + size + ' bytes, registers at its end');
+	check(made.kept || blocks * 512 === size - 512, what + ': the CSD\'s capacity is the card\'s (' + blocks + ' blocks)');
+	const fat = await card.readFat(made.blob.slice(0, size - 512));
+	let wrong = [...want.keys()].filter((low) => !fat.files.has(low)).length + [...fat.files.keys()].filter((low) => !want.has(low)).length;
+	for (const [low, f] of want) {
+		const got = fat.files.get(low);
+		if (got && !(got.path === f.path && got.size === f.size && equal(await bytesOf(got.data), await bytesOf(f.data)))) wrong++;
+	}
+	check(!wrong, what + ': ' + want.size + ' files read back from the card with their names and bytes');
+	if (fsck && mdir && size < 300e6) {
+		const path = join(scratch, 'card.img');
+		const all = await bytesOf(made.blob);
+		const start = (all[454] | (all[455] << 8) | (all[456] << 16)) * 512;
+		writeFileSync(path, all.subarray(start, size - 512));
+		const r = spawnSync(fsck, ['-n', path], { encoding: 'utf8' });
+		check(r.status === 0, what + ': fsck.fat finds it in order (' + (r.stdout.trim().split('\n').pop() || '').replace(/^.*: /, '') + ')');
+		const m = spawnSync(mdir, ['-/', '-b', '-i', path, '::'], { encoding: 'utf8', env: { ...process.env, MTOOLS_SKIP_CHECK: '1' } });
+		const listed = m.stdout.split('\n').filter((l) => l.startsWith('::/') && !l.endsWith('/')).map((l) => l.slice(3).toLowerCase());
+		check(m.status === 0 && listed.length === want.size && listed.every((p) => want.has(p)), what + ': mtools lists the same ' + listed.length + ' files');
+	}
+	return fat;
+}
+const refused = async (run, code, what) => {
+	try {
+		const out = await run();
+		if (out && out.problems && out.problems.length && !out.games.length) {
+			const got = out.problems[0].error.code;
+			check(got === code, what + ': refused as "' + got + '", ' + out.problems[0].error.message);
+		} else check(false, what + ': accepted');
+	} catch (e) {
+		check(e instanceof card.CardError && e.code === code, what + ': refused as "' + e.code + '", ' + e.message);
+	}
+};
+
+// ---------------------------------------------------------------- files made here
+
+const rnd = (n, seed) => { const b = new Uint8Array(n); let s = seed; for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) >>> 0; b[i] = s >>> 16; } return b; };
+// a Symbian program or library: just enough of the header for the import walk
+const e32 = (time, exportsN, imports) => {
+	const b = new Uint8Array(0x100 + 64 * imports.length), v = new DataView(b.buffer);
+	b.set(new TextEncoder().encode('EPOC'), 0x10);
+	v.setUint32(0x24, time, true);
+	v.setUint32(0x54, imports.length, true);
+	v.setUint32(0x5C, exportsN, true);
+	v.setUint32(0x64, 0x7C, true);
+	v.setUint32(0x6C, 0x80, true);
+	let p = 0x84, names = 4 + 8 * imports.length;
+	for (const name of imports) {
+		v.setUint32(p, names, true);
+		p += 8;
+		b.set(new TextEncoder().encode(name + '\0'), 0x80 + names);
+		names += name.length + 1;
+	}
+	return b;
+};
+const tree = (app, libTime, extra) => [
+	['System/Apps/' + app + '/' + app + '.app', e32(5, 1, ['GAMECOMMS[10005a3e].DLL'])],
+	['System/Apps/' + app + '/' + app + '.rsc', rnd(700, 1)],
+	['System/Apps/' + app + '/data/Level One - the long name.dat', rnd(70000, 2)],
+	['System/Apps/' + app + '/data/MixedCase.Bin', rnd(4096, 3)],
+	['System/Apps/' + app + '/data/empty.dat', new Uint8Array(0)],
+	['System/Libs/GameComms.dll', e32(libTime, 55, [])],
+	['System/Libs/shared.dll', e32(1, 3, [])],
+	...extra,
+];
+const many = Array.from({ length: 150 }, (_, i) => ['System/Apps/Alpha/many/file number ' + i + '.bin', rnd(100 + i, i)]);
+const alpha = tree('Alpha', 10, [['Game.id', rnd(16, 9)], ...many]);
+const beta = tree('Beta', 20, [['Nokia.dat', rnd(16, 8)]]);
+const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
+
+{
+	const got = await card.read(zip(alpha.map(([n, b]) => ['Alpha game/' + n, b])), 'alpha.zip', opts);
+	check(got.games.length === 1 && !got.problems.length && got.games[0].name === 'Alpha game' && got.games[0].files.size === alpha.length,
+		'a zip with one game folder gives the game "Alpha game" with ' + alpha.length + ' files');
+	const a = got.games[0];
+	const made = await card.make([a]);
+	check(made.save === 'alpha-game.mmc' && made.mb === 16 && !made.kept, 'its card is ' + made.save + ', the smallest size');
+	await readBack(made, wantOf(a), 'one game');
+	const again = await card.make([a]);
+	check(equal(await bytesOf(made.blob), await bytesOf(again.blob)), 'the same game gives the same card again');
+	const back = await card.read(made.blob, 'alpha-game.mmc', opts);
+	check(back.games.length === 1 && (await card.make(back.games)).kept && equal(await bytesOf((await card.make(back.games)).blob), await bytesOf(made.blob)),
+		'the card dropped back comes out as it is');
+
+	// the same files as a dropped folder, with a stray Libs folder beside System and junk
+	const entries = beta.map(([n, b]) => ({ path: 'Beta/' + n.replace('System/Libs/', 'Libs/'), data: new Blob([b]), time: Date.UTC(2005, 5, 1) }));
+	entries.push({ path: 'Beta/Thumbs.db', data: new Blob([rnd(10, 1)]), time: 0 }, { path: 'Beta/__MACOSX/x', data: new Blob([rnd(10, 1)]), time: 0 });
+	const folder = await card.readFolder(entries, ['Beta/System/Apps/Beta/saves'], 'Beta', opts);
+	const b = folder.games[0];
+	check(folder.games.length === 1 && b.files.size === beta.length && b.files.has('system/libs/gamecomms.dll') && b.dirs.has('system/apps/beta/saves'),
+		'a folder with Libs beside System: ' + b.notes.join('; ') + '; junk left out; the empty folder kept');
+	await readBack(await card.make([b]), wantOf(b), 'the folder\'s game');
+
+	// both on one card: the newer library is shared, Alpha keeps its own beside its program, root files stay out
+	const both = await card.make([a, b]);
+	const want = new Map();
+	for (const g of [a, b]) for (const [low, f] of g.files) if (low.includes('/') && low !== 'system/libs/gamecomms.dll') want.set(low, { ...f, path: f.path.replace(/^system\/libs\//i, 'System/Libs/') });
+	want.set('system/libs/gamecomms.dll', { ...b.files.get('system/libs/gamecomms.dll'), path: 'System/Libs/GameComms.dll' });
+	want.set('system/apps/alpha/gamecomms.dll', { ...a.files.get('system/libs/gamecomms.dll'), path: 'System/Apps/Alpha/GameComms.dll' });
+	check(both.save === 'games.mmc' && both.notes.some((n) => n.includes('Game.id')) && both.notes.some((n) => n.includes('beside its program')),
+		'two games on one card: ' + both.notes.length + ' notes');
+	const fat = await readBack(both, want, 'two games');
+	check(fat.dirs.has('system/apps/beta/saves'), 'two games: the empty folder is on the card');
+	const patch = 'System/Recogs/FixQD.mdl';
+	const bytes = readFileSync(join(here, 'fixqd/FixQD.mdl'));
+	const fixqd = await card.readFixQD(zip([[patch, bytes], ['COPYING', rnd(26, 8)]]), arc);
+	const patched = await card.make([a, b], undefined, { fixqd });
+	check(patched.save === 'games-fixqd.mmc' && !fat.files.has(patch.toLowerCase()), 'FixQD is opt-in');
+	const withFix = new Map(want);
+	withFix.set(patch.toLowerCase(), { path: patch, data: new Blob([bytes]), size: bytes.length });
+	await readBack(patched, withFix, 'optional FixQD on the card');
+	check(equal(await bytesOf((await card.make([a, b])).blob), await bytesOf(both.blob)), 'unchecking FixQD restores the original card');
+	await refused(() => card.readFixQD(zip([[patch, rnd(2728, 1)]]), arc), 'fixqd', 'modified FixQD download');
+	await refused(() => card.make(back.games, undefined, { fixqd }), 'fixqd', 'patching a single preserved dump');
+	const conflict = (await card.read(zip([...alpha, [patch, rnd(3, 2)]]), 'different.zip', opts)).games[0];
+	await refused(() => card.make([conflict], undefined, { fixqd }), 'fixqd', 'replacing a different recognizer');
+	await refused(() => card.make([a, a]), 'clash', 'the same game twice on one card');
+	const other = (await card.read(zip(tree('Beta', 20, [['System/Apps/Beta/Beta.rsc', rnd(700, 77)]]).map(([n, x]) => [n, x])), 'beta2.zip', opts)).games[0];
+	await refused(() => card.make([b, other]), 'clash', 'two games with the same Apps folder');
+
+	const z = await bytesOf(zip(alpha.map(([n, x]) => ['A/' + n, x])));
+	await refused(() => card.read(new Blob([z.subarray(0, z.length - 40)]), 'cut.zip', opts), 'damaged', 'a zip cut short');
+	const flipped = z.slice();
+	flipped[flipped.length >> 1] ^= 1;
+	await refused(() => card.read(new Blob([flipped]), 'flipped.zip', opts), 'damaged', 'a zip with one bit changed');
+	await refused(() => card.read(zip([['readme.txt', rnd(100, 1)]]), 'none.zip', opts), 'no-system', 'a zip with no game in it');
+	await refused(() => card.read(zip([['game.blz', rnd(100, 1)]]), 'blz.zip', opts), 'blz', 'a zip with a BLZ package');
+	await refused(() => card.read(new Blob([rnd(5000, 4)]), 'noise.bin', opts), 'not-game', 'a file of noise');
+	await refused(() => card.read(new Blob([new Uint8Array(64 * 512)]), 'zeros.img', opts), 'not-game', 'an image of zeros');
+	const rar = Uint8Array.from([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, ...rnd(200, 5)]);
+	await refused(() => card.read(new Blob([rar]), 'bad.rar', opts), 'damaged', 'a RAR file of noise');
+	const big = [['System/Apps/Big/Big.app', e32(1, 1, [])]];
+	const fake = { size: 1100 * 1048576, slice: () => new Blob([]) };
+	const huge = (await card.read(zip(big), 'big.zip', opts)).games[0];
+	huge.files.set('system/apps/big/big.dat', { path: 'System/Apps/Big/big.dat', name: 'big.dat', data: fake, size: fake.size, time: 0 });
+	await refused(() => card.make([huge]), 'too-big', 'more than a 1 GB card holds');
+}
+
+// ---------------------------------------------------------------- real games
+
+const games = [];
+for (const input of process.argv.slice(2)) {
+	let got;
+	const t0 = performance.now();
+	if (statSync(input).isDirectory()) {
+		const entries = [], dirs = [];
+		const walk = (d) => {
+			for (const x of readdirSync(d, { withFileTypes: true })) {
+				const p = join(d, x.name), path = join(basename(input), relative(input, p)).split(sep).join('/');
+				if (x.isDirectory()) { dirs.push(path); walk(p); } else entries.push({ path, data: new Blob([readFileSync(p)]), time: Math.floor(statSync(p).mtimeMs / 1000) * 1000 });
+			}
+		};
+		walk(input);
+		got = await card.readFolder(entries, dirs, basename(input), opts);
+	} else got = await card.read(new Blob([readFileSync(input)]), basename(input), opts);
+	for (const p of got.problems) console.log('      ' + p.name + ': ' + p.error.code + ', ' + p.error.message);
+	check(got.games.length > 0, basename(input) + ': ' + got.games.map((g) => g.name + ' (' + g.files.size + ' files)').join(', ') + ' in ' + Math.round(performance.now() - t0) + ' ms');
+	for (const g of got.games) {
+		if (!g.opaque) await readBack(await card.make([g]), wantOf(g), g.name);
+		games.push(g);
+	}
+}
+if (games.length > 1) {
+	try {
+		const made = await card.make(games);
+		console.log('      one card: ' + made.mb + ' MB, ' + made.files + ' files, ' + made.free + ' bytes free');
+		for (const n of made.notes) console.log('      ' + n);
+		const fat = await card.readFat(made.blob.slice(0, made.blob.size - 512));
+		check(fat.files.size === made.files, 'all ' + games.length + ' on one card: ' + made.files + ' files read back');
+	} catch (e) {
+		if (!(e instanceof card.CardError)) throw e;
+		console.log('      one card: refused as "' + e.code + '", ' + e.message);
+	}
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log(failed ? failed + ' check(s) failed' : 'all checks passed');
+process.exitCode = failed ? 1 : 0;

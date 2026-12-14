@@ -1,0 +1,32 @@
+# A can use a W hit immediately. The shifter still waits for S.
+# Primary ALU results feed an immediate shift from M/W. Loads still wait for S.
+# S captures the address adder inputs. Plain and post-indexed bases can arrive in A.
+# The S base can take a trusted hit directly into its register.
+# Sixteen repetitions and the trailing marker. The cases exercise uses of
+# a preceding load, ALU or multiply result, including immediate shifts.
+plain 33
+use_alu 49
+use_far 49
+use_amount 97
+amount 49
+use_value 49
+use_value2 81
+use_plain_of_shift 49
+use_base 65
+use_index 81
+use_mul_rs 97
+use_mul_rm 97
+use_mul_far 97
+mul 50
+mul_use 50
+mul_mul 66
+mul3 146
+shifts 97
+sum_shift 33
+use_store_base 65
+bytes 65
+use_value_s 81
+sum_shift_s 49
+thumb_sum_shift 49
+thumb_use_value 81
+thumb_extend 64

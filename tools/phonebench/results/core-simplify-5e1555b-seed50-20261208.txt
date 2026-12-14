@@ -1,0 +1,53 @@
+qdbench 1 15 512
+tick_us 15625
+datachunk 0 282624 02500000
+codechunk 0 ffe00000
+rom EUser.dll 50392cf0
+rom FbsCli.dll 50552910
+rom MediaServerVideo.dll 505a27c0
+image 0 ffe01000 1
+image 1 ffe03000 1
+image 2 ffe1b000 1
+image 3 ffe1c000 1
+image 4 ffe3d000 1
+settle 6 45 45 323
+cpu.loop 0 0 : 214748364 1 265 19281
+cpu.loop_add 4 0 : 76695844 1 285 58062
+cpu.loop_add 8 0 : 44739242 1 276 96391
+k matrix4 1 : ok 43690 16 511 7
+k transpose4 1 : ok 599186 32 565 208
+k triangle_edges 1 : ok 74898 16 555 13
+k fill16_frame 1 : ok 16384 36608 571 0
+k fill16_tail 1 : ok 524288 1023 569 10
+k fill8_tail 1 : ok 524288 2051 566 10
+k monkey-forward 1 : ok 52428 512 531 1
+k monkey-reverse 1 : ok 52428 512 531 1
+k sega-span 1 : ok 52428 512 515 1
+k sega-fill 1 : ok 349525 512 560 6
+k asphalt-table 1 : ok 43690 512 574 0
+k asphalt-double 1 : ok 74898 512 570 1
+k asphalt-single 1 : ok 104857 512 532 2
+k sega-scan 1 : ok 372 36608 540 0
+k diffuse_m10_8x8_jpeg 1 : ok 23831 64 546 14
+cpu.loop 0 0 : 214748364 1 265 19281
+cpu.loop_add 4 0 : 76695844 1 284 57858
+cpu.loop_add 8 0 : 44739242 1 276 96391
+k matrix4 2 : ok 43690 16 511 7
+k transpose4 2 : ok 599186 32 564 208
+k triangle_edges 2 : ok 74898 16 555 13
+k fill16_frame 2 : ok 16384 36608 571 0
+k fill16_tail 2 : ok 524288 1023 569 10
+k fill8_tail 2 : ok 524288 2051 566 10
+k monkey-forward 2 : ok 52428 512 531 1
+k monkey-reverse 2 : ok 52428 512 531 1
+k sega-span 2 : ok 52428 512 515 1
+k sega-fill 2 : ok 349525 512 560 6
+k asphalt-table 2 : ok 43690 512 574 0
+k asphalt-double 2 : ok 74898 512 570 1
+k asphalt-single 2 : ok 104857 512 532 2
+k sega-scan 2 : ok 372 36608 546 0
+k diffuse_m10_8x8_jpeg 2 : ok 23831 64 546 14
+cpu.loop 0 0 : 214748364 1 265 19281
+cpu.loop_add 4 0 : 76695844 1 284 57858
+cpu.loop_add 8 0 : 44739242 1 276 96391
+done 52 20706

@@ -1,0 +1,18 @@
+# A can use a W hit immediately. The shifter still waits for S.
+# Four repetitions plus the trailing marker, all accesses hitting.
+# nouse has an independent add, use adds the loaded value, copy stores it.
+# over adds and then overwrites the destination. dead loads twice in a row.
+# same reuses one destination and diff rotates through four.
+nouse_same 9
+nouse_diff 9
+use_same 13
+use_diff 13
+copy_same 13
+over_same 17
+dead_same 16
+thumb_nouse_same 9
+thumb_nouse_diff 9
+thumb_use_same 13
+thumb_copy_same 13
+thumb_over_same 17
+thumb_dead_same 16

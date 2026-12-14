@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N-Gage game card maker</title>
+<meta name="description" content="Makes game-card images (.mmc) for the N-Gage QD core on MiSTer from N-Gage games as archives, folders or card dumps, one game or several on a card. It runs in your browser; nothing is uploaded.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+	<nav class="pages" aria-label="This site">
+		<a href="./">Firmware</a>
+		<a href="cards.html" aria-current="page">Game cards</a>
+	</nav>
+	<h1>Make an <span class="nowrap">N-Gage</span> game card</h1>
+	<p class="lead">
+		The N-Gage QD core for MiSTer plays games from card images. Drop a game
+		here, as the archive or folder it came in or as a dump of its card, and
+		save the card made from it. Drop several and they share one card. The
+		games are read in your browser and are not uploaded.
+	</p>
+
+	<section class="bay" id="bay" aria-label="Make a game card">
+		<div class="bay-top">
+			<div class="bay-what">
+				<p class="bay-ask" id="ask">Drop games here</p>
+				<p class="bay-name">.zip, .rar or .7z, a game's folder, or a card dump</p>
+			</div>
+			<div class="bay-pick">
+				<input class="picker" type="file" id="file" multiple>
+				<label class="button" for="file">Choose files</label>
+				<input class="picker" type="file" id="folder" webkitdirectory>
+				<label class="button quiet" for="folder">Choose a folder</label>
+			</div>
+		</div>
+		<progress id="bar" max="1" value="0" hidden></progress>
+		<p class="status" id="status" role="status" aria-live="polite">Waiting for a game.</p>
+		<ul class="problems" id="problems" hidden></ul>
+		<ul class="games" id="games" hidden></ul>
+		<fieldset class="mode" id="mode" hidden>
+			<legend>These games go on</legend>
+			<label><input type="radio" name="mode" value="one" checked> one card</label>
+			<label><input type="radio" name="mode" value="each"> a card each</label>
+			<button type="button" class="link" id="clear">Remove all</button>
+		</fieldset>
+		<div class="mode" id="patch" hidden>
+			<label><input type="checkbox" id="fixqd" autocomplete="off"> Add FixQD to the card (QD only)</label>
+			<a class="link" href="#about-fixqd">What does it do?</a>
+		</div>
+		<div class="slit" aria-hidden="true"></div>
+		<div class="cards" id="cards">
+			<article class="card">
+				<div class="pads" aria-hidden="true"></div>
+				<h2>Game card</h2>
+				<p class="role">An .mmc image</p>
+				<p class="meta">Nothing on it yet</p>
+			</article>
+		</div>
+		<details class="done" id="done" hidden>
+			<summary>What changed on the card</summary>
+			<ul id="notes"></ul>
+		</details>
+	</section>
+
+	<template id="card">
+		<article class="card is-ready">
+			<div class="pads" aria-hidden="true"></div>
+			<h2></h2>
+			<p class="role"></p>
+			<p class="meta"></p>
+			<a class="save"></a>
+		</article>
+	</template>
+
+	<noscript><p class="status is-error">This page makes the card with JavaScript, which is switched off in this browser.</p></noscript>
+
+	<section class="notes">
+		<h2>Where the card goes</h2>
+		<ol>
+			<li>Save the <span class="file">.mmc</span> file.</li>
+			<li>Copy it into <span class="file">games/NGage/</span> on the MiSTer's SD card.</li>
+			<li>In the core's menu, choose <b>Mount MMC card</b> and pick it.</li>
+		</ol>
+		<p>
+			Setting up a new phone? <a href="./#drives">Create C: and settings</a> once.
+			Keep both files when you update the core.
+		</p>
+		<p>
+			If the game does not start by itself, press Menu and open it from the
+			phone's menu. The <a href="https://github.com/jakesjews/NGage_MiSTer#setup">core's README</a>
+			has the whole setup.
+		</p>
+	</section>
+
+	<section class="notes">
+		<h2 id="about-fixqd">Optional FixQD for the QD</h2>
+		<p>
+			The QD can pause during play while it scans a card with many files.
+			Check <b>Add FixQD</b> to put zg’s FixQD 0.666 on a new card.
+			Leave it off for the original N-Gage (4.03). A single card dump
+			keeps its original sectors, so the option appears only when building a new card.
+		</p>
+		<p>
+			On MiSTer, mount the card and reload the QD core.
+			MiSTer remembers the card and inserts it on startup.
+			The patch runs in memory until power off. Start with an unpatched card
+			to play without it. <a href="FixQD-0.666.zip" download>Download FixQD with source and license</a>.
+		</p>
+	</section>
+
+	<section class="notes">
+		<h2>What it takes</h2>
+		<p>
+			A game as it is passed around: the files of its card, with a
+			<span class="file">System</span> folder among them, in a
+			<span class="file">.zip</span>, <span class="file">.rar</span> or
+			<span class="file">.7z</span> archive or as a folder. An archive or a
+			folder that holds several games gives all of them.
+		</p>
+		<p>
+			A dump of a card made with <a href="https://www.aaru.app">Aaru</a>
+			(<span class="file">.aaruf</span>, or the zip it came in). Such a card
+			comes out as it was read, with the card's own identity, which a game's
+			copy protection may ask for. A raw image of a card and an
+			<span class="file">.mmc</span> made earlier are taken as well.
+		</p>
+		<p>
+			Not <span class="file">.blz</span> packages and
+			<span class="file">.sis</span> installers: those are unpacked or
+			installed by the phone itself. The games are not part of this page or
+			of the core.
+		</p>
+	</section>
+
+	<section class="notes">
+		<h2>Several games on one card</h2>
+		<p>
+			A card holds up to 1 GB; the smallest size that fits the games is
+			chosen. Every game brings its own copies of the phone's libraries.
+			Where these differ, the newest is the one all share, and a game made
+			for another gets its own copy beside its program, where the phone
+			looks first.
+		</p>
+		<p>
+			The files in a card's root are left out of a shared card: they belong
+			to one game's copy protection, and other games can refuse to start
+			over them. A game that asks for its card on a shared card wants a card
+			of its own.
+		</p>
+	</section>
+</main>
+<script src="vendor/7zz.umd.js"></script>
+<script src="card.js"></script>
+<script src="cards.js"></script>
+</body>
+</html>
