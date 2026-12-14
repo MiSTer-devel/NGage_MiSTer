@@ -27,7 +27,8 @@ and remove the temporary PNG after reading it.
 import fcntl, mmap, os, socket, struct, sys, time, zlib
 
 KEYS = {"esc": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11,
-        "backspace": 14, "enter": 28, "space": 57, "z": 44, "x": 45,
+        "backspace": 14, "p": 25, "lbracket": 26, "rbracket": 27, "enter": 28,
+        "a": 30, "s": 31, "grave": 41, "z": 44, "x": 45, "space": 57,
         "f1": 59, "f2": 60, "f3": 61, "f4": 62, "f5": 63, "f8": 66, "f12": 88,
         "up": 103, "down": 108, "left": 105, "right": 106, "home": 102,
         "sysrq": 99, "kpasterisk": 55, "kpslash": 98, "lshift": 42}

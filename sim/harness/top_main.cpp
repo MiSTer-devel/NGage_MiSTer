@@ -325,7 +325,7 @@ int main(int argc, char **argv) {
 	} else b.ticks(20000);
 	CHECK(!b.t->LED_USER, "LED_USER on with the panel dark");
 
-	// keys: Up and 5 on the joystick, Call (F3) and Power (F8) on the keyboard,
+	// keys: Up and 5 on the joystick, Call (A) and Power (P) on the keyboard,
 	// at their places in the key vector (rtl/board/ngage_keys.sv: K_UP 0,
 	// K_CALL 15, K_5 17; the power key is not in the matrix)
 	R.emu__DOT__hps_io__DOT__sim_joy0 = 1u << 3 | 1u << 4;
@@ -334,17 +334,39 @@ int main(int argc, char **argv) {
 		R.emu__DOT__hps_io__DOT__sim_ps2_key = (uint16_t)((~k & 0x400) | (down ? 0x200 : 0) | code);
 		b.ticks(10);
 	};
-	key(0x04, true);
-	key(0x0A, true);
+	key(0x1C, true);
+	key(0x4D, true);
 	b.ticks(1000);
 	CHECK_EQ(R.emu__DOT__keys, 1u << 0 | 1u << 15 | 1u << 17, "keys held: Up, Call and 5");
 	CHECK(R.emu__DOT__power_key, "the power key held");
 	R.emu__DOT__hps_io__DOT__sim_joy0 = 0;
-	key(0x04, false);
-	key(0x0A, false);
+	key(0x1C, false);
+	key(0x4D, false);
 	b.ticks(1000);
 	CHECK_EQ(R.emu__DOT__keys, 0, "keys released");
 	CHECK(!R.emu__DOT__power_key, "the power key released");
+
+	// PS/2 set 2. Bit 8 distinguishes Home from keypad 7.
+	const std::pair<int, int> keyboard[] = {
+		{0x54, 10}, {0x5B, 2}, {0x1C, 15}, {0x1B, 7}, // [, ], A, S
+		{0x5A, 9}, {0x16C, 4},                        // Enter, Home
+		{0x0E, 19}, {0x55, 19}, {0x14A, 19},          // backtick, =, keypad /
+		{0x1A, 17}, {0x22, 18},                       // Z, X
+		{0x2E, 17}, {0x3D, 18}, {0x73, 17}, {0x6C, 18} // 5, 7 on both the number row and keypad
+	};
+	for (auto [code, bit] : keyboard) {
+		key(code, true);
+		CHECK(R.emu__DOT__keys == (1u << bit) && !R.emu__DOT__power_key, "wrong key for PS/2 %03x", code);
+		key(code, false);
+		CHECK(!R.emu__DOT__keys && !R.emu__DOT__power_key, "stuck key for PS/2 %03x", code);
+	}
+	// Leave F1 through F12 to MiSTer.
+	for (int code : {0x05, 0x06, 0x04, 0x0C, 0x03, 0x0B, 0x83, 0x0A, 0x01, 0x09, 0x78, 0x07}) {
+		key(code, true);
+		CHECK(!R.emu__DOT__keys && !R.emu__DOT__power_key, "function key reached phone: PS/2 %02x", code);
+		key(code, false);
+	}
+
 	// every joystick input on its own, in the order of CONF_STR's J line
 	// (the digits other than 5 and 7 come after Power, which is not in the
 	// matrix), at its key's place in the vector
