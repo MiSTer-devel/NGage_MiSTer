@@ -596,7 +596,20 @@
 	// Extras > Apps looks for installed MIDlet suites on the card. Symbian
 	// creates the settings and record store itself on first launch.
 	async function readJar(blob, name, opts) {
-		const { entries } = await arcEntries(opts.arc, await bytesOf(blob), opts.tick, '-ssc-', 'META-INF/MANIFEST.MF');
+		const java = typeof module !== 'undefined' && module.exports ? require('./j2me.js') : root.NGageJ2ME;
+		if (!java) throw new CardError('jar', 'Java game support failed to load');
+		let bytes = await bytesOf(blob);
+		const fix = java.builds[await digest(bytes, 'SHA-256')];
+		if (fix) {
+			try {
+				bytes = java.rebuild(bytes, fix);
+			} catch {
+				throw new CardError('jar', 'could not apply the compatibility patch');
+			}
+			if (await digest(bytes, 'SHA-256') !== fix.output) throw new CardError('jar', 'patched JAR failed verification');
+			blob = new Blob([bytes]);
+		}
+		const { entries } = await arcEntries(opts.arc, bytes, opts.tick, '-ssc-', 'META-INF/MANIFEST.MF');
 		const manifest = entries.find((e) => e.path.toLowerCase() === 'meta-inf/manifest.mf');
 		if (!manifest) throw new CardError('jar', 'missing META-INF/MANIFEST.MF');
 		// Unfold continued lines in the main section, ignoring per-file digests.
@@ -612,10 +625,12 @@
 		const jad = main.replace(/^MIDlet-Jar-(Size|URL):.*\n?/gim, '').trim()
 			+ '\nMIDlet-Jar-Size: ' + blob.size + '\nMIDlet-Jar-URL: ' + base + '.jar\n';
 		const file = (leaf, data = new Blob()) => ({ path: dir + leaf, data });
-		return gameFromRoot(intake([
+		const game = gameFromRoot(intake([
 			file(base + '.jar', blob), file(base + '.jad', new Blob([jad])),
 			file('StartInstallFile.midp'), file('CompleteInstallFile.midp'),
 		]), title, name);
+		game.notes.push('Java game · ' + (fix ? 'N-Gage compatibility patch applied' : 'JAR unchanged'));
+		return game;
 	}
 
 	// ------------------------------------------------- reading what was dropped

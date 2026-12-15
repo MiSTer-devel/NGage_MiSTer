@@ -35,5 +35,9 @@ if __name__ == "__main__":
         copyfile(HERE / name, PUBLIC / name)
     for name in ("7zz.umd.js", "7zz.wasm", "License.txt", "unRarLicense.txt"):
         copyfile(HERE / "node_modules/7z-wasm" / name, PUBLIC / "vendor" / name)
+    copyfile(HERE / "node_modules/fflate/umd/index.js", PUBLIC / "vendor/fflate.js")
+    copyfile(HERE / "node_modules/fflate/LICENSE", PUBLIC / "vendor/fflate-LICENSE.txt")
+    patches = (HERE / "j2me/patches.json").read_text()
+    (PUBLIC / "j2me.js").write_text("globalThis.NGagePatches = " + patches + ";\n" + (HERE / "j2me.js").read_text())
     bundle_fixqd(PUBLIC)
     print("Built the firmware and card pages in public/")

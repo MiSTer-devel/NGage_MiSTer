@@ -16,6 +16,8 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { unzipSync } from 'fflate';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -146,7 +148,7 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	check(back.games.length === 1 && (await card.make(back.games)).kept && equal(await bytesOf((await card.make(back.games)).blob), await bytesOf(made.blob)),
 		'the card dropped back comes out as it is');
 
-	const jar = (manifest) => zip([['META-INF/MANIFEST.MF', new TextEncoder().encode(manifest)], ['Game.class', rnd(500, 1)]]);
+	const jar = (manifest, seed = 1) => zip([['META-INF/MANIFEST.MF', new TextEncoder().encode(manifest)], ['Game.class', rnd(500, seed)]]);
 	const midlet = jar('Manifest-Version: 1.0\r\nMIDlet-Name: Test\r\n Game\r\nMIDlet-Vendor: A/B\r\nMIDlet-Version: 1.1.0\r\n'
 		+ 'MIDlet-1: TestGame,,Game\r\nMIDlet-Jar-URL: old.jar\r\nMIDlet-Jar-Size: 1\r\n\r\nName: Game.class\r\n');
 	const java = (await card.read(midlet, 'renamed.JAR', opts)).games[0];
@@ -165,6 +167,49 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	check(shared.files.has(dir + 'testgame.jar') && shared.files.has('system/apps/alpha/alpha.app'), 'a zipped JAR shares a card with a native game');
 	await refused(() => card.read(jar('Main-Class: Game\n'), 'desktop.jar', opts), 'jar', 'a desktop Java application');
 	await refused(() => card.read(zip([]), 'empty.jar', opts), 'jar', 'a JAR without a manifest');
+
+	// Use a synthetic game so the patch path can run without commercial JARs.
+	const fixes = require('./j2me.js');
+	const hash = (b) => createHash('sha256').update(b).digest('hex');
+	const demo = 'Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\nMIDlet-Vendor: A/B\r\nMIDlet-Version: 1.0\r\n'
+		+ 'MIDlet-1: Demo,,Game\r\nMicroEdition-Profile: MIDP-2.0\r\n';
+	const testJar = jar(demo);
+	const bytes = await bytesOf(testJar);
+	const fix = {
+		manifest: { 'MIDlet-Vendor': 'Studio', 'MicroEdition-Profile': 'MIDP-1.0' },
+		edits: { 'Game.class': [[0, 1, 'AQI='], [4, 6, '']] },
+		add: { 'DGC.class': 'DGC' },
+	};
+	const key = hash(bytes);
+	fixes.builds[key] = fix;
+	try {
+		fix.output = hash(fixes.rebuild(bytes, fix));
+		const other = (await card.read(jar(demo, 2), 'Demo.jar', opts)).games[0];
+		check(other.notes.some((n) => n.includes('JAR unchanged')),
+			'a different JAR with the same name and version skips the patch');
+		const patched = await card.read(zip([['renamed.JAR', bytes]]), 'games.zip', opts);
+		const game = patched.games[0];
+		const fat = await readBack(await card.make([game]), wantOf(game), 'patched Java game');
+		const base = 'system/midp/studio/untrusted/demo/1_090/demo';
+		const installedJar = fat.files.get(base + '.jar').data;
+		const contents = unzipSync(await bytesOf(installedJar));
+		const original = unzipSync(bytes)['Game.class'];
+		check(game.notes.some((n) => n.includes('patch applied')) &&
+			equal(contents['Game.class'], Uint8Array.from([1, 2, ...original.slice(1, 4), ...original.slice(6)])) &&
+			equal(contents['DGC.class'], Buffer.from(fixes.helpers.DGC, 'base64')),
+			'a renamed JAR inside a ZIP gets the matching class edits and helper');
+		const desc = await fat.files.get(base + '.jad').data.text();
+		check(desc.includes('MicroEdition-Profile: MIDP-1.0\n') && desc.includes('MIDlet-Jar-Size: ' + installedJar.size + '\n')
+			&& new TextDecoder().decode(contents['META-INF/MANIFEST.MF']).includes('MIDlet-Vendor: Studio'),
+			'the patched manifest determines the installation path, descriptor and JAR size');
+		const repeat = (await card.read(installedJar, 'Demo.jar', opts)).games[0];
+		check(equal(await bytesOf(repeat.files.get(base + '.jar').data), await bytesOf(installedJar)),
+			'the installed JAR passes through unchanged on a second drop');
+		fix.output = 'wrong checksum';
+		await refused(() => card.read(testJar, 'Demo.jar', opts), 'jar', 'a patch with the wrong output checksum');
+	} finally {
+		delete fixes.builds[key];
+	}
 
 	// the same files as a dropped folder, with a stray Libs folder beside System and junk
 	const entries = beta.map(([n, b]) => ({ path: 'Beta/' + n.replace('System/Libs/', 'Libs/'), data: new Blob([b]), time: Date.UTC(2005, 5, 1) }));

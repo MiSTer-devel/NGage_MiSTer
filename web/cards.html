@@ -85,8 +85,9 @@
 	<section class="notes">
 		<h2>Supported files</h2>
 		<p>
-			For J2ME games, drop the <span class="file">.jar</span> file.
-			The card maker installs the game on the card.
+			Java (J2ME) games and native N-Gage games can share an <span class="file">.mmc</span> card.
+			Drop a <span class="file">.jar</span> file to install a Java game.
+			The card maker patches known builds for compatibility and copies other JARs unchanged.
 		</p>
 		<p>
 			Use a folder or a ZIP, RAR or 7z archive containing the game's
@@ -116,6 +117,8 @@
 	</section>
 </main>
 <script src="vendor/7zz.umd.js"></script>
+<script src="vendor/fflate.js"></script>
+<script src="j2me.js"></script>
 <script src="card.js"></script>
 <script src="cards.js"></script>
 </body>
