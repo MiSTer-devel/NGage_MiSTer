@@ -8,7 +8,7 @@ from sys import executable
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from build import downloads
+from build import bundle_fixqd
 from drives import MODULE, MODULE_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +56,7 @@ def check(root, model, expected):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    downloads(root)
+    bundle_fixqd(root)
     for model, expected in PAIRS.items():
         check(root, model, expected)
     with ZipFile(root / "FixQD-0.666.zip") as source:

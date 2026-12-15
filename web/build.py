@@ -5,8 +5,6 @@ from pathlib import Path
 from shutil import copyfile, rmtree
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from drives import images
-
 HERE = Path(__file__).resolve().parent
 PUBLIC = HERE / "public"
 
@@ -19,10 +17,7 @@ def bundle(path, files):
             out.writestr(item, data, compress_type=ZIP_DEFLATED)
 
 
-def downloads(dest):
-    bundle(dest / "NGage-QD-drives.zip", images())
-    bundle(dest / "NGage-original-drives.zip", images(original=True))
-
+def bundle_fixqd(dest):
     source = HERE / "fixqd"
     files = {"System/Recogs/FixQD.mdl": (source / "FixQD.mdl").read_bytes()}
     for name in ("COPYING", "README.md", "common/inc/CommonEngine.hpp", "common/inc/SharedData.hpp",
@@ -40,5 +35,5 @@ if __name__ == "__main__":
         copyfile(HERE / name, PUBLIC / name)
     for name in ("7zz.umd.js", "7zz.wasm", "License.txt", "unRarLicense.txt"):
         copyfile(HERE / "node_modules/7z-wasm" / name, PUBLIC / "vendor" / name)
-    downloads(PUBLIC)
+    bundle_fixqd(PUBLIC)
     print("Built the firmware and card pages in public/")

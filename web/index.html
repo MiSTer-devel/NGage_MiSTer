@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N-Gage QD firmware unpacker</title>
-<meta name="description" content="Extract N-Gage QD 4.10 ROMs and download the C: drive and settings for either N-Gage model on MiSTer.">
+<meta name="description" content="Extract the two N-Gage QD 4.10 firmware ROMs for MiSTer in your browser.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -53,26 +53,18 @@
 
 	<noscript><p class="status is-error">Enable JavaScript to unpack the firmware.</p></noscript>
 
-	<section class="notes" id="drives">
-		<h2>C: drive and settings</h2>
-		<p class="bay-pick">
-			<a class="button" href="NGage-QD-drives.zip" download>N-Gage QD (.zip)</a>
-			<a class="button quiet" href="NGage-original-drives.zip" download>Original N-Gage (.zip)</a>
+	<section class="notes">
+		<h2>First boot</h2>
+		<p>
+			Save both ROMs in <span class="file">games/NGage/</span>.
+			Extract <span class="file">blank-drives.zip</span> from the core
+			release into the same folder. Keep any existing VHD files to
+			preserve your saves.
 		</p>
 		<p>
-			Extract <span class="file">boot0.vhd</span> and
-			<span class="file">boot1.vhd</span> to
-			<span class="file">games/NGage/</span> alongside the ROMs.
-			Keep both files writable and back them up together.
-			Use these files only for a new phone. Replacing the drives erases your saves.
+			The QD drive includes FixQD 0.666 by zg.
+			<a href="FixQD-0.666.zip" download>Source and license</a>
 		</p>
-		<p id="about-fixqd">
-			The QD loads FixQD from C: at startup to stop background scans
-			that can interrupt play. The original N-Gage formats a blank drive
-			on first boot.
-			<a href="FixQD-0.666.zip" download>FixQD 0.666 by zg, with source and license</a>.
-		</p>
-		<p><a href="cards.html">Make a game card</a></p>
 	</section>
 
 	<section class="notes">
