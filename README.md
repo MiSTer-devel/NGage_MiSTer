@@ -12,12 +12,8 @@ Nokia's original firmware.
 - 176 × 208 color display, upright or rotated 90° in either direction
 - 16-bit mono sound at 8 or 16 kHz
 - The phone's full keypad, soft keys and rocker on a [keyboard or gamepad](#controls)
-- Built-in test SIM
-- MMC images made from a single Aaru dump keep the card's ID and
-  write protection
 - Writable [game cards](#game-cards) for one or more games
 - Automatic saves for the C: drive and phone settings
-- Date and time set from MiSTer's clock at boot
 - [Launchers](docs/FIRMWARE-PROFILES.md#using-more-than-one-firmware)
   with separate saves for each firmware version
 
