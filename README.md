@@ -7,6 +7,7 @@ Nokia's original firmware.
 
 - Original N-Gage (NEM-4) or N-Gage QD (RH-29), detected automatically
   from the firmware
+- Support for J2ME games using MIDP 1.0
 - [ARM925T processor](docs/CPU.md) at 104 MHz, 16 MiB of RAM and
   24 MiB of NOR flash
 - 176 × 208 color display, upright or rotated 90° in either direction
