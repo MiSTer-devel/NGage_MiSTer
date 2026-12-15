@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>N-Gage game card maker</title>
-<meta name="description" content="Make .mmc images for the MiSTer N-Gage core from game folders, archives or card dumps.">
+<meta name="description" content="Make .mmc images for the MiSTer N-Gage core from game folders, archives, J2ME games or card dumps.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -25,7 +25,7 @@
 		<div class="bay-top">
 			<div class="bay-what">
 				<p class="bay-ask" id="ask">Drop games here</p>
-				<p class="bay-name">.zip, .rar or .7z, a game folder or a card dump</p>
+				<p class="bay-name">.zip, .rar, .7z, .jar, a game folder or a card dump</p>
 			</div>
 			<div class="bay-pick">
 				<input class="picker" type="file" id="file" multiple>
@@ -77,12 +77,17 @@
 			Save the <span class="file">.mmc</span> image in
 			<span class="file">games/NGage/</span> and select <b>Mount MMC card</b>.
 			If the game doesn't start, press Home to open the phone's menu.
+			Open Java games under <b>Extras → Apps</b>.
 			Exit the game before changing cards.
 		</p>
 	</section>
 
 	<section class="notes">
 		<h2>Supported files</h2>
+		<p>
+			For J2ME games, drop the <span class="file">.jar</span> file.
+			The card maker installs the game on the card.
+		</p>
 		<p>
 			Use a folder or a ZIP, RAR or 7z archive containing the game's
 			<span class="file">System</span> folder. BLZ packages and SIS installers

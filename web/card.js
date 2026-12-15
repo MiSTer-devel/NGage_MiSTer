@@ -4,6 +4,7 @@
 // tools/mkcard.py does, from what a game comes as:
 //   - the card's files, the way cracked games are passed around: a folder
 //     that holds System, or an archive of one (.zip, .rar, .7z);
+//   - a Java ME game (.jar);
 //   - an Aaru dump of a card (.aaruf, or the zip it came in);
 //   - a card image: an .mmc made earlier, or raw sectors.
 // Everything happens on the bytes handed in; nothing is sent anywhere.
@@ -48,13 +49,13 @@
 	const STRAY = ['apps', 'libs', 'programs'];
 	const CANON = { system: 'System', apps: 'Apps', libs: 'Libs', programs: 'Programs', data: 'Data' };
 	const SHAREABLE = ['system/libs/', 'system/programs/'];
-	const INSIDE = new Set(['rar', '7z', 'zip', 'aaruf', 'img', 'mmc', 'blz', 'sis']);   // looked at inside a folder or an archive
+	const INSIDE = new Set(['rar', '7z', 'zip', 'jar', 'aaruf', 'img', 'mmc', 'blz', 'sis']);   // looked at inside a folder or an archive
 
 	class CardError extends Error {
 		constructor(code, detail) {
 			super(detail || code);
 			this.name = 'CardError';
-			// not-game (nothing this knows), no-system (no card files), blz, sis,
+			// not-game (nothing this knows), no-system (no card files), jar, blz, sis,
 			// damaged, unsupported, too-large (an archive), names, clash (games
 			// that cannot share a card), too-big (more than a card holds)
 			this.code = code;
@@ -142,11 +143,11 @@
 	}
 
 	// The files of an archive: { entries: [{ path, data, size, time }], dirs }
-	async function arcEntries(arc, bytes, tick) {
+	async function arcEntries(arc, bytes, tick, ...filters) {
 		const run = await sevenZip(arc, (fs) => {
 			fs.writeFile('/archive', bytes);
 			fs.mkdir('/out');
-		}, ['x', '/archive', '-o/out', '-y', '-bd', '-pnone']);
+		}, ['x', '/archive', '-o/out', '-y', '-bd', '-pnone', ...filters]);
 		// 7-Zip's exit code 1 is a warning (data after the archive's end, say): its files are whole
 		if (run.code > 1) {
 			const said = run.said;
@@ -592,6 +593,31 @@
 		return game;
 	}
 
+	// Extras > Apps looks for installed MIDlet suites on the card. Symbian
+	// creates the settings and record store itself on first launch.
+	async function readJar(blob, name, opts) {
+		const { entries } = await arcEntries(opts.arc, await bytesOf(blob), opts.tick, '-ssc-', 'META-INF/MANIFEST.MF');
+		const manifest = entries.find((e) => e.path.toLowerCase() === 'meta-inf/manifest.mf');
+		if (!manifest) throw new CardError('jar', 'missing META-INF/MANIFEST.MF');
+		// Unfold continued lines in the main section, ignoring per-file digests.
+		const main = (await manifest.data.text()).replace(/\r\n?/g, '\n').split('\n\n', 1)[0].replace(/\n /g, '');
+		const fields = new Map([...main.matchAll(/^([\w-]+):[ \t]*(.*)$/gm)].map(([, k, v]) => [k.toLowerCase(), v.trim()]));
+		const title = fields.get('midlet-name'), vendor = fields.get('midlet-vendor'), version = fields.get('midlet-version');
+		if (!title || !vendor || !version || !fields.get('midlet-1')) throw new CardError('jar', 'incomplete MIDlet manifest');
+
+		// Symbian writes version dots as "_09", e.g. 1.1.0 becomes 1_091_090.
+		const safe = (s) => s.replace(/[\x00-\x1f"*/:<>?\\|]/g, '_').replace(/[. ]+$/, '_');
+		const base = safe(title);
+		const dir = 'System/midp/' + safe(vendor) + '/untrusted/' + base + '/' + safe(version).replaceAll('.', '_09') + '/';
+		const jad = main.replace(/^MIDlet-Jar-(Size|URL):.*\n?/gim, '').trim()
+			+ '\nMIDlet-Jar-Size: ' + blob.size + '\nMIDlet-Jar-URL: ' + base + '.jar\n';
+		const file = (leaf, data = new Blob()) => ({ path: dir + leaf, data });
+		return gameFromRoot(intake([
+			file(base + '.jar', blob), file(base + '.jad', new Blob([jad])),
+			file('StartInstallFile.midp'), file('CompleteInstallFile.midp'),
+		]), title, name);
+	}
+
 	// ------------------------------------------------- reading what was dropped
 
 	function sniff(h, name) {
@@ -599,7 +625,7 @@
 		if (s === 'AARUFRMT' || s === 'DICMFRMT') return 'aaru';
 		if (s.startsWith('Rar!\x1a\x07')) return 'arc';
 		if (h[0] === 0x37 && h[1] === 0x7A && h[2] === 0xBC && h[3] === 0xAF && h[4] === 0x27 && h[5] === 0x1C) return 'arc';
-		if (h[0] === 0x50 && h[1] === 0x4B && ((h[2] === 3 && h[3] === 4) || (h[2] === 5 && h[3] === 6))) return 'arc';
+		if (h[0] === 0x50 && h[1] === 0x4B && ((h[2] === 3 && h[3] === 4) || (h[2] === 5 && h[3] === 6))) return extOf(name) === 'jar' ? 'jar' : 'arc';
 		if (s.startsWith('NGPK') || extOf(name) === 'blz') return 'blz';
 		if (extOf(name) === 'sis' || (h.length >= 12 && u32(h, 8) === 0x10000419)) return 'sis';
 		return 'image';
@@ -617,13 +643,16 @@
 				return;
 			}
 			if (blob.size > ARCHIVE_MAX) throw new CardError('too-large', 'archive exceeds the 512 MiB limit');
-			const bytes = await bytesOf(blob);
 			if (kind === 'aaru') {
-				out.games.push(await readAaru(bytes, name, cicm, opts.arc));
+				out.games.push(await readAaru(await bytesOf(blob), name, cicm, opts.arc));
 				return;
 			}
 			if (!opts.arc) throw new CardError('unsupported', '7-Zip failed to load');
-			const got = await arcEntries(opts.arc, bytes, opts.tick);
+			if (kind === 'jar') {
+				out.games.push(await readJar(blob, name, opts));
+				return;
+			}
+			const got = await arcEntries(opts.arc, await bytesOf(blob), opts.tick);
 			await readEntries(out, got.entries, got.dirs, stem(name), name, opts, depth + 1);
 		} catch (e) {
 			if (!(e instanceof CardError)) throw e;

@@ -34,14 +34,14 @@ Nokia's original firmware.
 
 ## Game cards
 
-Drop a game folder, archive (ZIP, RAR or 7z) or Aaru dump into the
+Drop a game folder, archive (ZIP, RAR or 7z), J2ME `.jar` or Aaru dump into the
 [card maker](https://ngage-mister.vercel.app/cards). Save the `.mmc`
 image in `games/NGage/`. Several games can share a card up to 1 GB.
 If a game asks for its own card, make a separate image.
 
 Choose **Mount MMC card**. If the game doesn't start, press Home to open
-the phone's menu. Exit the game before changing cards. MiSTer remembers
-the last card you mounted.
+the phone's menu. Open Java games under **Extras → Apps**.
+Exit the game before changing cards. MiSTer remembers the last card you mounted.
 
 The QD loads [FixQD by zg](web/fixqd/) from C: at startup. It stops
 background scans that can interrupt play on large cards.

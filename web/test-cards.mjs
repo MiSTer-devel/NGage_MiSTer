@@ -146,6 +146,26 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	check(back.games.length === 1 && (await card.make(back.games)).kept && equal(await bytesOf((await card.make(back.games)).blob), await bytesOf(made.blob)),
 		'the card dropped back comes out as it is');
 
+	const jar = (manifest) => zip([['META-INF/MANIFEST.MF', new TextEncoder().encode(manifest)], ['Game.class', rnd(500, 1)]]);
+	const midlet = jar('Manifest-Version: 1.0\r\nMIDlet-Name: Test\r\n Game\r\nMIDlet-Vendor: A/B\r\nMIDlet-Version: 1.1.0\r\n'
+		+ 'MIDlet-1: TestGame,,Game\r\nMIDlet-Jar-URL: old.jar\r\nMIDlet-Jar-Size: 1\r\n\r\nName: Game.class\r\n');
+	const java = (await card.read(midlet, 'renamed.JAR', opts)).games[0];
+	const dir = 'system/midp/a_b/untrusted/testgame/1_091_090/';
+	const installed = await readBack(await card.make([java]), wantOf(java), 'J2ME');
+	const files = installed.files;
+	check(java.name === 'TestGame' && files.size === 4 && equal(await bytesOf(files.get(dir + 'testgame.jar').data), await bytesOf(midlet)),
+		'the manifest names the game and the original JAR is intact');
+	const jad = await files.get(dir + 'testgame.jad').data.text();
+	check(jad.includes('MIDlet-Name: TestGame\n') && jad.endsWith('MIDlet-Jar-Size: ' + midlet.size + '\nMIDlet-Jar-URL: TestGame.jar\n')
+		&& !/old\.jar|Size: 1\n|Game\.class/.test(jad), 'the descriptor points to the local JAR and omits per-file attributes');
+	check(['startinstallfile.midp', 'completeinstallfile.midp'].every((n) => files.get(dir + n)?.size === 0), 'both installation markers are empty');
+	const nested = await card.read(zip([['games/game.jar', await bytesOf(midlet)]]), 'collection.zip', opts);
+	const mixed = await card.make([a, ...nested.games]);
+	const shared = await card.readFat(mixed.blob.slice(0, -512));
+	check(shared.files.has(dir + 'testgame.jar') && shared.files.has('system/apps/alpha/alpha.app'), 'a zipped JAR shares a card with a native game');
+	await refused(() => card.read(jar('Main-Class: Game\n'), 'desktop.jar', opts), 'jar', 'a desktop Java application');
+	await refused(() => card.read(zip([]), 'empty.jar', opts), 'jar', 'a JAR without a manifest');
+
 	// the same files as a dropped folder, with a stray Libs folder beside System and junk
 	const entries = beta.map(([n, b]) => ({ path: 'Beta/' + n.replace('System/Libs/', 'Libs/'), data: new Blob([b]), time: Date.UTC(2005, 5, 1) }));
 	entries.push({ path: 'Beta/Thumbs.db', data: new Blob([rnd(10, 1)]), time: 0 }, { path: 'Beta/__MACOSX/x', data: new Blob([rnd(10, 1)]), time: 0 });

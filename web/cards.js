@@ -35,8 +35,9 @@
 		switch (error.code) {
 			case 'blz': return name + ' requires the BLZ installer on the phone.';
 			case 'sis': return name + ' is a SIS package. Install it on the phone.';
-			case 'no-system': return name + ' has no game files. Choose a folder containing System.';
-			case 'not-game': return name + ' is unrecognized. Use a game archive, folder or card dump.';
+			case 'jar': return name + ' has no usable J2ME game (' + error.message + ').';
+			case 'no-system': return name + ' has no game files. Choose a folder containing System or a J2ME .jar.';
+			case 'not-game': return name + ' is unrecognized. Use a game archive, folder, J2ME .jar or card dump.';
 			case 'damaged': return name + ' is incomplete or damaged (' + error.message + '). Try another copy.';
 			case 'unsupported':
 			case 'too-large': return name + ' (' + error.message + '). ' + self;
