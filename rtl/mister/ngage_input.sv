@@ -13,10 +13,10 @@
 // Keyboard (PS/2 set 2 codes from hps_io):
 //   arrows: rocker            Enter, keypad Enter, Space: OK
 //   0-9 and keypad 0-9: 0-9   Z: 5   X: 7
-//   keypad * or -: *          keypad / or =: #
-//   F1 / F2: left / right soft key      F3: Call   F4: End
-//   F5 or Home: Menu          Backspace or Delete: Clear
-//   left Shift: Edit          F8: Power
+//   keypad * or -: *          backtick, keypad / or =: #
+//   [ and ]: soft keys        A: Call   S: End
+//   Home: Menu                Backspace or Delete: Clear
+//   left Shift: Edit          P: Power
 module ngage_input (
 	input  logic                         clk,
 	input  logic                         reset,
@@ -70,15 +70,14 @@ module ngage_input (
 					8'h3E, 8'h75: kb[K_8]  <= down;
 					8'h46, 8'h7D: kb[K_9]  <= down;
 					8'h7C, 8'h7B: kb[K_STAR] <= down;       // keypad * and -
-					8'h55: kb[K_HASH]  <= down;             // =
-					8'h05: kb[K_LSOFT] <= down;             // F1
-					8'h06: kb[K_RSOFT] <= down;             // F2
-					8'h04: kb[K_CALL]  <= down;             // F3
-					8'h0C: kb[K_END]   <= down;             // F4
-					8'h03: kb[K_MENU]  <= down;             // F5
+					8'h0E, 8'h55: kb[K_HASH] <= down;       // backtick and =
+					8'h54: kb[K_LSOFT] <= down;             // [
+					8'h5B: kb[K_RSOFT] <= down;             // ]
+					8'h1C: kb[K_CALL]  <= down;             // A
+					8'h1B: kb[K_END]   <= down;             // S
 					8'h66: kb[K_CLEAR] <= down;             // Backspace
 					8'h12: kb[K_EDIT]  <= down;             // left Shift
-					8'h0A: kb_power    <= down;             // F8
+					8'h4D: kb_power    <= down;             // P
 					default: ;
 				endcase
 			end

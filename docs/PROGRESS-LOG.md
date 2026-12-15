@@ -98,17 +98,17 @@ partial writes. An in-game timer alone also misses visible stalls.
 
 Quartus Prime Lite 17.0.2 met timing at 104 MHz for
 [NGage_20261214.rbf](../releases/NGage_20261214.rbf?raw=true)
-with fitter seed 146. The phone comparisons above used seed 6.
+with fitter seed 152. The phone comparisons above used seed 6.
 
 | Check | Worst slack across four corners |
 | --- | ---: |
-| Setup | +0.018 ns |
-| Hold | +0.029 ns |
-| Recovery | +3.844 ns |
-| Removal | +0.534 ns |
+| Setup | +0.058 ns |
+| Hold | +0.032 ns |
+| Recovery | +3.825 ns |
+| Removal | +0.550 ns |
 
-The fit used 32,823 ALMs, 41,357 registers, 426 M10Ks and 43 DSP blocks.
-The RBF SHA-256 is `f70bb28cbbfbb443be577b847f2b57df6de67fc320e62ba8ca9cd6f63c51de67`.
+The fit used 33,201 ALMs, 40,793 registers, 426 M10Ks and 43 DSP blocks.
+The RBF SHA-256 is `d9032fe269afcaafea656a8a04562a29b55c1d89439bc488cd9525c61e659941`.
 
 See [Building](BUILDING.md#build-the-core) for timing reports and
 [fit_compare.py](../tools/fit_compare.py) for comparing paths across fits.

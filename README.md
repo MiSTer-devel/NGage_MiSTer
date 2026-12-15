@@ -43,7 +43,7 @@ Drop a game folder, archive (ZIP, RAR or 7z) or Aaru dump into the
 image in `games/NGage/`. Several games can share a card up to 1 GB.
 If a game asks for its own card, make a separate image.
 
-Choose **Mount MMC card**. If the game doesn't start, press F5 to open
+Choose **Mount MMC card**. If the game doesn't start, press Home to open
 the phone's menu. Exit the game before changing cards. MiSTer remembers
 the last card you mounted.
 
@@ -66,17 +66,17 @@ confirmation before powering off.
 | Rocker | Arrow keys | D-pad |
 | 5, 7 | Z, X | A, B |
 | OK | Enter or Space | X |
-| Left and right soft keys | F1, F2 | L, R |
-| Menu | F5 or Home | Start |
-| Call | F3 | Select |
-| End | F4 | |
-| 0 | 0 | Y |
+| Left and right soft keys | `[`, `]` | L, R |
+| Menu | Home | Start |
+| Call | A | Select |
+| End | S | |
+| 0 | 0 or keypad 0 | Y |
 | 1–9 | Number row or keypad | |
 | `*` | Keypad `*` or keypad `-` | |
-| `#` | Keypad `/` or `=` | |
+| `#` | Backtick (left of 1), `=` or keypad `/` | |
 | Clear | Backspace or Delete | |
 | Edit | Left Shift | |
-| Power | F8 | |
+| Power | P | |
 
 ## Troubleshooting
 

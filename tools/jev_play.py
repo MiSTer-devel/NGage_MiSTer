@@ -51,8 +51,8 @@ MENU_KEYS = {
     "up": "move the highlight up",
     "left": "move the highlight or selection left",
     "right": "move the highlight or selection right",
-    "f1": "the left soft key: Options, Select, Yes, OK, Start",
-    "f2": "the right soft key: Back, Exit, No, Cancel",
+    "lbracket": "the left soft key: Options, Select, Yes, OK, Start",
+    "rbracket": "the right soft key: Back, Exit, No, Cancel",
     "5": "the main game action key (also starts or skips in many games)",
     "wait": "no key: the screen is still changing, loading or animating",
 }
@@ -239,8 +239,8 @@ class Run:
     def context(self, phase):
         return (f"A Nokia N-Gage QD (a Symbian phone with a 176x208 portrait screen) is running "
                 f"the game '{self.game}' from its game card. Phase: {phase}. The keypad has a "
-                f"rocker (up/down/left/right), 5 and 7 as game keys, two soft keys (left F1, "
-                f"right F2) and OK (enter)."
+                f"rocker (up/down/left/right), 5 and 7 as game keys, two soft keys (lbracket "
+                f"and rbracket) and OK (enter)."
                 + (" A small block of black-and-white debug bits is drawn at the top left of the screen; ignore it." if self.overlay else "")
                 + " Screenshot of the screen now:")
 
@@ -333,7 +333,7 @@ class Run:
     def launch(self):
         """Menu, find the game's row, OK."""
         self.step("the phone's idle screen", MENU_KEYS)
-        self.act("f5", note="menu")
+        self.act("home", note="menu")
         for _ in range(12):            # the icon grid takes up to 12 s to fill; presses before that are lost
             time.sleep(2)
             screen, conf, _, _ = self.step("the phone's application menu is opening", MENU_KEYS)
