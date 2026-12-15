@@ -10,9 +10,9 @@ The core selects the phone model from the sizes of `boot0.rom` and
 
 ## N-Gage QD
 
-The [QD drives](https://ngage-mister.vercel.app/NGage-QD-drives.zip)
-include [FixQD](../web/fixqd/) on C:. Extract both VHD files to
-`games/NGage/` alongside the ROMs.
+Extract [blank-drives.zip](../releases/blank-drives.zip?raw=true)
+to `games/NGage/` alongside the ROMs. The QD drive includes
+[FixQD](../web/fixqd/) on C:.
 
 The [firmware unpacker](https://ngage-mister.vercel.app/) extracts QD
 4.10. Use any one of these inputs.
@@ -34,18 +34,18 @@ language pack.
 
 ## Original N-Gage
 
-Use 4.03 flash images in the NEM-4 layout above. Extract both files
-from the [original N-Gage drives](https://ngage-mister.vercel.app/NGage-original-drives.zip)
-to `games/NGage/` alongside the ROMs. Allow about two minutes for the
-phone to format C: on first boot.
+Use 4.03 flash images in the NEM-4 layout above. Extract
+[extras/blank-4.0.3-drives.zip](../releases/extras/blank-4.0.3-drives.zip?raw=true)
+to `games/NGage/` alongside the ROMs. The phone takes about two minutes
+to format C: on first boot.
 
 If 4.03 reports “App. closed Main” with a large card inserted, unmount
 it and restart with a smaller card. Keep the drive and settings files.
 
 ## Using more than one firmware
 
-Give each firmware version its own C: drive and matching settings file.
-Use the download for that phone model.
+Both ZIPs contain `boot0.vhd` and `boot1.vhd`. Extract the matching
+pair into a separate folder for each firmware version.
 
 The [launchers](launchers/) look in `games/NGage/403/`, `410/`, `415/`
 or `417/`. In each folder, save the 4 MiB drive as `c.vhd` and the

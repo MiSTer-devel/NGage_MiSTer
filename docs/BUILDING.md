@@ -52,7 +52,7 @@ the individual benches. The board tests run sequentially and write to
 | `make -C sim flash-slots` | Clock enables and register holds for the three-cycle NOR paths in [NGage.sdc](../NGage.sdc). Requires sv2v and Yosys. |
 | `make -C sim flashcopy hps-read-test` | CPU flash copy and HPS disk reads. Requires ARM bare-metal binutils. |
 | `make scramble-check` | Python and C flash descramblers. The `ddrflash` bench checks the RTL. |
-| `make pmm-check` | Check both drive downloads and the command-line tools, including overwrite protection. Requires Python 3. |
+| `make pmm-check` | Check both release ZIPs against the command-line tools and test overwrite protection. Requires Python 3. |
 
 ### CPU changes
 
@@ -101,7 +101,7 @@ python3 -I tools/mkphone.py --qd build/new-phone
 python3 -I tools/mkpmm.py --list build/new-phone/boot1.vhd
 ```
 
-The first command creates the [QD drives](https://ngage-mister.vercel.app/#drives)
+The first command creates the [QD drives](../releases/blank-drives.zip?raw=true)
 with FixQD on C:. Omit `--qd` for the original N-Gage's blank drive and
 settings. The command refuses to overwrite either file. Use `--original`
 with `mkpmm.py --list` to read the original N-Gage's 16 KiB sectors.
@@ -137,8 +137,8 @@ that carries those registers in a MiSTer image.
 
 ## Browser tools
 
-The site build uses Python 3 to create both drive ZIPs and Node.js to
-install the archive reader. Firmware and games stay in the browser.
+The site build requires Python 3 and Node.js. Firmware and games stay
+in the browser.
 
 ```sh
 npm ci --prefix web

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Check both website downloads and CLI against the pairs tested on MiSTer."""
+"""Check both release ZIPs and the CLI against the pairs tested on MiSTer."""
 from hashlib import sha256
 from pathlib import Path
 from subprocess import run
@@ -11,7 +11,8 @@ from zipfile import ZipFile
 from build import downloads
 from drives import MODULE, MODULE_SHA256
 
-TOOLS = Path(__file__).resolve().parents[1] / "tools"
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools"
 PAIRS = {
     "QD": ("044c4366e62ca0e83e65e2eae3426a0ee3fab5d7f9ea3423d6a7c2510563c63f",
            "8a836235a53a76a6e5428c41020d8133e4743b6a6b940f2fd413fcd9caabfbe7"),
@@ -26,7 +27,8 @@ def check(root, model, expected):
     create = [executable, "-I", TOOLS / "mkphone.py", *args, out]
     run(create, check=True)
     run([executable, "-I", TOOLS / "mkpmm.py", *args, "--check", out / "boot1.vhd"], check=True)
-    with ZipFile(root / f"NGage-{model}-drives.zip") as archive:
+    release = "blank-drives.zip" if model == "QD" else "extras/blank-4.0.3-drives.zip"
+    with ZipFile(ROOT / "releases" / release) as archive:
         assert sorted(archive.namelist()) == ["boot0.vhd", "boot1.vhd"]
         for i, digest in enumerate(expected):
             name = f"boot{i}.vhd"

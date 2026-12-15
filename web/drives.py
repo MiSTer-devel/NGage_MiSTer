@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Build matching N-Gage startup files for the website and tools/mkphone.py."""
+"""Build matching N-Gage startup files for releases and the command-line tools."""
 import hashlib
 from pathlib import Path
 from struct import pack

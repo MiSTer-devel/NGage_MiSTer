@@ -28,8 +28,8 @@ Nokia's original firmware.
 
 1. Drop the firmware ZIP into the [firmware unpacker](https://ngage-mister.vercel.app/).
    Save `boot0.rom` and `boot1.rom` in `games/NGage/`.
-2. Download the [QD drives](https://ngage-mister.vercel.app/NGage-QD-drives.zip)
-   and extract `boot0.vhd` and `boot1.vhd` into the same folder.
+2. Extract [blank-drives.zip](releases/blank-drives.zip?raw=true)
+   into the same folder. It contains `boot0.vhd` and `boot1.vhd`.
 3. Start the core. Press Enter (X on a gamepad) at the time and date prompts.
 
 ## Game cards

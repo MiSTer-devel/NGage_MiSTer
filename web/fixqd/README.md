@@ -7,7 +7,7 @@ The QD scans the card for games in the background. On a crowded card
 this can interrupt play. FixQD disables the scan in memory until the
 phone powers off. It works only on the QD.
 
-The [QD drive](https://ngage-mister.vercel.app/#drives) includes
+The QD drive in `blank-drives.zip` includes
 `C:\System\Recogs\FixQD.mdl`. The phone loads it at startup, so it
 works across card changes. The card maker doesn't add FixQD.
 The original N-Gage drive starts blank.
