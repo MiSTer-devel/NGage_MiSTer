@@ -37,7 +37,8 @@ Nokia's original firmware.
 
 Drop a game folder, archive (ZIP, RAR or 7z), J2ME `.jar` or Aaru dump into the
 [card maker](https://ngage-mister.vercel.app/cards). Save the `.mmc`
-image in `games/NGage/`. Several games can share a card up to 1 GB.
+image in `games/NGage/`. Several games can share a card up to 2 GB.
+Cards larger than 1 GB require a core with 1024-byte MMC read support.
 If a game asks for its own card, make a separate image.
 
 Choose **Mount MMC card**. If the game doesn't start, press Home to open

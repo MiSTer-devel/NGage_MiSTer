@@ -64,7 +64,7 @@ async function readBack(made, want, what) {
 	const blocks = ((((csd[6] & 3) << 10) | (csd[7] << 2) | (csd[8] >> 6)) + 1) * 2 ** ((((csd[9] & 3) << 1) | (csd[10] >> 7)) + 2);
 	check(size % 512 === 0 && new TextDecoder().decode(tail.subarray(0, 8)) === 'NGAGEMMC' && tail[8] === 1,
 		what + ': ' + made.save + ', ' + made.mb + ' MB card, ' + size + ' bytes, registers at its end');
-	check(made.kept || blocks * 512 === size - 512, what + ': the CSD\'s capacity is the card\'s (' + blocks + ' blocks)');
+	check(made.kept || blocks * 2 ** (csd[5] & 15) === size - 512, what + ': the CSD\'s capacity is the card\'s (' + blocks + ' blocks)');
 	const fat = await card.readFat(made.blob.slice(0, size - 512));
 	let wrong = [...want.keys()].filter((low) => !fat.files.has(low)).length + [...fat.files.keys()].filter((low) => !want.has(low)).length;
 	for (const [low, f] of want) {
@@ -247,10 +247,26 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const rar = Uint8Array.from([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00, ...rnd(200, 5)]);
 	await refused(() => card.read(new Blob([rar]), 'bad.rar', opts), 'damaged', 'a RAR file of noise');
 	const big = [['System/Apps/Big/Big.app', e32(1, 1, [])]];
-	const fake = { size: 1100 * 1048576, slice: () => new Blob([]) };
 	const huge = (await card.read(zip(big), 'big.zip', opts)).games[0];
-	huge.files.set('system/apps/big/big.dat', { path: 'System/Apps/Big/big.dat', name: 'big.dat', data: fake, size: fake.size, time: 0 });
-	await refused(() => card.make([huge]), 'too-big', 'more than a 1 GB card holds');
+	// Reuse the same MiB without materializing a multi-gigabyte buffer.
+	const mib = new Blob([new Uint8Array(1048576)]);
+	const withData = (mb) => {
+		const data = new Blob(Array(mb).fill(mib));
+		huge.files.set('system/apps/big/big.dat', { path: 'System/Apps/Big/big.dat', name: 'big.dat', data, size: data.size, time: 0 });
+		return card.make([huge]);
+	};
+	for (const [mb, readLen] of [[1024, 9], [2048, 10]]) {
+		const made = await withData(mb / 2);
+		const raw = made.blob.slice(0, -512);
+		const csd = await bytesOf(made.blob.slice(-480, -464));
+		check(made.mb === mb && raw.size === 4095 * 512 * 2 ** readLen && (csd[5] & 15) === readLen
+			&& ((csd[12] & 3) << 2 | csd[13] >> 6) === 9, mb + ' MB capacity, read and write lengths');
+		const game = (await card.read(raw, 'big.img', opts)).games[0];
+		check(game.files.get('system/apps/big/big.dat').size === mb / 2 * mib.size, mb + ' MB FAT16 file size');
+		const rewrapped = await card.make([game]);
+		check(equal(csd, await bytesOf(rewrapped.blob.slice(-480, -464))), mb + ' MB raw image reproduces the same CSD');
+	}
+	await refused(() => withData(2048), 'too-big', 'more than a 2 GB card holds');
 }
 
 // ---------------------------------------------------------------- real games

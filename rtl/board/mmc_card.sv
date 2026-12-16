@@ -15,9 +15,9 @@
 //   48  OCR, 4 bytes, most significant first (bit 31, the busy bit, ignored)
 // The card's data is then the file without that block. Without the magic the
 // whole file is data, and the card is a writable MiSTer card: CID MID 0,
-// product "MiSTer"; CSD with command classes 0, 2 and 4, 512-byte blocks,
-// partial and misaligned reads, the capacity rounded down from the file size
-// (at most 1 GB), and TMP_WRITE_PROTECT if the file was mounted read-only;
+// product "MiSTer"; CSD with command classes 0, 2 and 4, 512-byte read
+// blocks (1024 above 1 GiB), the capacity rounded down from the file size
+// (at most 2 GiB), and TMP_WRITE_PROTECT if the file was mounted read-only;
 // OCR 0x00FF8000. The CRC7 of CID and CSD is always computed here.
 //
 // Commands: CMD0, CMD1 (R3, busy for CMD1_BUSY replies), CMD2 (R2 CID),
@@ -28,9 +28,10 @@
 // COM_CRC_ERROR. A card whose CSD has no class 4 (the retail game cards:
 // CCC 0x007, PERM_WRITE_PROTECT) treats CMD24/25 as illegal; a writable class
 // with write protection answers them with WP_VIOLATION. Reads may be any
-// length up to 512 bytes and cross block boundaries when the CSD allows it;
-// writes are 512-byte aligned blocks. Addresses past the CSD capacity give
-// OUT_OF_RANGE; reads past the end of the file read zeros.
+// length up to the CSD's read block size (512 or 1024 bytes). A read can
+// span two 512-byte sectors. Writes are aligned 512-byte blocks.
+// Addresses past the CSD capacity give OUT_OF_RANGE. Reads past the end
+// of the file read zeros.
 //
 // Timing: everything runs on clk; CLK is the host's, sampled in clk, and
 // must stay high and low for at least two clk cycles each. The card samples
@@ -190,7 +191,7 @@ module mmc_card #(
 	// card
 	logic   [3:0] st;
 	logic  [15:0] rca;
-	logic   [9:0] bl;            // block length, 1..512
+	logic  [10:0] bl;            // block length, 1..1024
 	logic  [31:0] err;           // error bits waiting to be reported
 	logic   [7:0] cmd1_n;
 
@@ -202,7 +203,7 @@ module mmc_card #(
 	logic         rx_on, rx_done;
 	// the frame's checks, a clock after it is in; the command is decoded then
 	logic         rx_dec;
-	logic         p_ok, p_crc, p_rd_oor, p_rd_cross, p_wr_oor;
+	logic         p_ok, p_crc, p_rd_oor, p_rd_misaligned, p_wr_oor;
 
 	// response transmitter
 	localparam logic [1:0] T_IDLE = 2'd0;
@@ -369,7 +370,7 @@ module mmc_card #(
 	logic  [1:0] want_q0, want_q1;
 	logic  [5:0] want_cnt;
 
-	logic [60:0] bk_in, bk_q;
+	logic [61:0] bk_in, bk_q;
 	logic  [1:0] settle;
 	wire         bk_chg = (bk_in != bk_q) || bk_touch;
 	wire         bk_ok  = settle == 2'd0 && !bk_chg;
@@ -390,7 +391,7 @@ module mmc_card #(
 	assign bk_in = {d_addr, bl, tvalid, d_state != D_IDLE, d_multi};
 
 	wire [22:0] w_rlo    = sec_of(d_addr);
-	wire [22:0] w_rhi    = sec_of(d_addr + {23'd0, bl} - 33'd1);
+	wire [22:0] w_rhi    = sec_of(d_addr + {22'd0, bl} - 33'd1);
 	wire [22:0] w_pchunk = {w_rlo[22:3] + 20'd1, 3'b000};
 
 	wire        s2_slo_ok = s1_valid[s1_srlo] && stream_lo == s1_rlo;
@@ -479,6 +480,9 @@ module mmc_card #(
 	// ------------------------------------------------------------------
 	// Default registers for an image without a sidecar
 	// ------------------------------------------------------------------
+	// C_SIZE and C_SIZE_MULT encode at most 2^21 native read blocks.
+	wire        def_large = l_blocks > 32'd2097152;
+	wire [31:0] def_blocks = def_large ? l_blocks >> 1 : l_blocks;
 	logic  [2:0] def_mult;
 	logic [11:0] def_csize;
 	always_comb begin
@@ -486,7 +490,7 @@ module mmc_card #(
 		def_mult  = 3'd7;
 		def_csize = 12'd4095;
 		for (int m = 7; m >= 0; m--) begin
-			q = l_blocks >> (m + 2);
+			q = def_blocks >> (m + 2);
 			if (q <= 32'd4096) begin
 				def_mult  = 3'(m);
 				def_csize = (q == 32'd0) ? 12'd0 : 12'(q - 32'd1);
@@ -500,8 +504,8 @@ module mmc_card #(
 		8'h00,                       // NSAC
 		8'h2A,                       // TRAN_SPEED 20 MHz
 		12'h015,                     // CCC: classes 0, 2, 4
-		4'd9,                        // READ_BL_LEN 512
-		1'b1, 1'b0, 1'b1, 1'b0,      // READ_BL_PARTIAL, WRITE_BLK_MISALIGN, READ_BLK_MISALIGN, DSR_IMP
+		def_large ? 4'd10 : 4'd9,    // READ_BL_LEN
+		1'b1, 1'b0, !def_large, 1'b0, // partial reads, no misaligned 1024-byte reads
 		2'd0, def_csize,
 		3'd6, 3'd6, 3'd6, 3'd6,      // VDD currents
 		def_mult,
@@ -528,8 +532,17 @@ module mmc_card #(
 	wire        crc_ok  = rx_crc == rx_sr[7:1];
 	wire        addressed = cmd_arg[31:16] == rca;
 	wire [32:0] arg33 = {1'b0, cmd_arg};
-	wire [33:0] rd_end = {1'b0, arg33} + {24'd0, bl};
-	wire        rd_cross = cmd_arg[31:9] != sec_of(arg33 + {23'd0, bl} - 33'd1);
+	wire [33:0] rd_end = {1'b0, arg33} + {23'd0, bl};
+	wire [10:0] read_max = read_bl_len == 4'd10 ? 11'd1024 : 11'd512;
+
+	// Without misalignment, stay within the card's native read block.
+	// Even with it, slot_lo and slot_hi can only cover two HPS sectors.
+	function automatic logic read_misaligned(input logic [9:0] offset);
+		if (rd_misalign) return {2'd0, offset[8:0]} + bl > 11'd1024;
+		if (read_bl_len == 4'd10) return {1'b0, offset} + bl > 11'd1024;
+		return {2'd0, offset[8:0]} + bl > 11'd512;
+	endfunction
+
 	wire        cmd_quiet   = cmd_i && !rx_on && !rx_done && !rx_dec;
 	wire        allow_fetch = (!want_spec || !stop_queued) &&
 	                          (d_first ? (!want_spec || (d_state == D_DATA && cmd_quiet))
@@ -578,8 +591,8 @@ module mmc_card #(
 	always_ff @(posedge clk) begin
 		f_one     <= {1'b0, d_addr[8:0]} + 10'd1;
 		f_next    <= {1'b0, d_addr[8:0]} + d_pos + 10'd2;
-		f_more    <= (d_pos + 10'd2 < bl);
-		d_last    <= (d_pos == bl - 10'd1);
+		f_more    <= ({1'b0, d_pos} + 11'd2 < bl);
+		d_last    <= ({1'b0, d_pos} == bl - 11'd1);
 		w_q       <= mod3(w_sec[22:2]);
 		w_in_file <= ({9'd0, w_sec} < nblk);
 		for (int m = 0; m < 4; m++) begin
@@ -615,7 +628,7 @@ module mmc_card #(
 	task automatic card_reset();
 		st      <= ST_IDLE;
 		rca     <= 16'h0001;
-		bl      <= 10'd512;
+		bl      <= 11'd512;
 		err     <= 32'd0;
 		cmd1_n  <= 8'd0;
 		rx_on   <= 1'b0;
@@ -635,7 +648,7 @@ module mmc_card #(
 			p_ok       <= cmd_ok;
 			p_crc      <= crc_ok;
 			p_rd_oor   <= rd_end > cap;
-			p_rd_cross <= rd_cross;
+			p_rd_misaligned <= read_misaligned(cmd_arg[9:0]);
 			p_wr_oor   <= {2'b00, cmd_arg} + 34'd512 > cap;
 		end
 	end
@@ -872,7 +885,7 @@ module mmc_card #(
 					d_bit    <= 3'd7;
 					d_crc    <= 16'd0;
 					d_state  <= D_DATA;
-					if (bl != 10'd1) begin
+					if (bl != 11'd1) begin
 						f_go   <= 1'b1;
 						f_slot <= f_one[9] ? slot_hi : slot_lo;
 						f_odd  <= f_one[0];
@@ -920,13 +933,12 @@ module mmc_card #(
 					d_state <= D_IDLE;
 					if (st == ST_DATA) st <= ST_TRAN;
 				end else begin
-					d_addr <= d_addr + {23'd0, bl};
+					d_addr <= d_addr + {22'd0, bl};
 					d_pos  <= 10'd0;
-					if ({1'b0, d_addr} + {23'd0, bl, 1'b0} > cap) begin
+					if ({1'b0, d_addr} + {22'd0, bl, 1'b0} > cap) begin
 						err[E_OUT_OF_RANGE] <= 1'b1;
 						d_state <= D_IDLE;          // stays in the data state until CMD12
-					end else if (!rd_misalign &&
-							sec_of(d_addr + {23'd0, bl}) != sec_of(d_addr + {22'd0, bl, 1'b0} - 33'd1)) begin
+					end else if (read_misaligned(d_addr[9:0] + bl[9:0])) begin
 						err[E_MISALIGN] <= 1'b1;
 						d_state <= D_IDLE;
 					end else begin
@@ -1066,7 +1078,7 @@ module mmc_card #(
 					6'd0: begin
 						st      <= ST_IDLE;
 						rca     <= 16'h0001;
-						bl      <= 10'd512;
+						bl      <= 11'd512;
 						err     <= 32'd0;
 						cmd1_n  <= 8'd0;
 						stop_read();
@@ -1160,11 +1172,12 @@ module mmc_card #(
 					end
 					6'd16: begin
 						if (st == ST_TRAN) begin
-							if (cmd_arg == 32'd0 || cmd_arg > 32'd512 || (!rd_partial && cmd_arg != 32'd512)) begin
+							if (cmd_arg == 32'd0 || cmd_arg > {21'd0, read_max} ||
+									(!rd_partial && cmd_arg != {21'd0, read_max})) begin
 								respond_r1(32'd1 << E_BLOCK_LEN);
 							end else begin
 								respond_r1(32'd0);
-								bl <= cmd_arg[9:0];
+								bl <= cmd_arg[10:0];
 							end
 						end else illegal();
 					end
@@ -1172,7 +1185,7 @@ module mmc_card #(
 						if (st == ST_TRAN && ccc[2]) begin
 							if (p_rd_oor) begin
 								respond_r1(32'd1 << E_OUT_OF_RANGE);
-							end else if (p_rd_cross && !rd_misalign) begin
+							end else if (p_rd_misaligned) begin
 								respond_r1(32'd1 << E_MISALIGN);
 							end else begin
 								respond_r1(32'd0);
@@ -1190,7 +1203,7 @@ module mmc_card #(
 						if (st == ST_TRAN && ccc[4]) begin
 							if (write_protected) begin
 								respond_r1(32'd1 << E_WP);
-							end else if (bl != 10'd512) begin
+							end else if (bl != 11'd512) begin
 								respond_r1(32'd1 << E_BLOCK_LEN);
 							end else if (cmd_arg[8:0] != 9'd0) begin
 								respond_r1(32'd1 << E_MISALIGN);
