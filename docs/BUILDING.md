@@ -24,9 +24,12 @@ menu can change placement.
 
 ### Other ways to build
 
-- Pull requests that change build inputs run 20 distinct fitter seeds
-  by default, including 133 and 152. The results table links to the
-  timing reports and core for each seed.
+- Pull requests that change build inputs use seeds 1–20. For branches in
+  this repository, add `<!-- quartus-seeds=20x4 -->` to the PR description
+  for automatic retries. If no build meets timing, CI tries seeds 21–40,
+  then 41–60, then 61–80. It stops after the first batch with a
+  `timing-met` RBF. One table links all attempted seeds to their reports
+  and cores. Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the
   project default or enter a list such as `7,13,50`. Download the
   `timing-met` artifact and check `build-info.txt`. A setup violation
