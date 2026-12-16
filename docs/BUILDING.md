@@ -26,8 +26,8 @@ menu can change placement.
 
 - Pull requests that change build inputs run ten fitter seeds. For a
   branch in this repository, include `<!-- quartus-seeds=20 -->` in the
-  PR description to run twenty seeds. Use `<!-- quartus-seeds=20x3 -->`
-  for up to three batches of twenty. This starts with reference seed 133
+  PR description to run twenty seeds. Use `<!-- quartus-seeds=20x4 -->`
+  for up to four batches of twenty. This starts with reference seed 133
   and 19 fresh seeds. Each further batch runs only if no earlier build
   produced a `timing-met` RBF. All seeds in a run are distinct and share
   one results table.

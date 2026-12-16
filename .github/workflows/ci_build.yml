@@ -39,6 +39,7 @@ jobs:
       matrix: ${{ steps.seeds.outputs.matrix }}
       second: ${{ steps.seeds.outputs.second }}
       third: ${{ steps.seeds.outputs.third }}
+      fourth: ${{ steps.seeds.outputs.fourth }}
     steps:
       - name: Validate fitter seeds
         id: seeds
@@ -46,7 +47,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           FITTER_SEEDS: ${{ inputs.seed }}
           WIDE_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20 -->') }}
-          RETRY_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20x3 -->') }}
+          RETRY_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20x4 -->') }}
         run: |
           python3 - <<'PY'
           import json
@@ -58,9 +59,9 @@ jobs:
               seeds = ['5', '6', '7', '9', '13', '20', '30', '40', '50', '80']
               if os.environ['RETRY_SWEEP'] == 'true':
                   # Keep the known-good reference seed. Each new run gets
-                  # its own disjoint range for the other 59 placements.
-                  base = 1000 + 60 * int(os.environ['GITHUB_RUN_NUMBER'])
-                  seeds = ['133'] + [str(n) for n in range(base, base + 59)]
+                  # its own disjoint range for the other 79 placements.
+                  base = 1000 + 80 * int(os.environ['GITHUB_RUN_NUMBER'])
+                  seeds = ['133'] + [str(n) for n in range(base, base + 79)]
               elif os.environ['WIDE_SWEEP'] == 'true':
                   seeds += ['17', '27', '43', '61', '71', '97', '113', '127', '133', '152']
           elif not raw:
@@ -77,11 +78,13 @@ jobs:
                   raise SystemExit('Each fitter seed must appear only once.')
 
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              if os.environ['EVENT_NAME'] == 'pull_request' and len(seeds) == 60:
-                  out.write(f'second={json.dumps(seeds[20:40])}\n')
-                  out.write(f'third={json.dumps(seeds[40:])}\n')
-                  seeds = seeds[:20]
-              out.write(f'matrix={json.dumps(seeds)}\n')
+              if os.environ['EVENT_NAME'] == 'pull_request':
+                  for i, name in enumerate(('matrix', 'second', 'third', 'fourth')):
+                      batch = seeds[i * 20 : (i + 1) * 20]
+                      if batch:
+                          out.write(f'{name}={json.dumps(batch)}\n')
+              else:
+                  out.write(f'matrix={json.dumps(seeds)}\n')
           PY
 
   build:
@@ -345,6 +348,26 @@ jobs:
         seed: ${{ fromJSON(needs.seeds.outputs.third) }}
     steps: *build_steps
 
+  check_third:
+    name: Check first 60 seeds
+    needs: build_third
+    if: ${{ !cancelled() && needs.build_third.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions: *read_artifacts
+    outputs: *timing_outputs
+    steps: *check_timing
+
+  build_fourth:
+    name: *build_name
+    needs: [seeds, check_third]
+    if: ${{ !cancelled() && needs.check_third.outputs.retry == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(needs.seeds.outputs.fourth) }}
+    steps: *build_steps
+
   # One table for a pull request's builds: on the run's summary page and as
   # a comment in the pull request, each row with links to its build's timing
   # reports and core. It is the check that fails when a build has no figures
@@ -353,7 +376,7 @@ jobs:
   results:
     name: timing results
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [build, build_second, build_third]
+    needs: [build, build_second, build_third, build_fourth]
     runs-on: ubuntu-latest
     permissions:
       contents: read
