@@ -165,14 +165,11 @@ does with its virtual serial device.
 
 ### Can a real QD join?
 
-The virtual controllers cannot reach a physical phone. A possible
-future extension would give one emulated QD exclusive use of a
-Bluetooth Classic USB adapter through an
-[HCI transport](https://google.github.io/bumble/hardware/index.html).
-In the *Asphalt* trace, the joining phone sent its address over RFCOMM,
-then the host connected back to it for the race. A physical controller
-would need to report its own radio address to Symbian and support both
-directions of connection setup. This path is untested.
+For a nearby phone, the separate experimental
+[`ngage-bt-radio` daemon](BLUETOOTH-RADIO.md) gives the emulated QD
+exclusive use of a Bluetooth Classic adapter. It has its own build
+and starts manually. The virtual bridge and its Host and Join options
+remain independent. Play with a physical QD still needs testing.
 
 ### Automatic setup
 
