@@ -133,6 +133,47 @@ const alpha = tree('Alpha', 10, [['Game.id', rnd(16, 9)], ...many]);
 const beta = tree('Beta', 20, [['Nokia.dat', rnd(16, 8)]]);
 const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 
+// Exercise the two marker files without distributing any game files. Use
+// a synthetic pair with a known CID and compare the complete register, CRC7 included.
+{
+	const ids = require('./card-ids.json');
+	check(Object.entries(ids).every(([key, v]) => /^[a-f0-9]{64}$/.test(key) && v.name && /^[a-f0-9]{30}$/.test(v.cid)),
+		'card IDs have a SHA-256 key and 15 bytes before CRC7');
+	const dat = rnd(20, 15), id = rnd(24, 6);
+	const marker = createHash('sha256').update(dat).update(id).digest('hex');
+	const files = tree('Test', 1, [['NoKiA.Dat', dat], ['GAME.id', id]]);
+	const source = zip(files);
+	const read = async (blob, name) => (await card.read(blob, name, opts)).games[0];
+	const unknown = await read(source, 'Rayman 3.zip');
+	check(!unknown.cardId && unknown.notes.some((s) => s.includes('Unknown card ID')), 'a game name alone never selects an ID');
+	const old = await bytesOf((await card.make([unknown])).blob);
+	old[old.length - 1] = 42; // unrelated field in the existing trailer
+	const expected = Buffer.from('070004000b34d818dd0100c40022a623', 'hex');
+	ids[marker] = ids['78eabd1a727e436cfa84145c387ece598fedc8f95dfea7345ea8f68104e2a16f'];
+	const known = await read(source, 'renamed.zip');
+	const fresh = await card.make([known]);
+	const cidOf = (card) => bytesOf(card.blob.slice(-496, -480));
+	check(known.needsOwnCard && equal(await cidOf(fresh), expected), 'matched ZIP restores the complete CID regardless of filename');
+	const entries = files.map(([path, data]) => ({ path: 'Game/' + path, data: new Blob([data]) }));
+	const folder = await card.readFolder(entries, [], 'Game', opts);
+	check(equal(await cidOf(await card.make(folder.games)), expected), 'folders use the same ID lookup');
+	const raw = await read(new Blob([old.subarray(0, -512)]), 'raw.img');
+	check(equal(await cidOf(await card.make([raw])), expected), 'raw sectors receive the matching card ID');
+	const repair = async (data) => bytesOf((await card.make([await read(new Blob([data]), 'old.mmc')])).blob);
+	const repaired = await repair(old);
+	old.set(expected, old.length - 496);
+	check(equal(repaired, old), 'repair changes only the CID, preserving all sectors and the rest of the trailer');
+	check(equal(await repair(repaired), repaired), 'repair is idempotent');
+	old.set(Buffer.from('070004000b30180e500100c300388685', 'hex'), old.length - 496);
+	check(equal(await repair(old), old), 'an explicit card ID takes precedence over the catalog');
+	await refused(() => card.make([known, unknown]), 'clash', 'games requiring their own ID cannot lose it on a shared card');
+	for (const index of [files.length - 1, files.length - 2]) {
+		const changed = files.map(([path, data], i) => [path, i === index ? rnd(data.length, 85) : data]);
+		check(!(await read(zip(changed), 'renamed.zip')).cardId, 'a different ' + files[index][0] + ' prevents a match');
+	}
+	delete ids[marker];
+}
+
 {
 	const got = await card.read(zip(alpha.map(([n, b]) => ['Alpha game/' + n, b])), 'alpha.zip', opts);
 	check(got.games.length === 1 && !got.problems.length && got.games[0].name === 'Alpha game' && got.games[0].files.size === alpha.length,

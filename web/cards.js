@@ -61,7 +61,8 @@
 		problems.hidden = !lines.length;
 	}
 
-	const oneCard = () => mode.querySelector('input:checked').value === 'one';
+	const needsSeparateCards = () => games.some((g) => g.needsOwnCard);
+	const oneCard = () => !needsSeparateCards() && mode.querySelector('input:checked').value === 'one';
 
 	function showCard(made, what) {
 		const card = template.content.firstElementChild.cloneNode(true);
@@ -94,6 +95,9 @@
 		}));
 		list.hidden = !games.length;
 		mode.hidden = games.length < 2;
+		const separate = needsSeparateCards();
+		for (const label of mode.querySelectorAll('label')) label.hidden = separate;
+		$('separate').hidden = !separate;
 		const shared = games.length > 1 && oneCard();
 		links.forEach((url) => URL.revokeObjectURL(url));
 		links = [];
@@ -186,7 +190,7 @@
 				wrong.push(...found.problems.map((p) => explain(p.error, p.name)));
 				for (const g of found.games) {
 					// on a shared card a game is taken only when the card can still be made with it
-					if (oneCard() && games.length) {
+					if (games.length && !g.needsOwnCard && oneCard()) {
 						say('Adding ' + g.name);
 						try {
 							await make([...games, g]);

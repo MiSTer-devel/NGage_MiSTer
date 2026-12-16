@@ -2,8 +2,7 @@
 //
 // Makes game-card images (.mmc) for the N-Gage QD core on MiSTer, as
 // tools/mkcard.py does, from what a game comes as:
-//   - the card's files, the way cracked games are passed around: a folder
-//     that holds System, or an archive of one (.zip, .rar, .7z);
+//   - a folder that holds System, or an archive of one (.zip, .rar, .7z);
 //   - a Java ME game (.jar);
 //   - an Aaru dump of a card (.aaruf, or the zip it came in);
 //   - a card image: an .mmc made earlier, or raw sectors.
@@ -107,6 +106,33 @@
 
 	async function digest(bytes, how) {
 		return hex(new Uint8Array(await globalThis.crypto.subtle.digest(how, bytes)));
+	}
+
+	// Retail games can check the physical card ID well after launch. Several
+	// different games share a NOKIA.DAT, so match both root files exactly.
+	// card-ids.json contains the first 15 CID bytes. sidecar adds the CRC7.
+	const cardIds = typeof module !== 'undefined' && module.exports ? require('./card-ids.json') : root.NGageCardIds;
+	async function identifyCards(out) {
+		for (const g of out.games) {
+			const dat = g.files.get('nokia.dat'), id = g.files.get('game.id');
+			if (dat?.size !== 20 || !id?.size) continue;
+			g.needsOwnCard = true;
+			const d = g.dump;
+			// Keep original registers. Only repair images with the card maker's
+			// synthetic manufacturer, product name and revision (see madeCid).
+			if (d?.cid && (!d.trailer || !isGeneratedCid(d.cid))) {
+				g.notes.push('Original card ID preserved.');
+				continue;
+			}
+			const match = id.size <= 1024 && cardIds[await digest(await bytesOf(new Blob([dat.data, id.data])), 'SHA-256')];
+			if (match) {
+				g.cardId = Uint8Array.from(match.cid.match(/../g), (s) => parseInt(s, 16));
+				g.notes.push('Card ID restored · ' + match.name);
+			} else {
+				g.notes.push('Unknown card ID. If the game reports “Memory card corrupted”, use an Aaru dump of the original card.');
+			}
+		}
+		return out;
 	}
 
 	// ------------------------------------------------- the archive reader
@@ -454,7 +480,7 @@
 		}
 		const fat = await readFat(sectors);
 		const game = makeGame(stem(name), name, fat.files, fat.dirs, []);
-		game.dump = { sectors, cid, csd };
+		game.dump = { sectors, cid, csd, trailer: cid ? last : null };
 		return game;
 	}
 
@@ -724,7 +750,7 @@
 	async function read(source, name, opts) {
 		const out = { games: [], problems: [] };
 		await readFile(out, source, name, options(opts), 0, null);
-		return out;
+		return identifyCards(out);
 	}
 
 	// The same for a dropped folder: entries [{ path, data, time }] with paths
@@ -733,7 +759,7 @@
 	async function readFolder(entries, dirs, name, opts) {
 		const out = { games: [], problems: [] };
 		await readEntries(out, entries, dirs, name, name, options(opts), 0);
-		return out;
+		return identifyCards(out);
 	}
 
 	// ------------------------------------------------- several games on one card
@@ -804,6 +830,7 @@
 		const notes = [];
 		const own = new Map();          // game -> its files without the card root's
 		for (const g of games) {
+			if (g.needsOwnCard) throw clash(g.name + ' needs its own card ID');
 			if (g.opaque) throw clash(g.name + ' has an unreadable filesystem');
 			await analyse(g);
 			own.set(g, new Set([...g.files.keys()].filter((low) => low.includes('/'))));
@@ -1206,6 +1233,9 @@
 		const d = new Date(stamp), year = Math.min(Math.max(d.getFullYear(), 1997), 2012), serial = crc32(utf8(name));
 		return [0, 0, 0, ...utf8(pnm), 0x10, serial >>> 24, (serial >>> 16) & 255, (serial >>> 8) & 255, serial & 255, ((d.getMonth() + 1) << 4) | (year - 1997)];
 	}
+	function isGeneratedCid(cid) {
+		return !cid[0] && !cid[1] && !cid[2] && cid[9] === 0x10 && /^[A-Z0-9]+ *$/.test(ascii(cid, 3, 6));
+	}
 	// CSD: the SonicN retail card's, made writable (as an ordinary card of
 	// the time), with this capacity: (cSize + 1) x 2^(mult + 2) blocks
 	function madeCsd(mult, cSize) {
@@ -1251,10 +1281,13 @@
 				const q = Math.floor(blocks / 2 ** (mult + 2));
 				if (q > 4096 || q < 1) throw new CardError('too-big', 'image exceeds 1 GB');
 				csd = madeCsd(mult, q - 1);
-				notes.push('Generated CID and CSD registers for this raw image.');
+				notes.push(one.cardId ? 'Generated the CSD for this raw image.' : 'Generated CID and CSD registers for this raw image.');
 			}
+			// For an existing .mmc, leave every byte outside the CID untouched.
+			const trailer = d.trailer?.slice() || sidecar(d.cid || one.cardId || madeCid(name, one.newest), csd);
+			if (d.trailer && one.cardId) trailer.set(withCrc(one.cardId), 16);
 			return {
-				blob: new Blob([d.sectors, sidecar(d.cid || madeCid(name, one.newest), csd)]), save, name,
+				blob: new Blob([d.sectors, trailer]), save, name,
 				mb: Math.round(d.sectors.size / 1048576), files: one.files.size, content: one.size, free: null, kept: true, notes,
 			};
 		}
@@ -1262,7 +1295,7 @@
 		const stamp = files.reduce((t, f) => Math.max(t, f.time), 0) || NO_TIME;
 		const card = fatCard(files, dirs, stamp);
 		return {
-			blob: new Blob([...card.parts, sidecar(madeCid(name, stamp), madeCsd(card.mult, C_SIZE))]), save, name,
+			blob: new Blob([...card.parts, sidecar(one?.cardId || madeCid(name, stamp), madeCsd(card.mult, C_SIZE))]), save, name,
 			mb: card.mb, files: card.files, content: card.content, free: card.free, kept: false, notes,
 		};
 	}

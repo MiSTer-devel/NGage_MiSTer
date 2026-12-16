@@ -40,8 +40,9 @@ Drop a game folder, archive (ZIP, RAR or 7z), J2ME `.jar` or Aaru dump into the
 image in `games/NGage/`. Several games can share a card up to 1 GB.
 If a game asks for its own card, make a separate image.
 
-Choose **Mount MMC card**. If the game doesn't start, press Home to open
-the phone's menu. Open Java games under **Extras → Apps**.
+Choose **Mount MMC card**. If the game doesn't start, press Home (Start
+on a gamepad) to open the phone's menu. For Java games, open **Extras → Apps**
+and select the game with Enter (X on a gamepad).
 Exit the game before changing cards. MiSTer remembers the last card you mounted.
 
 The QD loads [FixQD by zg](web/fixqd/) from C: at startup. It stops
@@ -80,6 +81,7 @@ confirmation before powering off.
 | Symptom | What to do |
 | --- | --- |
 | Black screen or invalid firmware | Check the [ROM names and sizes](docs/FIRMWARE-PROFILES.md). Use a matching pair. |
+| “Memory card corrupted” after a game starts | Drop the single-game `.mmc` back into the [card maker](https://ngage-mister.vercel.app/cards). It can restore [known card IDs](docs/CARD-IDS.md). Rebuild shared cards from the original files. |
 | Nokia logo for over five minutes on first boot | Check that [`boot0.vhd` (4 MiB) and `boot1.vhd` (64 KiB)](docs/FIRMWARE-PROFILES.md#file-slots) are writable. |
 | Slow boot after a power cut | Let the phone finish repairing C:. |
 | Clock on a black screen | Press any key to dismiss the screen saver. |
