@@ -146,7 +146,7 @@ module bt_module #(
 
 	// the phone's packet
 	logic [9:0]  tx_cnt;                // bytes written since room was asked for
-	logic        is_cmd;                // its byte 0 was 0x01
+	logic        offline_cmd;           // a command for the built-in controller
 	logic [15:0] op;                    // bytes 2, 3
 	logic [7:0]  plen;                  // byte 4
 	logic [31:0] hold;                  // bytes 5-8, first lowest
@@ -170,6 +170,7 @@ module bt_module #(
 	logic [1:0]  rx_kind;
 	logic [8:0]  rx_len, rx_idx;
 	logic [15:0] rx_word;
+	logic        last_word;
 	logic [2:0]  fst;                   // 0 idle, 1-4 making rx_word
 	logic [7:0]  b0;
 
@@ -191,7 +192,7 @@ module bt_module #(
 	// Reaching either one covers the clamped length. Both limits must
 	// allow a five-byte header, and BUF_SIZE always does.
 	wire        c_filled = tx_cnt >= BUF_SIZE || {4'd0, tx_cnt} >= wdata[13:0];
-	wire        c_valid  = !bridge && w_done && c_filled && wdata[13:0] >= 14'd5 && is_cmd;
+	wire        c_valid  = w_done && c_filled && wdata[13:0] >= 14'd5 && offline_cmd;
 	wire [9:0]  c_room   = c_len - 10'd5;
 	wire [7:0]  c_plen   = ({2'd0, plen} > c_room) ? c_room[7:0] : plen;
 	wire [5:0]  c_ogf    = op[15:10];
@@ -379,7 +380,6 @@ module bt_module #(
 	assign busy = fst != 3'd0;
 
 	wire r_data  = rd && !in_reset && rn == R_DATA && rx_kind != RX_NONE;
-	wire r_last  = r_data && rx_idx + 9'd2 >= rx_len;
 	wire inq_end = inq_left == 6'd1 && inq_cnt == UW'(INQ_UNIT_CLKS - 1);
 
 	always_ff @(posedge clk) begin
@@ -402,7 +402,12 @@ module bt_module #(
 		// (the RAMs give a word the clock after its address; the parameter
 		// RAM's address is rep_idx all along)
 		case (fst)
-			3'd1: begin name_ra <= na;        fst <= 3'd2; end
+			3'd1: begin
+				// CBUS waits for the word, so prepare its end flag here too.
+				last_word <= rx_idx + 9'd2 >= rx_len;
+				name_ra   <= na;
+				fst       <= 3'd2;
+			end
 			3'd2: begin name_ra <= na + 7'd1; fst <= 3'd3; end
 			3'd3: begin b0 <= gen0;           fst <= 3'd4; end
 			3'd4: begin
@@ -419,7 +424,7 @@ module bt_module #(
 				ev_ack   <= 1'b0;
 				ev_reset <= 1'b0;
 			end
-			if (r_last) begin
+			if (r_data && last_word) begin
 				v_kind = RX_NONE;           // the phone has all of it
 			end else if (r_data) begin
 				rx_idx <= rx_idx + 9'd2;
@@ -435,7 +440,8 @@ module bt_module #(
 			if (w_data) begin
 				tx_cnt <= tx_cnt + 10'd2;
 				case (tx_w)
-					9'd0: is_cmd <= wdata[15:8] == 8'h01;
+					// The controller selection is fixed from reset through commit.
+					9'd0: offline_cmd <= !bridge && wdata[15:8] == 8'h01;
 					9'd1: op     <= {wdata[7:0], wdata[15:8]};
 					9'd2: begin plen <= wdata[15:8]; hold[7:0] <= wdata[7:0]; end
 					9'd3: hold[23:8]  <= {wdata[7:0], wdata[15:8]};
@@ -561,7 +567,7 @@ module bt_module #(
 			reason_host <= 1'b0;
 			reg0        <= 16'd0;
 			tx_cnt      <= 10'd0;
-			is_cmd      <= 1'b0;
+			offline_cmd <= 1'b0;
 			op          <= 16'd0;
 			plen        <= 8'd0;
 			hold        <= 32'd0;
