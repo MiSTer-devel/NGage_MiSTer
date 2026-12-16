@@ -86,9 +86,9 @@ confirmation before powering off.
 | Sonic N shows a muted speaker | Press 0 (Y) a few times to raise the volume. |
 
 For experimental QD multiplayer, see [Virtual Bluetooth](docs/BLUETOOTH.md).
-The default **Offline** setting searches with no devices in range.
-**Serial bridge** needs a core built with that option. The bridge can
-run on the MiSTer itself or on a separate computer.
+The core works offline by default. With the optional `ngage-bt` executable
+installed, open **QD Bluetooth** and select **Host game** or **Join game**.
+Use the host's IPv4 address or DNS name on a trusted network.
 
 [Known issues](docs/TODO.md) ·
 [RetroTINK 4K profile](docs/RETROTINK4K.md) ·

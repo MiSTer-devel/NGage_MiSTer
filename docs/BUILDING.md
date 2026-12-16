@@ -48,7 +48,7 @@ the individual benches. The board tests run sequentially and write to
 | --- | --- |
 | `make lint` | Top level, peripherals and CPU SystemVerilog |
 | `make test` | Board devices, memory system and MiSTer integration |
-| `make -C sim bt bt-serial` | Offline QD controller and [Bluetooth bridge](BLUETOOTH.md) UART at the CBUS registers |
+| `make -C sim bt bt-serial bt-setup` | Offline QD controller, setup screen and [Bluetooth bridge](BLUETOOTH.md) UART at the CBUS registers |
 | `uv run tools/test_bt_bridge.py` | Two virtual controllers, discovery, connection, data and disconnect over TCP |
 | `make -C sim save pmm-save pmm-date` | Flash writeback and date records on both phones |
 | `make -C sim flash-slots` | Clock enables and register holds for the three-cycle NOR paths in [NGage.sdc](../NGage.sdc). Requires sv2v and Yosys. |

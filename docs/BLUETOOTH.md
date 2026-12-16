@@ -1,58 +1,85 @@
 # N-Gage QD Bluetooth controller
 
-**Offline** is the default. The QD emulates a Bluetooth 1.1 controller
-with no devices in range. **Serial bridge** connects the same CBUS
-registers to a virtual Bluetooth Classic controller on MiSTer Linux
-or a separate computer.
-Each player can use a MiSTer or the QEMU model. This is experimental
-and specific to the QD (RH-29).
+The QD emulates a Bluetooth 1.1 controller. It starts **Offline** with
+no devices in range. For multiplayer, each phone can use a MiSTer or
+the QEMU model. This feature is experimental and specific to the QD
+(RH-29).
 
-## Two MiSTers
+## Install on MiSTer
 
-Each player needs a core with **QD Bluetooth on reset**, a working
-[QD firmware pair](FIRMWARE-PROFILES.md) and one **`ngage-bt`** executable.
-The [native bridge](../tools/bt/ngage-bt.cpp) includes Google's RootCanal
-controller and handles the FPGA UART directly. Stock MiSTer Main works.
-No Bluetooth dongle, Python, `socat` or companion computer is needed for play.
+Use a core with the **QD Bluetooth** submenu and a working
+[QD firmware pair](FIRMWARE-PROFILES.md). The
+[native bridge](../tools/bt/ngage-bt.cpp) includes Google's RootCanal
+controller. It uses stock MiSTer Main and the FPGA UART. No Bluetooth
+dongle, Python package or companion computer is needed for play.
+
+1. Copy the [built executable](#build-the-mister-executable) to
+   `/media/fat/games/NGage/ngage-bt`.
+2. From a Linux console or SSH session on the MiSTer, run this once.
+
+   ```sh
+   /media/fat/games/NGage/ngage-bt install
+   ```
+
+The command starts a watcher immediately. It appends a single guarded
+line to `/media/fat/linux/user-startup.sh`, creating the file if needed.
+Running it again keeps the same entry. On subsequent boots the hook
+checks for the executable before starting anything. The watcher waits
+for the N-Gage core and a Host or Join request. Only then does it
+launch a worker from the same binary. Leave `/dev/ttyS1` free. The
+watcher leaves the UART closed and has no listening socket.
+
+To disable automatic startup, remove or rename `ngage-bt`. For a full
+uninstall, also remove the line ending in `# NGage Bluetooth` from
+`user-startup.sh`. The core still works offline. If the setup screen
+gets no reply for four seconds it reports a missing bridge and leaves
+the phone running.
+
+## Host and join
 
 The connection carries raw controller packets. There is no login or
 encryption. Use a trusted private network or a private tunnel between
-the players. **Keep the TCP port off the public internet.**
+the players. **Keep TCP port 6405 off the public internet.**
 
-1. Copy the [built executable](#build-the-mister-executable) to
-   `/media/fat/games/NGage/ngage-bt` on both boards. This prototype
-   doesn't install a service or change `MiSTer.ini`.
-2. Load the N-Gage core and mount the game on each board. Leave
-   `/dev/ttyS1` free. Start the bridge **after** loading the core.
-   Use a Linux console or SSH and leave the command running during play.
-3. On one board, start the host with its own private IPv4 address.
-   For example, if the host is `192.168.1.42`, run
-
-   ```sh
-   /media/fat/games/NGage/ngage-bt host 192.168.1.42
-   ```
-
-4. On the second board, join using the same host address.
-
-   ```sh
-   /media/fat/games/NGage/ngage-bt join 192.168.1.42
-   ```
-
-5. On both boards, choose **QD Bluetooth on reset → Serial bridge**
-   and **Reset**. Launch the same game. In *Asphalt Urban GT*, one
-   player creates a multiplayer game and the other searches and joins.
+1. Load N-Gage on each MiSTer. Open **QD Bluetooth** in the OSD.
+   Keep **Manual on reset** at **Offline**. If a previous manual
+   session is active, select Offline and reset once.
+2. Choose **Host game...** on one board. If it shows several network
+   interfaces, use Left or Right to choose the host's LAN or VPN address.
+   Give the displayed address to the other player. Press Enter or A.
+3. On the other board choose **Join game...**. Type the host's IPv4
+   address or a DNS name that resolves to IPv4 and press Enter. You can
+   also move around the on-screen keyboard with the D-pad, type with A,
+   delete with B and join with Start. Escape or R cancels.
+4. Successful setup resets the phone on that board. Start the same
+   game on both phones. In *Asphalt Urban GT*, one player creates a
+   Bluetooth multiplayer game and the other searches and joins.
    Accept the player in the game to start the race.
 
 The bridge host runs all the virtual radios. Either player can host
-the game itself. The default TCP port is 6405. To choose another,
-append the same port after the address on both boards. With no address,
-`ngage-bt host` listens only on `127.0.0.1`, useful for a local SSH
-forward from QEMU. Add `-v` before the role for packet logs.
+the game itself. An unsuccessful connection leaves the address in the
+editor. To end a session, exit the game and choose **QD Bluetooth →
+Disconnect and reset**. Use the same command after a lost link before
+trying again. Loading another core also ends the session.
 
-Use Ctrl-C to stop. After a dropped connection, restart the bridge and
-reset the QD. For standalone play select **Offline** and reset. Loading
-another core can stop the UART process. There is no automatic launch or
-host selection in the MiSTer menu.
+## Manual operation
+
+To run the executable from a terminal without installing the boot hook,
+load the core first and start one of these commands on each MiSTer.
+Replace the example address with the host's own private address.
+
+```sh
+/media/fat/games/NGage/ngage-bt host 192.168.1.42
+/media/fat/games/NGage/ngage-bt join 192.168.1.42
+```
+
+Select **QD Bluetooth → Manual on reset → Serial bridge** and reset.
+Keep the command open. Join also accepts a DNS name. Both commands
+take an optional port after the address. With no address,
+`ngage-bt host` listens only on `127.0.0.1`, useful for an SSH forward
+from QEMU. Add `-v` before the role for packet logs. Select **Offline**,
+reset and use Ctrl-C to stop. The automatic mode writes its diagnostics
+to `/tmp/ngage-bt.log`.
 
 ## Bridge on a computer
 
@@ -87,12 +114,12 @@ accordingly. The bridge itself accepts `--port`.
 ### MiSTer with the SSH helper
 
 1. Load a [QD firmware pair](FIRMWARE-PROFILES.md) with a core that has
-   **QD Bluetooth on reset** in its menu. Leave the MiSTer UART free.
+   **QD Bluetooth** in its menu. Leave the MiSTer UART free.
 2. On the computer running the bridge or SSH tunnel, run
    `tools/bt_mister.sh root@mister`. The [helper](../tools/bt_mister.sh)
    forwards the MiSTer's loopback port 16405 to the computer and starts
    `socat` on the MiSTer. Keep it running.
-3. Choose **QD Bluetooth on reset → Serial bridge**, then **Reset**.
+3. Choose **QD Bluetooth → Manual on reset → Serial bridge**, then **Reset**.
    The setting takes effect on reset so the controller cannot change
    during a transfer.
 4. Start the same game on both devices. For *Asphalt Urban GT*, start
@@ -146,6 +173,23 @@ In the *Asphalt* trace, the joining phone sent its address over RFCOMM,
 then the host connected back to it for the race. A physical controller
 would need to report its own radio address to Symbian and support both
 directions of connection setup. This path is untested.
+
+### Automatic setup
+
+The [OSD actions](https://mister-devel.github.io/MkDocs_MiSTer/developer/conf_str/)
+are momentary. Each sets a bit in the core, which asserts DTR (DSR on
+Linux). The watcher checks `/tmp/RBFNAME` and the modem pins reported
+in `/proc/tty/driver/serial` every 250 ms. The worker opens the UART
+for the [setup screen](../rtl/mister/bt_setup.sv) before CBUS takes over.
+
+The FPGA repeats `F8` or `F9` until it receives the first screen. Each row
+starts with a byte from `80` through `8F` followed by 256 bytes of bitmap
+data. Each of its eight lines has a 32-byte stride. Linux sends `F1`
+to display the screen, `F2` to start the session, `F3` to cancel or
+`F4` to keep the editor alive. While editing, the FPGA sends keyboard
+make codes and gamepad button presses. The [editor](../tools/bt/screen.h)
+renders only during setup. In-game packets retain the same framing as
+the desktop bridge. Disconnect releases DTR and resets the phone offline.
 
 ### Compatibility and framing
 
@@ -203,7 +247,15 @@ Only copy the executable to the MiSTer.
 
 ## Verification
 
-The following tests used QD 4.10 and *Asphalt Urban GT* in Miami.
+On a physical MiSTer running QD 4.10, Host and Join each started a
+worker from the OSD. The firmware read the first controller address
+as host and the second as guest with a loopback peer. Cancel and a
+missing binary left the phone running. Disconnect closed the socket
+and reset the phone offline. A separate test on the board resolved
+a name using an isolated DNS server and canceled a stalled lookup.
+
+The following earlier tests used QD 4.10 and *Asphalt Urban GT* in
+Miami with the bridge started manually.
 
 * Two QEMU instances on separate machines discovered each other and
   raced over SSH. In a second run, a proxy added 20 ms per direction
@@ -230,7 +282,7 @@ play over the public internet remain unverified.
 
 ```sh
 uv run tools/test_bt_bridge.py
-make -C sim bt bt-serial
+make -C sim bt bt-serial bt-setup
 make -C sim bt-serial BT_LOG="$PWD/build/phone-a/bt.log"
 ```
 
@@ -239,11 +291,13 @@ To run the same tests against the ARM executable, copy
 [`test_bt_bridge.py`](../tools/test_bt_bridge.py) beside it on MiSTer
 Linux and run `NGAGE_BT_BIN=./ngage-bt python3 test_bt_bridge.py`.
 The test starts a host and a guest with pseudo-terminals, checks
-the UART settings and sends traffic both ways over loopback. It
+the UART settings and sends traffic both ways over loopback. It also
+exercises the OSD protocol, editing and a join by hostname. It
 doesn't need the core loaded or the Python RootCanal package.
 
-The serial bench checks CBUS handshakes, both UART directions, flow
-control, reset during a transfer and framing errors. The optional
+The setup bench checks the screen, input, cancellation, reset and a
+missing bridge. The serial bench checks CBUS handshakes, both UART
+directions, flow control, reset during a transfer and framing errors. The optional
 log replay checks the bytes of each packet in order without the gaps
 between packets. It does not measure latency or emulate game execution.
 

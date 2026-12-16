@@ -2,10 +2,16 @@
 // N-Gage QD CBUS over the MiSTer UART and trusted TCP connections.
 // One event loop owns every RootCanal controller. See docs/BLUETOOTH.md.
 #include "model/controller/ffi.h"
+#include "screen.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netdb.h>
 #include <netinet/tcp.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <poll.h>
 #include <sys/file.h>
 #include <termios.h>
@@ -19,10 +25,13 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <future>
 #include <list>
 #include <span>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -53,18 +62,36 @@ static void tcp_options(int fd) {
     nonblocking(fd);
 }
 
+static constexpr auto UART = "/dev/ttyS1";
+
+static bool loaded() {
+    std::string name;
+    std::ifstream("/tmp/RBFNAME") >> name;
+    return name == "NGage";
+}
+
+// The FPGA drives active-low DTR through the HPS UART's DSR pin for
+// exactly one setup + game. It releases it on Disconnect or core exit.
+static bool requested(int fd) {
+    int pins = 0;
+    return ioctl(fd, TIOCMGET, &pins) == 0 && (pins & TIOCM_DSR);
+}
+
+static bool uart_service() {
+    for (int i = 1; i <= 6; ++i)
+        if (!access(("/tmp/uartmode" + std::to_string(i)).c_str(), F_OK)) return true;
+    return false;
+}
+
 struct Serial {
     int fd;
     termios saved{};
 
     explicit Serial(const char* path) {
-        if (!strcmp(path, "/dev/ttyS1")) {
-            std::string name;
-            std::ifstream("/tmp/RBFNAME") >> name;
-            if (name != "NGage")
+        if (!strcmp(path, UART)) {
+            if (!loaded())
                 throw std::runtime_error("Load the NGage core first");
-            if (access("/tmp/uartmode1", F_OK) == 0 || access("/tmp/uartmode2", F_OK) == 0 ||
-                access("/tmp/uartmode3", F_OK) == 0)
+            if (uart_service())
                 throw std::runtime_error("Turn off MiSTer's other UART services first");
         }
         fd = check(open(path, O_RDWR | O_NOCTTY | O_NONBLOCK), path);
@@ -244,37 +271,61 @@ struct Phone {
     }
 };
 
-static int run(bool host, const char* ip, int port, const char* tty) {
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
+// One IPv4 endpoint, also used by the manual command line. Never bind
+// all interfaces. A failed join must return control to the address editor.
+static int network(bool host, const std::string& name, int port) {
+    addrinfo hints{}, *list = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (host) hints.ai_flags = AI_NUMERICHOST;
+    if (name.empty() || getaddrinfo(name.c_str(), nullptr, &hints, &list))
+        throw std::runtime_error("CHECK IP OR DOMAIN");
+    auto addr = *reinterpret_cast<sockaddr_in*>(list->ai_addr);
+    freeaddrinfo(list);
+    if (addr.sin_addr.s_addr == INADDR_ANY)
+        throw std::runtime_error("USE A SPECIFIC IP");
     addr.sin_port = htons(port);
-    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1 || addr.sin_addr.s_addr == INADDR_ANY)
-        throw std::runtime_error("Use one specific IPv4 address on a trusted network");
-
     int net = check(socket(AF_INET, SOCK_STREAM, 0), "socket");
     auto* sa = reinterpret_cast<sockaddr*>(&addr);
-    if (host) {
-        int yes = 1;
-        check(setsockopt(net, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes), "SO_REUSEADDR");
-        check(bind(net, sa, sizeof addr), "bind");
-        check(listen(net, MAX_CLIENTS), "listen");
-        nonblocking(net);
-    } else {
-        check(connect(net, sa, sizeof addr), "connect");
-        tcp_options(net);
+    try {
+        if (host) {
+            int yes = 1;
+            check(setsockopt(net, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes), "SO_REUSEADDR");
+            check(bind(net, sa, sizeof addr), "bind");
+            check(listen(net, MAX_CLIENTS), "listen");
+            nonblocking(net);
+        } else {
+            tcp_options(net);
+            if (connect(net, sa, sizeof addr) < 0) {
+                pollfd conn{net, POLLOUT, 0};
+                if (errno != EINPROGRESS || poll(&conn, 1, 5000) <= 0)
+                    throw std::runtime_error("CANNOT CONNECT");
+                int error;
+                socklen_t len = sizeof error;
+                check(getsockopt(net, SOL_SOCKET, SO_ERROR, &error, &len), "SO_ERROR");
+                if (error) throw std::runtime_error("CANNOT CONNECT");
+            }
+        }
+    } catch (...) {
+        close(net);
+        throw;
     }
+    return net;
+}
 
-    Serial uart(tty);
+static int run(bool host, int net, Serial& uart, bool managed) {
     std::list<Phone> players;
     unsigned next = 1;
     players.emplace_back(uart.fd, next++, players);
     if (!host)
         players.emplace_back(net, next++, players);
-    fprintf(stderr, "%s %s:%d, UART %s. Select Serial bridge and reset the QD.\n",
-            host ? "Hosting on" : "Joined", ip, port, tty);
-
     auto tick = Clock::now();
+    auto next_check = tick;
     while (!stopped) {
+        if (managed && Clock::now() >= next_check) {
+            if (!requested(uart.fd) || !loaded()) return 0;
+            next_check = Clock::now() + 100ms;
+        }
         pollfd fds[MAX_CLIENTS + 1]{{host ? net : -1, POLLIN, 0}};
         size_t count = 1;
         bool pending = false;
@@ -284,7 +335,7 @@ static int run(bool host, const char* ip, int port, const char* tty) {
         }
         // Wake for a 5 ms controller tick even with no HCI traffic.
         int timeout = std::chrono::ceil<std::chrono::milliseconds>(tick - Clock::now()).count();
-        if (poll(fds, count, host ? (pending ? 0 : std::max(0, timeout)) : 1000) < 0) {
+        if (poll(fds, count, host ? (pending ? 0 : std::max(0, timeout)) : 100) < 0) {
             if (errno == EINTR)
                 continue;
             check(-1, "poll");
@@ -332,8 +383,251 @@ static int run(bool host, const char* ip, int port, const char* tty) {
     return 0;
 }
 
+// The loopback entry is also useful for a private SSH forward. Keep
+// the interface selection explicit on boards with both Wi-Fi and LAN.
+static std::vector<std::string> local_addresses() {
+    std::vector<std::string> result;
+    ifaddrs* interfaces;
+    if (getifaddrs(&interfaces) == 0) {
+        for (auto* it = interfaces; it; it = it->ifa_next) {
+            if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET ||
+                !(it->ifa_flags & IFF_UP) || (it->ifa_flags & IFF_LOOPBACK))
+                continue;
+            auto* addr = reinterpret_cast<sockaddr_in*>(it->ifa_addr);
+            char ip[INET_ADDRSTRLEN];
+            if (inet_ntop(AF_INET, &addr->sin_addr, ip, sizeof ip)) result.emplace_back(ip);
+        }
+        freeifaddrs(interfaces);
+    }
+    result.emplace_back("127.0.0.1");
+    return result;
+}
+
+struct Display {
+    int fd;
+    setup::Bitmap last{};
+    bool first = true;
+
+    void send(Bytes data) {
+        while (!data.empty()) {
+            pollfd p{fd, POLLOUT, 0};
+            if (stopped || poll(&p, 1, 1000) < 1 || !(p.revents & POLLOUT))
+                throw std::runtime_error("No UART flow control");
+            int n = check(write(fd, data.data(), data.size()), "send screen");
+            data = data.subspan(n);
+        }
+    }
+
+    void command(uint8_t byte) { send({&byte, 1}); }
+
+    void show(const setup::Screen& screen) {
+        for (size_t i = 0; i < last.size(); ++i) {
+            if (first || screen.pixels[i] != last[i]) {
+                command(0x80 + i);
+                send(screen.pixels[i]);
+                last[i] = screen.pixels[i];
+            }
+        }
+        command(0xf1);
+        first = false;
+    }
+
+    int read_key(int timeout) {
+        pollfd p{fd, POLLIN, 0};
+        if (!check(poll(&p, 1, timeout), "read keyboard")) return -1;
+        uint8_t byte;
+        if (read(fd, &byte, 1) != 1) throw std::runtime_error("UART closed");
+        return byte;
+    }
+};
+
+static int automatic(const char* tty, int port) {
+    using namespace setup;
+    Serial uart(tty);
+    Display screen{uart.fd};
+    bool managed = !strcmp(tty, UART);
+    fprintf(stderr, "UART %s ready for setup\n", tty);
+    int request = screen.read_key(1200);
+    if (request != 0xf8 && request != 0xf9) return 1;
+    const bool host = request == 0xf8;
+    auto addresses = local_addresses();
+    size_t which = 0;
+    Editor editor;
+
+    auto paint = [&](const std::string& message) {
+        Screen ui;
+        if (host) {
+            ui.center(0, "HOST GAME");
+            if (addresses[which] == "127.0.0.1") {
+                ui.center(2, "LOCAL ONLY");
+                ui.center(3, "FOR SSH FORWARDING");
+            } else {
+                ui.center(2, "GIVE YOUR FRIEND");
+                ui.center(3, "THIS ADDRESS");
+            }
+            ui.center(5, addresses[which]);
+            if (addresses.size() > 1) ui.center(6, "< CHANGE IP >");
+            ui.center(8, "TCP " + std::to_string(port));
+            ui.center(10, "TRUSTED LAN OR VPN");
+            ui.center(11, "ONLY");
+            ui.center(14, "ENTER / A  HOST");
+            ui.center(15, "ESC / B  CANCEL");
+        } else {
+            editor.draw(ui);
+        }
+        ui.center(13, message);
+        screen.show(ui);
+    };
+    paint("");
+    while (!stopped) {
+        int raw = screen.read_key(500);
+        if (managed && (!requested(uart.fd) || !loaded())) return 0;
+        if (raw < 0) {
+            screen.command(0xf4);
+            continue;
+        }
+        int key = decode(raw);
+        if (!key) continue;
+        bool confirm = false;
+        if (host) {
+            if (key == LEFT || key == UP) which = (which + addresses.size() - 1) % addresses.size();
+            if (key == RIGHT || key == DOWN) which = (which + 1) % addresses.size();
+            if (key == BACK) key = CANCEL;
+            confirm = key == OK || key == SELECT || key == START;
+        } else {
+            key = editor.edit(key);
+            confirm = key == OK;
+        }
+        if (key == CANCEL) {
+            screen.command(0xf3);
+            return 0;
+        }
+        if (!confirm) {
+            paint("");
+            continue;
+        }
+
+        const auto& address = host ? addresses[which] : editor.address;
+        paint(host ? "STARTING..." : "CONNECTING...");
+        int net;
+        try {
+            // DNS and TCP timeouts can outlast the setup watchdog. Keep
+            // the screen alive and accept Cancel while the resolver waits.
+            // This process handles one session. Give the thread its own
+            // arguments so Cancel can exit and release the UART immediately,
+            // even when getaddrinfo is still waiting for DNS.
+            std::packaged_task task(network);
+            auto result = task.get_future();
+            std::thread(std::move(task), host, address, port).detach();
+            while (result.wait_for(20ms) != std::future_status::ready) {
+                int input = screen.read_key(200);
+                if (stopped || (managed && !requested(uart.fd))) return 0;
+                if (input >= 0 && decode(input) == CANCEL) {
+                    screen.command(0xf3);
+                    return 0;
+                }
+                if (input < 0) screen.command(0xf4);
+            }
+            net = result.get();
+        } catch (const std::system_error& e) {
+            fprintf(stderr, "Network: %s\n", e.what());
+            paint(host ? "CANNOT HOST" : "CANNOT CONNECT");
+            continue;
+        } catch (const std::runtime_error& e) {
+            paint(e.what());
+            continue;
+        }
+        if (stopped || (managed && (!requested(uart.fd) || !loaded()))) {
+            close(net);
+            return 0;
+        }
+        fprintf(stderr, "%s %s:%d\n", host ? "Hosting on" : "Joined", address.c_str(), port);
+        // After F2 the UART switches exclusively to length-prefixed CBUS.
+        // Drain the last setup keys before the phone initializes Bluetooth.
+        screen.command(0xf2);
+        check(tcdrain(uart.fd), "finish setup");
+        usleep(10000);
+        check(tcflush(uart.fd, TCIFLUSH), "discard setup keys");
+        fprintf(stderr, "UART ready for CBUS\n");
+        return run(host, net, uart, managed);
+    }
+    return 0;
+}
+
+// The boot entry runs only if this file is installed. The supervisor never
+// holds the UART across core changes. MiSTer's uartmode may terminate any
+// process using it, so each request gets its own short-lived worker.
+static constexpr auto binary = "/media/fat/games/NGage/ngage-bt";
+static constexpr auto startup = "/media/fat/linux/user-startup.sh";
+static constexpr auto hook =
+    "if [ \"$1\" != stop ] && [ -x /media/fat/games/NGage/ngage-bt ]; then "
+    "/media/fat/games/NGage/ngage-bt start; fi # NGage Bluetooth";
+
+static void install() {
+    if (access(binary, X_OK)) throw std::runtime_error("Copy ngage-bt to games/NGage first");
+    int fd = check(open(startup, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW, 0755), startup);
+    check(flock(fd, LOCK_EX), "lock startup file");
+    std::ifstream file(startup);
+    std::string line;
+    while (std::getline(file, line)) {
+        if (line == hook) {
+            close(fd);
+            return;
+        }
+    }
+    if (!file.eof()) throw std::runtime_error("Cannot read user-startup.sh");
+    std::string append = check(lseek(fd, 0, SEEK_END), "startup size") == 0 ? "#!/bin/sh\n" : "\n";
+    append += std::string(hook) + "\n";
+    if (write(fd, append.data(), append.size()) != ssize_t(append.size()))
+        throw std::runtime_error("Cannot append to user-startup.sh");
+    check(fsync(fd), "sync startup file");
+    close(fd);
+}
+
+static bool wants_bridge() {
+    if (!loaded() || uart_service()) return false;
+    // Opening ttyS1, even briefly, asserts Linux's DTR. That can look
+    // like a new carrier after a lost link. Read the modem pins passively.
+    std::ifstream ports("/proc/tty/driver/serial");
+    std::string line;
+    while (std::getline(ports, line))
+        if (line.starts_with("1:")) return line.find("DSR") != std::string::npos;
+    return false;
+}
+
+static int start() {
+    int lock = check(open("/tmp/ngage-bt.lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600), "lock");
+    if (flock(lock, LOCK_EX | LOCK_NB)) {
+        if (errno == EWOULDBLOCK) return 0;
+        check(-1, "lock");
+    }
+    if (access(binary, X_OK)) return 0;
+    check(daemon(0, 0), "start supervisor");
+    if (!freopen("/tmp/ngage-bt.log", "w", stderr)) return 1;
+    setvbuf(stderr, nullptr, _IOLBF, 0);
+    bool handled = false;
+    while (!stopped && !access(binary, X_OK)) {
+        if (!wants_bridge()) {
+            handled = false;
+        } else if (!handled) {
+            handled = true;
+            pid_t child = check(fork(), "start bridge");
+            if (child == 0) {
+                close(lock);
+                return automatic(UART, 6405);
+            }
+            while (waitpid(child, nullptr, WNOHANG) == 0) {
+                if (stopped || !loaded() || access(binary, X_OK)) kill(child, SIGTERM);
+                usleep(200000);
+            }
+        }
+        usleep(250000);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) try {
-    const char* tty = "/dev/ttyS1";
+    const char* tty = UART;
     int flag;
     while ((flag = getopt(argc, argv, "t:vh")) != -1) {
         if (flag == 't')
@@ -341,20 +635,13 @@ int main(int argc, char** argv) try {
         else if (flag == 'v')
             verbose = true;
         else {
-            fprintf(stderr, "Usage: ngage-bt [-v] [-t /dev/ttyS1] host [IP [PORT]] | join IP [PORT]\n"
+            fprintf(stderr, "Usage: ngage-bt [-v] [-t /dev/ttyS1] install | start | auto [PORT] | host [IP [PORT]] | join ADDRESS [PORT]\n"
                             "Default 127.0.0.1:6405. Trusted network or private tunnel only.\n");
             return flag == 'h' ? 0 : 2;
         }
     }
     int n = argc - optind;
     auto args = argv + optind;
-    bool host = n && !strcmp(args[0], "host");
-    if ((!host && (n < 2 || strcmp(args[0], "join"))) || n > 3)
-        throw std::runtime_error("Expected host [IP [PORT]] or join IP [PORT]. Try -h");
-    char* end = nullptr;
-    long port = n == 3 ? strtol(args[2], &end, 10) : 6405;
-    if ((end && *end) || port < 1 || port > 65535)
-        throw std::runtime_error("Invalid TCP port");
     signal(SIGPIPE, SIG_IGN);
     for (int sig : {SIGINT, SIGTERM, SIGHUP})
         signal(sig, [](int) { stopped = 1; });
@@ -362,7 +649,28 @@ int main(int argc, char** argv) try {
         if (level >= 2)
             fprintf(stderr, "%s:%d %s\n", file, line, message);
     });
-    return run(host, n >= 2 ? args[1] : "127.0.0.1", port, tty);
+    if (n == 1 && !strcmp(args[0], "install")) {
+        install();
+        puts("NGage Bluetooth enabled. Load the core and open QD Bluetooth in the OSD.");
+        fflush(stdout);
+        return start();
+    }
+    if (n == 1 && !strcmp(args[0], "start")) return start();
+    bool setup = n && !strcmp(args[0], "auto");
+    bool host = n && !strcmp(args[0], "host");
+    if (setup ? n > 2 : ((!host && (n < 2 || strcmp(args[0], "join"))) || n > 3))
+        throw std::runtime_error("Expected host [IP [PORT]] or join ADDRESS [PORT]. Try -h");
+    char* end = nullptr;
+    long port = n == (setup ? 2 : 3) ? strtol(args[n - 1], &end, 10) : 6405;
+    if ((end && *end) || port < 1 || port > 65535)
+        throw std::runtime_error("Invalid TCP port");
+    if (setup) return automatic(tty, port);
+    const char* address = n >= 2 ? args[1] : "127.0.0.1";
+    int net = network(host, address, port);
+    Serial uart(tty);
+    fprintf(stderr, "%s %s:%ld, UART %s. Select Serial bridge and reset the QD.\n",
+            host ? "Hosting on" : "Joined", address, port, tty);
+    return run(host, net, uart, false);
 } catch (const std::exception& error) {
     fprintf(stderr, "ngage-bt: %s\n", error.what());
     return 1;

@@ -1,7 +1,6 @@
 # Verilator benches for the board-level devices, the memory system and the
 # MiSTer shell. Run from the repository root with `make test`, or one bench
-# at a time with `make -C sim lcd` (lcd, video, keypad, flash, mmc, bt, bt-serial, sdram,
-# sdram-faults, ddrflash, upp, intc, timers, periph, save, pmm-save, pmm-date, top). Each bench is built
+# at a time with `make -C sim lcd` (see BENCHES below). Each bench is built
 # into sim/build/<name> and run at once; pictures go to sim/build/out.
 # The benches run one after the other. `make -C sim coreboot` (not part of
 # `make test`) boots the firmware on the whole core; see its target below.
@@ -23,7 +22,7 @@ VEXTRA ?=
 VBIND ?=
 RUNFLAGS := +verilator+seed+$(SEED) +verilator+rand+reset+2
 
-BENCHES := lcd video keypad flash mmc bt bt-serial sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
+BENCHES := lcd video keypad flash mmc bt bt-serial bt-setup sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
 
 .PHONY: test $(BENCHES) coreboot flashcopy hps-read-test mdi-miter periph-miter flash-slots clean
 
@@ -137,6 +136,13 @@ $(BUILD)/upp/Vngage_mem: $(UPP_DEPS)
 		$(UPP_G) $(UPP_RTL) $(ROOT)/sim/harness/upp_main.cpp
 upp: $(BUILD)/upp/Vngage_mem
 	$< $(RUNFLAGS) --seed $(SEED)
+
+BT_SETUP_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/bt_uart.sv $(ROOT)/rtl/mister/bt_setup.sv
+$(BUILD)/bt-setup/Vbt_setup: $(BT_SETUP_RTL) $(ROOT)/sim/harness/bt_setup_main.cpp $(ROOT)/sim/harness/common.h
+	mkdir -p $(@D) && $(VERILATOR) $(VFLAGS) --top-module bt_setup --Mdir $(@D) -o Vbt_setup \
+		-GCLK_HZ=3686400 $(BT_SETUP_RTL) $(ROOT)/sim/harness/bt_setup_main.cpp
+bt-setup: $(BUILD)/bt-setup/Vbt_setup
+	$< $(RUNFLAGS)
 
 # The Bluetooth module against the reference model's (model/hw/ngage_bt_chip.h,
 # the same header the model is built from), with the phone's own traffic
