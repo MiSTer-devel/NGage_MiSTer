@@ -11,9 +11,8 @@ on:
         description: Comma-separated Quartus fitter seeds (1 to 2147483647, blank uses NGage.qsf)
         type: string
         required: false
-  # A pull request that changes what a build reads is built with ten seeds,
-  # and the run's summary page shows their figures in one table. Ten jobs a
-  # pull request: two pull requests fill the account's twenty at a time.
+  # Ten seeds leave room for another PR to build in parallel. Same-repo
+  # PRs can request all twenty slots for a wider timing sweep.
   pull_request:
     paths:
       - 'rtl/**'
@@ -44,6 +43,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           FITTER_SEEDS: ${{ inputs.seed }}
+          WIDE_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20 -->') }}
         run: |
           python3 - <<'PY'
           import json
@@ -53,6 +53,8 @@ jobs:
           raw = os.environ['FITTER_SEEDS'].strip()
           if os.environ['EVENT_NAME'] == 'pull_request':
               seeds = ['5', '6', '7', '9', '13', '20', '30', '40', '50', '80']
+              if os.environ['WIDE_SWEEP'] == 'true':
+                  seeds += ['17', '27', '43', '61', '71', '97', '113', '127', '133', '152']
           elif not raw:
               seeds = ['']
           else:
