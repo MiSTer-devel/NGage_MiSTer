@@ -14,7 +14,7 @@ Nokia's original firmware.
 - 16-bit mono sound at 8 or 16 kHz
 - The phone's full keypad, soft keys and rocker on a [keyboard or gamepad](#controls)
 - Writable [game cards](#game-cards) for one or more games
-- Automatic saves for the C: drive and phone settings
+- Automatic saves for the C: drive and phone settings when you open the MiSTer menu
 - [Launchers](docs/FIRMWARE-PROFILES.md#using-more-than-one-firmware)
   with separate saves for each firmware version
 
@@ -32,6 +32,8 @@ Nokia's original firmware.
 2. Extract [blank-drives.zip](releases/blank-drives.zip?raw=true)
    into the same folder. It contains `boot0.vhd` and `boot1.vhd`.
 3. Start the core. Press Enter (X on a gamepad) at the time and date prompts.
+4. Once the home screen appears, open the MiSTer menu to [save the setup](#saves)
+   and wait for disk activity to stop.
 
 ## Game cards
 
@@ -50,12 +52,18 @@ background scans that can interrupt play on large cards.
 
 ## Saves
 
+**Open the MiSTer menu after saving in a game.** This writes pending
+changes to C: and phone settings (PMM) to the two VHD files. If the menu
+is already open, choose **Save C: and PMM now**. Games that save to the
+MMC still write directly to the card image.
+
+Wait for MiSTer's disk activity light to go out before switching cores
+or powering off. This can take longer on a network share. Skipping the
+save loses pending changes. Interrupting a write can damage the files.
+
 **Back up and restore both VHD files together.** The original N-Gage's
 fresh settings file tells the phone to format C: on first boot, even if
 it already contains saves.
-
-If you just saved a game, choose **Save C: and PMM now** and wait for
-confirmation before powering off.
 
 ## Controls
 

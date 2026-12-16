@@ -77,10 +77,18 @@ independent of the second ROM slot.
 
 ## How saves work
 
-The files overlay the corresponding flash regions in DDR3. Reloading the
-ROMs preserves mounted drives. [flash_save](../rtl/mister/flash_save.sv)
-writes changed blocks after 100 ms of inactivity or two seconds of
-continuous writes. A block changed during writeback gets saved again.
+The two VHD files overlay the corresponding flash regions in DDR3.
+Resetting the phone or reloading the ROMs preserves pending changes.
+Opening the MiSTer menu starts a save on both drives. Later changes wait
+for the next opening or **Save C: and PMM now**. Reloading the core
+discards any changes still in DDR3.
+
+[flash_save](../rtl/mister/flash_save.sv) tracks changes in 4 KiB pages.
+It reads eight consecutive 512-byte blocks from DDR3 for each dirty page
+and sends them to MiSTer in one request. A page changed during the transfer
+is queued again. The two files update independently, so let both saves
+finish before switching cores or cutting power. MMC writes use a separate
+path and do not wait for the menu.
 
 PMM group 212, record 3 tells Symbian whether to format C:. The QD
 starts at `100` to keep its preformatted drive. The original N-Gage
