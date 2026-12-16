@@ -11,6 +11,7 @@
 //  2. a writable card from a plain image (no sidecar): the default CID/CSD,
 //     the capacity from the file size, writes.
 //  3. the same image mounted read-only, and a small odd-sized image.
+//  4. a 2 GB card with 1024-byte reads and 512-byte writes.
 // For each: the card answers nothing before it is mounted; the
 // identification sequence (CMD0, CMD1 until ready, CMD2, CMD3) with the
 // response timing (NID, NCR) and every CRC checked; CSD/CID/status; block
@@ -677,6 +678,47 @@ void readonly_card(Bench &b) {
 	if (b.r1(17, 40000 * 512, s)) CHECK(s & OUT_OF_RANGE, "block 40000 is past the capacity");
 }
 
+// QD 4.10 selects the CSD's read and write lengths with CMD16. Only
+// back the first few sectors of the large card to keep the bench small.
+void large_card(Bench &b) {
+	printf("2 GB card (1024-byte reads, 512-byte writes)\n");
+	const uint8_t csd[16] = {0x8C, 0x0F, 0, 0x2A, 0x01, 0x7A, 0x83, 0xFF, 0xB6, 0xC3, 0x81, 0xE1, 0x8A, 0x40, 0, 0};
+	const uint32_t capacity = 4095u * 512 * 1024;
+	auto img = pattern_image(128, 123);
+	b.data_bytes = img.size();
+	add_sidecar(img, SONIC_CID, csd, 0x00FF8000);
+	b.mount(std::move(img), false);
+	uint16_t rca = identify(b, SONIC_CID, 0x00FF8000);
+	select(b, rca);
+	uint32_t s = 0;
+	CHECK(b.r1(16, 1024, s) && !(s & BLOCK_LEN), "CMD16 1024 rejected");
+	CHECK(b.r1(16, 1025, s) && (s & BLOCK_LEN), "CMD16 1025 accepted");
+	CHECK(b.r1(17, 512, s) && (s & MISALIGN), "misaligned 1024-byte read accepted");
+	b.idle_clocks(8);
+	CHECK(b.r1(17, 1024, s) && !(s >> 16), "CMD17 with two sectors");
+	check_block(b, 1024, 1024, "CMD17 with two sectors");
+	CHECK(b.r1(18, 3072, s) && !(s >> 16), "CMD18 with two sectors per block");
+	for (int i = 0; i < 8; i++) check_block(b, 3072 + i * 1024, 1024, "CMD18 across chunks");
+	CHECK(b.r1(12, 0, s, -1), "CMD12 after 1024-byte blocks");
+	CHECK(b.r1(17, capacity - 1024, s) && !(s >> 16), "last 1024-byte block rejected");
+	check_block(b, capacity - 1024, 1024, "zero fill at end of large card");
+	CHECK(b.r1(17, capacity, s) && (s & OUT_OF_RANGE), "CMD17 past the 2 GB card");
+	b.idle_clocks(8);
+	CHECK(b.r1(24, 0, s) && (s & BLOCK_LEN), "1024-byte write accepted");
+	// The first two partial reads fit in native blocks, the third crosses one.
+	CHECK(b.r1(16, 768, s) && !(s & BLOCK_LEN), "CMD16 768 rejected");
+	CHECK(b.r1(18, 256, s) && !(s >> 16), "partial CMD18");
+	check_block(b, 256, 768, "partial block across two sectors");
+	check_block(b, 1024, 768, "second partial block");
+	b.idle_clocks(8);
+	CHECK(b.r1(12, 0, s, -1) && (s & MISALIGN), "CMD18 crossed a native block");
+	CHECK(b.r1(16, 512, s) && !(s & BLOCK_LEN), "CMD16 back to 512 rejected");
+	test_writes(b, rca, capacity / 512);
+	CHECK(b.r1(16, 1024, s) && !(s & BLOCK_LEN), "CMD16 after writes");
+	CHECK(b.r1(17, 5 * 1024, s) && !(s >> 16), "CMD17 after two 512-byte writes");
+	check_block(b, 5 * 1024, 1024, "both written sectors");
+}
+
 // 4 KB chunk fetches, 8 KB slot buffer (3 x 2 KB streaming quarters + 4
 // reserved metadata slots), mid-chunk CMD18 starts, CMD12 speculation
 // suppression, clamped end-of-image reads, and 4 KB burst clock counts at
@@ -923,6 +965,7 @@ int main(int argc, char **argv) {
 	retail_card(b);
 	homebrew_card(b);
 	readonly_card(b);
+	large_card(b);
 	test_streaming_and_slots(b);
 	printf("HPS: %llu block reads, %llu block writes; %llu clocks\n",
 		(unsigned long long)b.hps.reads, (unsigned long long)b.hps.writes, (unsigned long long)b.clocks);

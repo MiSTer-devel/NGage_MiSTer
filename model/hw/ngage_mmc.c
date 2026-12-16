@@ -414,12 +414,13 @@ static bool load_reg(const char *path, uint8_t out[16])
     return n == 16;
 }
 
-/* Generic CID/CSD for an image without sidecars: MMC 3.1, 512-byte blocks. */
+/* Match the card's native read block size for images without sidecars. */
 static void default_regs(NGageMmc *s)
 {
     static const uint8_t cid[15] = { 0x00, 0x00, 0x00, 'N', 'G', 'M', 'O', 'D', 'L',
                                      0x10, 0x00, 0x00, 0x00, 0x01, 0x76 };
-    uint64_t blocks = s->size / 512;
+    bool large = s->size > (1ULL << 30);
+    uint64_t blocks = MIN(s->size >> (large ? 10 : 9), 1ULL << 21);
     int mult = 0;
     uint32_t csize;
 
@@ -435,7 +436,7 @@ static void default_regs(NGageMmc *s)
     s->csd[2] = 0x01;                           /* NSAC */
     s->csd[3] = 0x2A;                           /* TRAN_SPEED 20 MHz */
     s->csd[4] = 0x1F;                           /* CCC 0x1F5: classes 0,2,4,5,6,7,8 */
-    s->csd[5] = 0x59;                           /* CCC low nibble 5, READ_BL_LEN 9 */
+    s->csd[5] = large ? 0x5A : 0x59;            /* CCC low nibble 5, READ_BL_LEN */
     s->csd[6] = 0x80 | ((csize >> 10) & 3);     /* READ_BL_PARTIAL, C_SIZE[11:10] */
     s->csd[7] = csize >> 2;
     s->csd[8] = ((csize & 3) << 6) | 0x36;      /* VDD currents */

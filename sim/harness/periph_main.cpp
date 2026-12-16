@@ -1173,7 +1173,8 @@ struct Mmc {
 	// written, its DMA (channel 5) started at once, then command idle, data
 	// idle and the DMA awaited in any order (0x503F5888-0x503F5A94). The SDRAM
 	// side's width changes from block to block. Returns the last status.
-	uint32_t multi(bool write, uint32_t lba, int nblk, uint32_t sdaddr, const char *what) {
+	// lba is always in 512-byte sectors, even for a 1024-byte read.
+	uint32_t multi(bool write, uint32_t lba, int nblk, uint32_t sdaddr, const char *what, uint32_t len = 512) {
 		uint32_t st = 0;
 		for (int k = 0; k < nblk; k++) {
 			bool first = k == 0, last = k == nblk - 1;
@@ -1183,16 +1184,16 @@ struct Mmc {
 			} else if (last) {
 				b.wr(MMC + 0x1C, 12); b.wr(MMC + 0x20, 0);
 			}
-			b.wr(MMC + 0x08, 0x200);
+			b.wr(MMC + 0x08, len);
 			uint32_t ty = first ? (write ? 5 : 8) : last ? (write ? 7 : 10) : (write ? 6 : 9);
 			b.wr(MMC + 0x04, ty << 2 | 1);
 			int n = 120;
 			while ((b.rd(MMC + 0x04) & 1) && --n > 0) {}
 			static const uint32_t widths[3] = {0x20, 0x08, 0x10};
 			// the count is in source units: FIFO bytes for a read, the SDRAM width for a write
-			uint32_t w = widths[k % 3], units = write ? 512 / (w == 0x20 ? 4 : w == 0x10 ? 2 : 1) : 512;
-			if (write) b.dma_setup(5, sdaddr + 512 * k, 4, w, 0x10120624, 0, 0x08, units);
-			else       b.dma_setup(5, 0x10120624, 0, 0x08, sdaddr + 512 * k, 4, w, units);
+			uint32_t w = widths[k % 3], units = write ? len / (w == 0x20 ? 4 : w == 0x10 ? 2 : 1) : len;
+			if (write) b.dma_setup(5, sdaddr + len * k, 4, w, 0x10120624, 0, 0x08, units);
+			else       b.dma_setup(5, 0x10120624, 0, 0x08, sdaddr + len * k, 4, w, units);
 			b.dma_start(5, 2);
 			uint64_t limit = b.cyc + 4000000;
 			while (b.cyc < limit && !(b.dma_done(5) && !((st = status()) & 0xC))) {}
@@ -1428,20 +1429,23 @@ void test_mmc(Bench &b) {
 
 // A real game card's image (tools/mkcard.py's OUT.mmc: the sectors, then the
 // NGAGEMMC trailer with the card's CID/CSD): identification, its CID and CSD,
-// and the first 16 sectors read as two 4 KB transfers, against the file.
+// and 4 KB transfers at the native read length, against the file.
 // Local test data, not in the repository: skipped when the file is absent.
 void test_card(Bench &b, const std::string &path) {
-	std::ifstream f(path, std::ios::binary);
+	std::ifstream f(path, std::ios::binary | std::ios::ate);
 	if (!f) { printf("game card: %s not found, skipped\n", path.c_str()); return; }
-	std::vector<uint8_t> img((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-	if (img.size() < 32 * 512 || memcmp(img.data() + img.size() - 512, "NGAGEMMC", 8)) {
+	std::vector<uint8_t> data(f.tellg());
+	f.seekg(0);
+	if (!f.read(reinterpret_cast<char *>(data.data()), data.size()) || data.size() < 32 * 512 ||
+			memcmp(data.data() + data.size() - 512, "NGAGEMMC", 8)) {
 		sim::fail("game card: %s has no NGAGEMMC trailer", path.c_str());
 		return;
 	}
 	printf("game card %s\n", path.c_str());
+	mount(b, std::move(data), true);
+	const auto &img = b.hps.img;
 	const uint8_t *tr = img.data() + img.size() - 512;
 	Mmc m(b);
-	mount(b, img, true);
 	m.cmd(0, 0, 0x01);
 	uint32_t ocr = 0;
 	int tries = 0;
@@ -1461,14 +1465,24 @@ void test_card(Bench &b, const std::string &path) {
 	CHECK_EQ(m.cmd(9, 0x00010000, 0x0D), 0x100, "game card CMD9");
 	r2(tr + 32, "CSD");
 	m.cmd(7, 0x00010000, 0x05); m.resp();
-	m.cmd(16, 512, 0x05); m.resp();
-	m.multi(false, 0, 8, SD + 0xE00000, "game card sectors 0-7");
-	m.multi(false, 8, 8, SD + 0xE00000 + 4096, "game card sectors 8-15");
-	int bad = 0;
-	for (int i = 0; i < 16 * 512; i++)
-		if (b.sd_byte(SD + 0xE00000 + i) != img[i] && bad++ < 3) sim::fail("game card: byte %d is %02x, want %02x", i, b.sd_byte(SD + 0xE00000 + i), img[i]);
-	CHECK_EQ(bad, 0, "game card sector bytes wrong");
-	printf("  CID %02x%02x... read, sectors 0-15 match (sector 0 ends %02x%02x)\n", tr[16], tr[17], img[510], img[511]);
+	const uint32_t len = 1u << (tr[32 + 5] & 15);
+	if (len != 512 && len != 1024) {
+		sim::fail("game card: unsupported read block size %u", len);
+		return;
+	}
+	m.cmd(16, len, 0x05);
+	CHECK_EQ(m.resp() >> 16, 0, "game card CMD16");
+	for (uint32_t offset : {0u, 4096u, 1u << 30}) {
+		if (offset + 4096 > img.size() - 512) continue;
+		m.multi(false, offset / 512, 4096 / len, SD + 0xE00000, "game card CMD18", len);
+		for (int i = 0; i < 4096; i++) {
+			if (b.sd_byte(SD + 0xE00000 + i) != img[offset + i]) {
+				sim::fail("game card: wrong byte at %08x", offset + i);
+				break;
+			}
+		}
+		printf("  %u-byte blocks at %08x checked\n", len, offset);
+	}
 }
 
 // -------------------------------------------------------------------------
