@@ -11,8 +11,7 @@ on:
         description: Comma-separated Quartus fitter seeds (1 to 2147483647, blank uses NGage.qsf)
         type: string
         required: false
-  # Ten seeds leave room for another PR to build in parallel. Same-repo
-  # PRs can request all twenty slots for a wider timing sweep.
+  # Start with seeds 1–20. Same-repo PRs can opt into three more batches.
   pull_request:
     paths:
       - 'rtl/**'
@@ -46,7 +45,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           FITTER_SEEDS: ${{ inputs.seed }}
-          WIDE_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20 -->') }}
           RETRY_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20x4 -->') }}
         run: |
           python3 - <<'PY'
@@ -56,14 +54,8 @@ jobs:
 
           raw = os.environ['FITTER_SEEDS'].strip()
           if os.environ['EVENT_NAME'] == 'pull_request':
-              seeds = ['5', '6', '7', '9', '13', '20', '30', '40', '50', '80']
-              if os.environ['RETRY_SWEEP'] == 'true':
-                  # Keep the known-good reference seed. Each new run gets
-                  # its own disjoint range for the other 79 placements.
-                  base = 1000 + 80 * int(os.environ['GITHUB_RUN_NUMBER'])
-                  seeds = ['133'] + [str(n) for n in range(base, base + 79)]
-              elif os.environ['WIDE_SWEEP'] == 'true':
-                  seeds += ['17', '27', '43', '61', '71', '97', '113', '127', '133', '152']
+              count = 80 if os.environ['RETRY_SWEEP'] == 'true' else 20
+              seeds = [str(n) for n in range(1, count + 1)]
           elif not raw:
               seeds = ['']
           else:

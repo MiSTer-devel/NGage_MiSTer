@@ -24,14 +24,12 @@ menu can change placement.
 
 ### Other ways to build
 
-- Pull requests that change build inputs run ten fitter seeds. For a
-  branch in this repository, include `<!-- quartus-seeds=20 -->` in the
-  PR description to run twenty seeds. Use `<!-- quartus-seeds=20x4 -->`
-  for up to four batches of twenty. This starts with reference seed 133
-  and 19 fresh seeds. Each further batch runs only if no earlier build
-  produced a `timing-met` RBF. All seeds in a run are distinct and share
-  one results table.
-  Editing the description alone does not start a build.
+- Pull requests that change build inputs use seeds 1–20. For branches in
+  this repository, add `<!-- quartus-seeds=20x4 -->` to the PR description
+  for automatic retries. If no build meets timing, CI tries seeds 21–40,
+  then 41–60, then 61–80. It stops after the first batch with a
+  `timing-met` RBF. One table links all attempted seeds to their reports
+  and cores. Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the
   project default or enter a list such as `7,13,50`. Download the
   `timing-met` artifact and check `build-info.txt`. A setup violation
