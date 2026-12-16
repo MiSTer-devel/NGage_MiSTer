@@ -28,15 +28,6 @@ module bt_serial #(
 	output logic [9:0]  length,
 	output logic        arrived
 );
-	localparam int DIV = (CLK_HZ + BAUD / 2) / BAUD;
-	localparam int W = $clog2(DIV);
-
-	logic [1:0] cts_sync, rx_sync;
-	always_ff @(posedge clk) begin
-		cts_sync <= {cts_sync[0], cts_n};
-		rx_sync  <= {rx_sync[0], rxd};
-	end
-
 	// The driver waits for the commit acknowledgement before reusing
 	// the buffer. Defer it until the UART has taken the last byte.
 	logic [9:0] tx_len, pos;
@@ -50,10 +41,13 @@ module bt_serial #(
 	                     pos == 1 ? tx_len[7:0] :
 	                     pos[0] ? tx_word[7:0] : tx_word[15:8];
 
-	logic [W-1:0] tx_div;
-	logic [3:0] tx_bits;
-	logic [9:0] tx_shift;
-	assign txd = tx_shift[0];
+	wire tx_ready, rx_valid, rx_error;
+	wire [7:0] rx_byte;
+	bt_uart #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) uart (
+		.clk(clk), .reset(reset), .rxd(rxd), .cts_n(cts_n), .txd(txd),
+		.tx_valid(sending), .tx_byte(tx_byte), .tx_ready(tx_ready),
+		.rx_byte(rx_byte), .rx_valid(rx_valid), .rx_error(rx_error)
+	);
 
 	always_ff @(posedge clk) begin
 		ack <= 1'b0;
@@ -64,17 +58,7 @@ module bt_serial #(
 			sending <= 1'b1;
 			pos     <= 0;
 		end
-		if (tx_bits != 0) begin
-			tx_div <= tx_div - 1'd1;
-			if (tx_div == 0) begin
-				tx_shift <= {1'b1, tx_shift[9:1]};
-				tx_bits  <= tx_bits - 1'd1;
-				tx_div   <= W'(DIV - 1);
-			end
-		end else if (sending && !cts_sync[1]) begin
-			tx_shift <= {1'b1, tx_byte, 1'b0};
-			tx_bits  <= 10;
-			tx_div   <= W'(DIV - 1);
+		if (sending && tx_ready) begin
 			pos      <= pos + 1'd1;
 			if (pos == tx_len + 10'd1) begin
 				sending <= 1'b0;
@@ -85,31 +69,8 @@ module bt_serial #(
 			sending <= 1'b0;
 			restart_pending <= 1'b0;
 			pos <= 0;
-			tx_bits <= 0;
-			tx_shift <= '1;
 			ack <= 1'b0;
 		end
-	end
-
-	// Sample at the middle of each bit. Leave room for the HPS FIFO
-	// to drain after withdrawing permission to send.
-	logic [W-1:0] rx_div;
-	logic [3:0] rx_bit;
-	logic [7:0] shift;
-	wire stop_bit = rx_bit == 10 && rx_div == 0;
-	always_ff @(posedge clk) begin
-		if (rx_bit == 0) begin
-			if (!rx_sync[1]) begin
-				rx_div <= W'(DIV / 2 - 1);
-				rx_bit <= 1;
-			end
-		end else if (rx_div == 0) begin
-			rx_div <= W'(DIV - 1);
-			rx_bit <= rx_bit + 1'd1;
-			if (rx_bit == 10 || (rx_bit == 1 && rx_sync[1])) rx_bit <= 0;
-			else shift <= {rx_sync[1], shift[7:1]};
-		end else rx_div <= rx_div - 1'd1;
-		if (reset) rx_bit <= 0;
 	end
 
 	wire [7:0] din;
@@ -118,7 +79,7 @@ module bt_serial #(
 	logic fault;
 	wire take = valid && length == 0 && !fault;
 	upp_fifo #(.AW(9), .DW(8)) fifo (
-		.clk(clk), .flush(reset), .push(stop_bit && rx_sync[1]), .din(shift),
+		.clk(clk), .flush(reset), .push(rx_valid), .din(rx_byte),
 		.pop(take), .dout(din), .valid(valid), .room(room), .full(full), .empty()
 	);
 	assign rts_n = reset || fault || room < 10'd256;
@@ -153,7 +114,7 @@ module bt_serial #(
 		if (restart) syncing <= 1'b1;
 		// A byte lost to overrun or bad framing would shift all subsequent
 		// lengths. Stop accepting packets until a clean transport reset.
-		if (stop_bit && (!rx_sync[1] || full)) fault <= 1'b1;
+		if (rx_error || (rx_valid && full)) fault <= 1'b1;
 		if (take) begin
 			count <= count + 1'd1;
 			high_byte <= din;
