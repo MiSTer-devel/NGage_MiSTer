@@ -111,6 +111,8 @@ run `NGAGE_RADIO_TEST=./ngage-bt-radio-test python3 test_bt_radio.py -v`.
 QD 4.10 in QEMU completed both startup resets and read the address of a
 simulated adapter through the ARM test daemon running on MiSTer. Replaying
 the MiSTer side of the earlier virtual *Asphalt* run matched 17,842
-outgoing and 29,895 incoming packets byte for byte. The real Realtek
-adapter passed the read-only probe. These tests leave radio discovery,
-connections and gameplay with a physical phone unverified.
+outgoing and 29,895 incoming packets byte for byte.
+
+In a separate hardware test, a MiSTer running QD 4.10 hosted a Single
+Race in *Asphalt Urban GT* with a Realtek RTL8821CU adapter. A physical
+N-Gage QD joined the race and both players could play.

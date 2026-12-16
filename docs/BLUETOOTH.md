@@ -169,7 +169,8 @@ For a nearby phone, the separate experimental
 [`ngage-bt-radio` daemon](BLUETOOTH-RADIO.md) gives the emulated QD
 exclusive use of a Bluetooth Classic adapter. It has its own build
 and starts manually. The virtual bridge and its Host and Join options
-remain independent. Play with a physical QD still needs testing.
+remain independent. A physical QD joined a MiSTer-hosted game of
+*Asphalt Urban GT* using this daemon.
 
 ### Automatic setup
 
