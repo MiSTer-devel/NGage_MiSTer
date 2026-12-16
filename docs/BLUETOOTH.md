@@ -2,11 +2,59 @@
 
 **Offline** is the default. The QD emulates a Bluetooth 1.1 controller
 with no devices in range. **Serial bridge** connects the same CBUS
-registers to a virtual Bluetooth Classic controller on a computer.
+registers to a virtual Bluetooth Classic controller on MiSTer Linux
+or a separate computer.
 Each player can use a MiSTer or the QEMU model. This is experimental
 and specific to the QD (RH-29).
 
-## Play over virtual Bluetooth
+## Two MiSTers
+
+Each player needs a core with **QD Bluetooth on reset**, a working
+[QD firmware pair](FIRMWARE-PROFILES.md) and one **`ngage-bt`** executable.
+The [native bridge](../tools/bt/ngage-bt.cpp) includes Google's RootCanal
+controller and handles the FPGA UART directly. Stock MiSTer Main works.
+No Bluetooth dongle, Python, `socat` or companion computer is needed for play.
+
+The connection carries raw controller packets. There is no login or
+encryption. Use a trusted private network or a private tunnel between
+the players. **Keep the TCP port off the public internet.**
+
+1. Copy the [built executable](#build-the-mister-executable) to
+   `/media/fat/games/NGage/ngage-bt` on both boards. This prototype
+   doesn't install a service or change `MiSTer.ini`.
+2. Load the N-Gage core and mount the game on each board. Leave
+   `/dev/ttyS1` free. Start the bridge **after** loading the core.
+   Use a Linux console or SSH and leave the command running during play.
+3. On one board, start the host with its own private IPv4 address.
+   For example, if the host is `192.168.1.42`, run
+
+   ```sh
+   /media/fat/games/NGage/ngage-bt host 192.168.1.42
+   ```
+
+4. On the second board, join using the same host address.
+
+   ```sh
+   /media/fat/games/NGage/ngage-bt join 192.168.1.42
+   ```
+
+5. On both boards, choose **QD Bluetooth on reset → Serial bridge**
+   and **Reset**. Launch the same game. In *Asphalt Urban GT*, one
+   player creates a multiplayer game and the other searches and joins.
+   Accept the player in the game to start the race.
+
+The bridge host runs all the virtual radios. Either player can host
+the game itself. The default TCP port is 6405. To choose another,
+append the same port after the address on both boards. With no address,
+`ngage-bt host` listens only on `127.0.0.1`, useful for a local SSH
+forward from QEMU. Add `-v` before the role for packet logs.
+
+Use Ctrl-C to stop. After a dropped connection, restart the bridge and
+reset the QD. For standalone play select **Offline** and reset. Loading
+another core can stop the UART process. There is no automatic launch or
+host selection in the MiSTer menu.
+
+## Bridge on a computer
 
 Run one [bridge](../tools/bt_bridge.py) per group on a computer with
 Python 3.10 or newer and [uv](https://docs.astral.sh/uv/). From the
@@ -19,7 +67,8 @@ uv run tools/bt_bridge.py
 The script uses the native library in the
 [RootCanal 1.13.0 wheel](https://pypi.org/project/rootcanal/1.13.0/#files).
 Run it on a supported computer such as an Apple Silicon Mac or an x86-64
-Linux host. The MiSTer only needs SSH and `socat`.
+Linux host. A MiSTer can use the native `join` command above to reach
+a forwarded port, or use SSH and `socat` as described below.
 
 The bridge listens on `127.0.0.1:6405`. All players on that port are
 within virtual radio range. The protocol has no login or encryption.
@@ -35,7 +84,7 @@ With that tunnel, both of the following setups use a local port. If
 6405 is occupied, choose another local port and set `NGAGE_BT_PORT`
 accordingly. The bridge itself accepts `--port`.
 
-### MiSTer
+### MiSTer with the SSH helper
 
 1. Load a [QD firmware pair](FIRMWARE-PROFILES.md) with a core that has
    **QD Bluetooth on reset** in its menu. Leave the MiSTer UART free.
@@ -82,6 +131,10 @@ per connection and passes Classic radio packets between controllers.
 Each phone gets a distinct address starting at `00:60:57:00:00:01`.
 It survives a controller reset and can change on reconnect. There is
 no physical radio, persistent pairing database or SCO audio transport.
+The native bridge reserves the first address for its own UART and
+accepts up to seven additional TCP connections. Games may allow fewer
+players. A joining MiSTer relays its UART to the host, just as QEMU
+does with its virtual serial device.
 
 ### Can a real QD join?
 
@@ -115,13 +168,38 @@ The [QEMU chardev](../model/hw/ngage_bt.c) and the
   initialization. Both clients discard stale replies up to that marker
   and wait at least 10 ms before reporting completion.
 * On MiSTer, `/dev/ttyS1` runs at 230400 baud, 8N1 with RTS/CTS.
-  The helper sets `cread` explicitly because `socat`'s `rawer` option
-  disabled reception on the tested MiSTer. Use `-v` on the bridge to
+  The native bridge configures it directly and restores the previous
+  settings on exit. The SSH helper sets `cread` explicitly because
+  `socat`'s `rawer` option disabled reception on the tested MiSTer.
+  Use `-v` on the bridge to
   see resets and HCI packets.
   The FPGA waits to acknowledge a write until the UART has taken the
   final byte. It holds one complete reply for the phone and queues
   incoming bytes while the phone reads it. A framing error, overflow
   or invalid length stops reception until a phone reset.
+
+## Build the MiSTer executable
+
+This step is for developers. The test build used Ubuntu 26.04 x86-64,
+GCC 15 for `arm-linux-gnueabihf`, Git, Python 3, pkg-config, the host
+`protobuf-compiler` and a stable Rust toolchain with Cargo. Use the
+**armhf** development packages for `libprotobuf-dev`, `libssl-dev`,
+`libjitterentropy3-dev`, `libzstd-dev` and `zlib1g-dev`. The host
+`protoc` and target protobuf library must match. For an extracted set
+of packages, set `DEPS` to their `usr` directory. By default the script
+looks in `/usr`.
+
+```sh
+rustup target add armv7-unknown-linux-gnueabihf
+tools/bt/build.sh
+```
+
+The [build script](../tools/bt/build.sh) fetches
+[RootCanal 1.13.0](https://github.com/google/rootcanal/tree/v1.13.0)
+and its submodules, generates the packet definitions and links the
+controller, UART and TCP code into `build/bt/native/ngage-bt`. Override
+`CXX` for a versioned cross-compiler or `JOBS` for parallelism.
+Only copy the executable to the MiSTer.
 
 ## Verification
 
@@ -139,6 +217,13 @@ The following tests used QD 4.10 and *Asphalt Urban GT* in Miami.
   connection, relayed in order. The MiSTer left through the game
   menu. The host briefly reported “Connection Lost” and both returned
   to the menus.
+* The same MiSTer then hosted both the game and the native bridge.
+  QEMU joined through an SSH forward to the MiSTer's loopback port.
+  The cars traded places, the MiSTer paused and resumed the race,
+  and both players returned to the menu after the host quit. All
+  17,787 race ACL packets from MiSTer and 12,030 from QEMU matched
+  in order across the bridge and QEMU logs. The bridge used about
+  4 MiB of resident memory with both controllers active.
 
 These were local network tests. A complete race, two MiSTers and
 play over the public internet remain unverified.
@@ -150,6 +235,13 @@ make -C sim bt-serial BT_LOG="$PWD/build/phone-a/bt.log"
 ```
 
 The first command uses two TCP clients and real RootCanal instances.
+To run the same tests against the ARM executable, copy
+[`test_bt_bridge.py`](../tools/test_bt_bridge.py) beside it on MiSTer
+Linux and run `NGAGE_BT_BIN=./ngage-bt python3 test_bt_bridge.py`.
+The test starts a host and a guest with pseudo-terminals, checks
+the UART settings and sends traffic both ways over loopback. It
+doesn't need the core loaded or the Python RootCanal package.
+
 The serial bench checks CBUS handshakes, both UART directions, flow
 control, reset during a transfer and framing errors. The optional
 log replay checks the bytes of each packet in order without the gaps

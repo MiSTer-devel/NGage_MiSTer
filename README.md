@@ -87,8 +87,8 @@ confirmation before powering off.
 
 For experimental QD multiplayer, see [Virtual Bluetooth](docs/BLUETOOTH.md).
 The default **Offline** setting searches with no devices in range.
-**Serial bridge** needs a computer running the bridge and a core built
-with that menu option.
+**Serial bridge** needs a core built with that option. The bridge can
+run on the MiSTer itself or on a separate computer.
 
 [Known issues](docs/TODO.md) ·
 [RetroTINK 4K profile](docs/RETROTINK4K.md) ·
