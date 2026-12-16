@@ -250,6 +250,20 @@ body.is-over .button.quiet { background: transparent; color: var(--card-ink); bo
 
 /* ------------------------------------------ the games on a card (cards.html) */
 
+.patches {
+	flex-basis: 100%;
+	font-size: 0.9375rem;
+}
+.patches summary { cursor: pointer; font-weight: 600; }
+.patches p { margin: 0.5rem 0; color: var(--soft); }
+.patches ul {
+	columns: 2 16rem;
+	margin: 0;
+	padding-left: 1.2rem;
+}
+.patches li { break-inside: avoid; }
+body.is-over .patches p { color: var(--card-soft); }
+
 .problems,
 .games,
 .mode {

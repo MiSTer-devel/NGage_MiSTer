@@ -19,6 +19,14 @@
 	const waiting = [];              // what was dropped while something else was being read
 	let busy = false, links = [];
 
+	if (window.NGageJ2ME) {
+		const titles = [...new Set(Object.values(window.NGageJ2ME.builds).map((build) => build.name))];
+		titles.sort((a, b) => a.localeCompare(b, 'en'));
+		$('patch-count').textContent = titles.length;
+		$('patch-list').append(...titles.map((textContent) => Object.assign(document.createElement('li'), { textContent })));
+		$('patches').hidden = false;
+	}
+
 	// 7-Zip (the 7z-wasm package) reads the archives; without it folders and card images still work
 	let arc = null;
 	const arcReady = !window.SevenZip ? Promise.resolve()
