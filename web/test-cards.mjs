@@ -167,11 +167,47 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	old.set(Buffer.from('070004000b30180e500100c300388685', 'hex'), old.length - 496);
 	check(equal(await repair(old), old), 'an explicit card ID takes precedence over the catalog');
 	await refused(() => card.make([known, unknown]), 'clash', 'games requiring their own ID cannot lose it on a shared card');
+	const supplied = await card.read(source, 'unlisted.zip', { ...opts, cid: new Blob([Buffer.from('070004000b30180e500100c300388685', 'hex')]) });
+	const provided = await cidOf(await card.make(supplied.games));
+	check(equal(provided, old.slice(-496, -480)), 'a supplied raw CID takes precedence over a catalog entry');
+	const side = await card.read(source, 'source.zip', { ...opts, cid: new Blob(['070004000b30180e500100c300388685\n']) });
+	check(equal(await cidOf(await card.make(side.games)), provided), 'mkcard text CID sidecars and binary CIDs agree');
+	const packed = await read(zip([['One/game.img', old.subarray(0, -512)], ['Two/game.img.cid', expected],
+		['One/game.img.cid', provided]]), 'packed.zip');
+	check(equal(await cidOf(await card.make([packed])), provided), 'a zipped image uses only its adjacent CID file');
+	const info = new TextEncoder().encode('MMC ID: 00388685-500100c3-0b30180e-07000400\r\n');
+	const suppliedZip = await read(zip([...files, ['MmcInfo.txt', info]]), 'dump.zip');
+	check(equal(await cidOf(await card.make([suppliedZip])), provided), 'the phone’s MMC ID word order is decoded');
+	const named = await read(source, 'dump (MMC-ID 00388685-500100c3-b30180e-7000400).zip');
+	const wrapped = await read(zip(files.map(([p, b]) => ['Game/' + p, b])), 'dump [00388685-500100c3-b30180e-7000400].zip');
+	check(equal(wrapped.cardId, named.cardId), 'a wrapper folder keeps the single archive’s recorded ID');
+	const mistyped = await read(source, 'dump (MMC-ID 00388684-500100c3-b30180e-7000400).zip');
+	check(equal(await cidOf(await card.make([named])), provided) && equal(await cidOf(await card.make([mistyped])), expected),
+		'only a checksummed MMC ID in the archive name overrides the lookup');
+	const blank = await card.read(source, 'test.zip', { ...opts, cid: new Blob([new Uint8Array(16)]) });
+	const shortInfo = await read(zip([...files, ['MmcInfo.txt', Buffer.from('No ID available.')]]), 'short.zip');
+	check(equal(blank.games[0].cardId, known.cardId) && equal(shortInfo.cardId, known.cardId),
+		'empty registers and short metadata do not displace a known ID');
 	for (const index of [files.length - 1, files.length - 2]) {
 		const changed = files.map(([path, data], i) => [path, i === index ? rnd(data.length, 85) : data]);
 		check(!(await read(zip(changed), 'renamed.zip')).cardId, 'a different ' + files[index][0] + ' prevents a match');
 	}
 	delete ids[marker];
+	const { app } = Object.values(ids).find((v) => v.app);
+	const build = rnd(32, 7);
+	const key = createHash('sha256').update(dat).update(id).update(build).digest('hex');
+	ids[key] = { name: 'Preview', app, cid: expected.subarray(0, 15).toString('hex'), profile: true };
+	const preview = (data) => read(zip([['nokia.dat', dat], ['game.id', id], [app, data]]), 'preview.zip');
+	const matched = await preview(build);
+	check(equal(matched.cardId, known.cardId) && matched.notes.some((s) => s.includes('Original ID unknown'))
+		&& !(await preview(rnd(32, 8))).cardId, 'review kits with the same markers require the right executable and disclose a substitute ID');
+	delete ids[key];
+	const byApp = createHash('sha256').update(build).digest('hex');
+	const collection = await card.make([await read(zip([[app, build]]), 'one.zip'), await read(zip(alpha), 'two.zip')]);
+	ids[byApp] = { name: 'App only', app, cid: expected.subarray(0, 15).toString('hex') };
+	check((await read(zip([[app, build]]), 'one.zip')).cardId && !(await read(collection.blob, 'shared.mmc')).cardId,
+		'a match on app bytes alone does not replace the ID of an old shared card');
+	delete ids[byApp];
 }
 
 {
@@ -193,7 +229,7 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const midlet = jar('Manifest-Version: 1.0\r\nMIDlet-Name: Test\r\n Game\r\nMIDlet-Vendor: A/B\r\nMIDlet-Version: 1.1.0\r\n'
 		+ 'MIDlet-1: TestGame,,Game\r\nMIDlet-Jar-URL: old.jar\r\nMIDlet-Jar-Size: 1\r\n\r\nName: Game.class\r\n');
 	const java = (await card.read(midlet, 'renamed.JAR', opts)).games[0];
-	const dir = 'system/midp/a_b/untrusted/testgame/1_091_090/';
+	const dir = 'system/midp/a_01b/untrusted/testgame/1_091_090/';
 	const installed = await readBack(await card.make([java]), wantOf(java), 'J2ME');
 	const files = installed.files;
 	check(java.name === 'TestGame' && files.size === 4 && equal(await bytesOf(files.get(dir + 'testgame.jar').data), await bytesOf(midlet)),
@@ -206,6 +242,32 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const mixed = await card.make([a, ...nested.games]);
 	const shared = await card.readFat(mixed.blob.slice(0, -512));
 	check(shared.files.has(dir + 'testgame.jar') && shared.files.has('system/apps/alpha/alpha.app'), 'a zipped JAR shares a card with a native game');
+	const suite = (title, vendor, seed = 1) => jar('Manifest-Version: 1.0\nMIDlet-Name: ' + title
+		+ '\nMIDlet-Vendor: ' + vendor + '\nMIDlet-Version: 1.0\nMIDlet-1: ' + title + ',,Game\n', seed);
+	const tricky = suite('Dr. Light_09: Test / A', 'www.studio.com');
+	const dotted = (await card.read(tricky, 'game.jar', opts)).games[0];
+	const path = 'system/midp/www_09studio_09com/untrusted/dr_09 light__09 test a/1_090/dr_09 light__09 test a';
+	const j = (await readBack(await card.make([dotted]), wantOf(dotted), 'Java punctuation')).files;
+	check(equal(await bytesOf(j.get(path + '.jar').data), await bytesOf(tricky)),
+		'vendor and title paths use Symbian escaping and keep the original JAR bytes');
+	const desc = await j.get(path + '.jad').data.text();
+	check(desc.includes('MIDlet-Name: Dr. Light_09 Test A\n') && desc.includes('MIDlet-1: Dr. Light_09: Test / A,,Game\n')
+		&& desc.includes('MIDlet-Jar-URL: Dr_09 Light__09 Test A.jar\n'), 'Apps gets a usable title and local URL with the MIDlet entry intact');
+	const collection = await card.read(zip([...alpha.map(([p, b]) => ['Native/' + p, b]),
+		['Native/System/Data/embedded.jar', await bytesOf(midlet)], ['Java/game.jar', await bytesOf(tricky)],
+		['__MACOSX/junk.jar', rnd(8, 2)], ['broken.jar', await bytesOf(zip([]))]]), 'collection.zip', opts);
+	check(collection.games.length === 2 && collection.problems.length === 1 && collection.problems[0].name.includes('broken.jar')
+		&& collection.games[1].name === dotted.name, 'loose Java games survive alongside native folders and bad siblings');
+	const ownCard = { ...a, needsOwnCard: true };
+	const batch = await card.makeCards([java, ownCard, dotted], true);
+	check(!batch.problems.length && batch.cards.length === 2 && batch.cards[0].count === 2
+		&& batch.cards[1].name === a.name, 'only the ID-dependent game needs a second card');
+	const port = (await card.read(suite('Dr. Light_09: Test / A', 'www.studio.com', 2), 'port.jar', opts)).games[0];
+	const split = await card.makeCards([dotted, port, java], true);
+	check(split.cards.length === 2 && split.cards[0].count === 2 && split.cards[1].count === 1
+		&& !split.problems.length, 'a conflicting JAR gets its own download without losing the others');
+	const each = await card.makeCards([port, dotted], false);
+	check(each.cards.length === 2 && each.cards[0].save !== each.cards[1].save, 'different ports never get the same download name');
 	await refused(() => card.read(jar('Main-Class: Game\n'), 'desktop.jar', opts), 'jar', 'a desktop Java application');
 	await refused(() => card.read(zip([]), 'empty.jar', opts), 'jar', 'a JAR without a manifest');
 

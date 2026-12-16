@@ -82,6 +82,7 @@ confirmation before powering off.
 | --- | --- |
 | Black screen or invalid firmware | Check the [ROM names and sizes](docs/FIRMWARE-PROFILES.md). Use a matching pair. |
 | “Memory card corrupted” after a game starts | Drop the single-game `.mmc` back into the [card maker](https://ngage-mister.vercel.app/cards). It can restore [known card IDs](docs/CARD-IDS.md). Rebuild shared cards from the original files. |
+| “Applications: System error” in Extras → Apps | [Rebuild the Java card](https://ngage-mister.vercel.app/cards) from the original JARs. Keep the old image as a backup because rebuilding does not transfer saves. |
 | Nokia logo for over five minutes on first boot | Check that [`boot0.vhd` (4 MiB) and `boot1.vhd` (64 KiB)](docs/FIRMWARE-PROFILES.md#file-slots) are writable. |
 | Slow boot after a power cut | Let the phone finish repairing C:. |
 | Clock on a black screen | Press any key to dismiss the screen saver. |

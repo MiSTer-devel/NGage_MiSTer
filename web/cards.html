@@ -45,8 +45,8 @@
 		<ul class="games" id="games" hidden></ul>
 		<fieldset class="mode" id="mode" hidden>
 			<legend>Card layout</legend>
-			<span id="separate" hidden>Each game gets a separate card to keep its card ID.</span>
-			<label><input type="radio" name="mode" value="one" checked> One shared card</label>
+			<span id="separate" hidden>Games that need their own card ID are saved separately.</span>
+			<label><input type="radio" name="mode" value="one" checked> Share a card when possible</label>
 			<label><input type="radio" name="mode" value="each"> One card per game</label>
 			<button type="button" class="link" id="clear">Remove all</button>
 		</fieldset>
@@ -94,6 +94,8 @@
 		<p>
 			Java (J2ME) games and native N-Gage games can share an <span class="file">.mmc</span> card.
 			Drop a <span class="file">.jar</span> file to install a Java game.
+			If <b>Extras → Apps</b> gives a system error on an older card, rebuild it from the
+			original JARs. Keep the old image as a backup. Rebuilding does not copy saved games.
 		</p>
 		<p>
 			Use a folder or a ZIP, RAR or 7z archive containing the game's
@@ -105,6 +107,13 @@
 			or an <a href="https://www.aaru.app">Aaru</a> dump
 			(<span class="file">.aaruf</span> or zipped). A single dump keeps its
 			original sectors. Aaru also preserves the card ID some games check.
+		</p>
+		<p>
+			Have a separate card ID? Drop <span class="file">game.img</span> and
+			<span class="file">game.img.cid</span> together, or pair <span class="file">game.zip</span>
+			with <span class="file">game.zip.cid</span>. For a ZIP or folder,
+			you can also include the original <span class="file">MmcInfo.txt</span>
+			alongside <span class="file">System</span>.
 		</p>
 		<p>
 			If a game says “Memory card corrupted” after it starts, drop its
