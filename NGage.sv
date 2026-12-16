@@ -270,7 +270,8 @@ wire reset = reset_slow;
 ///////////////////////   MEMORY   ///////////////////////////////
 
 // DDR3 loader clients retain ownership until their command is accepted.
-// The date block (pmm_date) also reads; it is the only loader reader.
+// The date block reads. The optional recorder reads its header once at
+// power-on. Only one loader read can be outstanding (ddram_flash).
 wire        ld_busy, ld_we, ld_rd, ld_valid, dl_we, fs_we, tr_we, kt_we, pm_we, pd_we, pd_rd;
 wire  [1:0] dl_loaded;
 // The CS0 image size selects the model on the last download clock.
@@ -286,6 +287,12 @@ wire [63:0] ld_din, dl_din, fs_din, tr_din, kt_din, pm_din, pd_din, ld_data;
 localparam logic [2:0] LD_FLASH = 0, LD_C = 1, LD_TRACE = 2, LD_TEXT = 3, LD_PMM = 4, LD_DATE = 5;
 reg   [2:0] ld_own = LD_FLASH;
 wire flash_size_error;
+`ifdef NGAGE_DDR_DEBUGGER
+localparam DDR_DEBUGGER = `NGAGE_DDR_DEBUGGER;
+`else
+localparam DDR_DEBUGGER = 0;
+`endif
+wire kt_rd;
 localparam DBG_TRACE = 0;              // debug rings off for a release build
 
 always @(posedge clk_sys) begin
@@ -295,11 +302,11 @@ always @(posedge clk_sys) begin
 		else if (pm_we) ld_own <= LD_PMM;
 		else if (pd_we || pd_rd) ld_own <= LD_DATE;
 		else if (tr_we) ld_own <= LD_TRACE;
-		else if (kt_we) ld_own <= LD_TEXT;
+		else if (kt_we || kt_rd) ld_own <= LD_TEXT;
 	end
 end
 assign ld_we   = (ld_own == LD_C) ? fs_we : (ld_own == LD_PMM) ? pm_we : (ld_own == LD_DATE) ? pd_we : (ld_own == LD_TRACE) ? tr_we   : (ld_own == LD_TEXT) ? kt_we   : dl_we;
-assign ld_rd   = ld_own == LD_DATE && pd_rd;
+assign ld_rd   = (ld_own == LD_DATE && pd_rd) || (ld_own == LD_TEXT && kt_rd);
 assign ld_addr = (ld_own == LD_C) ? fs_addr : (ld_own == LD_PMM) ? pm_addr : (ld_own == LD_DATE) ? pd_addr : (ld_own == LD_TRACE) ? tr_addr : (ld_own == LD_TEXT) ? kt_addr : dl_addr;
 assign ld_din  = (ld_own == LD_C) ? fs_din : (ld_own == LD_PMM) ? pm_din : (ld_own == LD_DATE) ? pd_din : (ld_own == LD_TRACE) ? tr_din  : (ld_own == LD_TEXT) ? kt_din  : dl_din;
 assign ld_be   = (ld_own == LD_C) ? fs_be : (ld_own == LD_PMM) ? pm_be : (ld_own == LD_DATE) ? pd_be : (ld_own == LD_TRACE) ? tr_be   : (ld_own == LD_TEXT) ? kt_be   : dl_be;
@@ -648,15 +655,37 @@ upp_periph upp_periph
 	.sti_data(sti_data)
 );
 
-// the firmware's debug text (STI) to a ring in DDR3 (rtl/mister/dbg_sti.sv),
-// read by tools/mister_trace.py fetch-sti
+// The runtime debugger and the legacy trace use the same STI loader slot.
+// tools/ngage_runtime_diag.py reads the former, mister_trace.py the latter.
 wire        sti_we;
 wire  [3:0] sti_be;
 wire [31:0] sti_data;
 wire [15:0] kt_count;
 wire  [7:0] kt_dropped;
 
-generate if (DBG_TRACE) begin : g_sti
+// Both readers wait for ld_valid only after their own command is accepted.
+// A change of ld_own while the read is pending cannot redirect its response.
+generate if (DDR_DEBUGGER == 1) begin : g_runtime
+dbg_runtime dbg_runtime (
+	.clk(clk_sys), .reset(sys_reset), .cpu_reset(cpu_reset),
+	.sti_we(sti_we), .sti_be(sti_be), .sti_data(sti_data),
+	.fetch_pc(cpu_dbg_pc), .wb_pc(tr_wb_pc), .cpsr(tr_wb_cpsr),
+	.retire((tr_wb_valid || tr_wb_dvalid) && tr_wb_uop_last && !tr_wb_dabt[1]),
+	.fault({tr_wb_und, tr_wb_pabt, tr_wb_dabt[0]}),
+	.bus_req(cpu_req), .bus_ack(wb_ack), .bus_err(wb_err),
+	.bus_we(wb_we), .bus_addr(wb_adr), .bus_sel(wb_sel),
+	.bus_wdata(wb_dat_w), .bus_rdata(wb_dat_r),
+	.irq_src(dbg_src0), .irq_mask(dbg_en0_irq), .fiq_mask(dbg_en0_fiq),
+	.keys(32'(keys)), .status({cpu_dbg_stall, fs_note, pm_note, fs_active, pm_active,
+	                           fs_present, pm_present, mmc_active, nem4, cpu_dbg_wfi,
+	                           cpu_fiq, cpu_irq, cpu_reset, dl_loaded}),
+	.ld_rd(kt_rd), .ld_we(kt_we), .ld_addr(kt_addr), .ld_din(kt_din),
+	.ld_busy(ld_busy || ld_own != LD_TEXT), .ld_valid(ld_valid), .ld_data(ld_data),
+	.count(kt_count), .dropped(kt_dropped)
+);
+assign kt_be = 8'hFF;
+end else if (DBG_TRACE) begin : g_sti
+assign kt_rd = 1'b0;
 dbg_sti dbg_sti
 (
 	.clk(clk_sys),
@@ -673,6 +702,7 @@ dbg_sti dbg_sti
 	.dropped(kt_dropped)
 );
 end else begin : g_nosti
+assign kt_rd = 1'b0;
 assign kt_we = 1'b0;
 assign kt_addr = 29'd0;
 assign kt_din = 64'd0;

@@ -38,6 +38,65 @@ menu can change placement.
   compiling. Turn on **Debug overlay** in the OSD and decode a capture
   with [mister_dbg.py](../tools/mister_dbg.py).
 
+### DDR runtime debugger
+
+Check **enable_debugger** in **Actions → CI Build → Run workflow**.
+The checkbox starts unchecked. Pull request builds and ordinary local builds
+omit the recorder. For a local diagnostic build, add this line to
+`NGage.qsf` before compiling and remove it afterwards.
+
+```tcl
+set_global_assignment -name VERILOG_MACRO "NGAGE_DDR_DEBUGGER=1"
+```
+
+The artifact name starts with `NGage-rbf-debugger-`. Its
+`build-info.txt` shows `DDR debugger: on`. Check the timing report for that fit. The recorder adds
+fanout and shares DDR bandwidth with flash and saves. It has no OSD
+switch and works independently of `NGAGE_DEBUG`. The large exception
+dump buffers and the legacy STI ring used by `mister_trace.py` stay off.
+
+With a debugger build running, replace `MISTER` with the host name.
+The reader needs Python 3 on MiSTer and maps only the diagnostic area
+of `/dev/mem`, read-only. Stop with Ctrl-C.
+
+```sh
+ssh root@MISTER 'python3 - --follow' < tools/ngage_runtime_diag.py > runtime.jsonl
+```
+
+Check for advancing `snapshot` sequences. DDR can retain an earlier
+session after a core change. A static header alone cannot identify the
+running build. A stalled DDR path can also prevent publication.
+
+* `text` carries a firmware STI write, its cycle and warm reset generation.
+  Concatenate `raw_hex` for the exact bytes. One write can span multiple
+  byte lanes. A 256-entry FIFO absorbs bursts. `producer_drops` counts
+  lost writes and `reader_gap` counts records overwritten before polling.
+* At 104 MHz the recorder requests four snapshots per second. They include
+  CPU and bus progress, waits, IRQ masks, keys, save activity, the first
+  exception and writes to the kernel fault record at `0x0c0047f0..f8`.
+  Exception bits 0, 1 and 2 mean data abort, prefetch abort and undefined
+  instruction. The bus address sampled alongside an exception may belong
+  to a different transfer. `recent_pc` and `recent_bus` each hold up to
+  16 entries, oldest first. Writeback PC is the stage value (instruction
+  address plus 8 in ARM or 4 in Thumb). History insertion pauses during
+  a snapshot copy. The counters and STI capture continue. The 32-bit cycle
+  counter wraps about every 41 seconds.
+
+The NGT3 format uses 64 KiB at `0x331f0000`, after the legacy STI ring
+and before PMM at `0x33200000`. The earlier core's diagnostic address
+falls inside CS0 here. At startup the recorder reads the retained session
+number once and increments it. A CPU reset preserves the session.
+The header publishes the last committed text sequence and drop count.
+There are 1,024 32-byte records at offset `0x100` and alternating snapshot
+slots at `0xf000` and `0xf400`. Each begins with sequence and session
+and ends with sequence and its complement. The writer clears that seal
+before reuse. The reader checks it before and after the copy.
+
+Run `make -C sim runtime top-debugger` to test the recorder and reader
+under stalls, overflow, wrap and reset, then boot the whole-core test
+programs with the recorder. For offline decoding use
+`python3 tools/ngage_runtime_diag.py --file sim/build/runtime/sample.bin`.
+
 ## Tests
 
 RTL simulation uses Verilator 5 and a C++17 compiler. `make help` lists

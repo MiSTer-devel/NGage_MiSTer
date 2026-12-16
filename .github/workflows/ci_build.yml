@@ -7,6 +7,10 @@ run-name: >-
 on:
   workflow_dispatch:
     inputs:
+      enable_debugger:
+        description: Include the DDR runtime debugger (experimental, may affect timing)
+        type: boolean
+        default: false
       seed:
         description: Comma-separated Quartus fitter seeds (1 to 2147483647, blank uses NGage.qsf)
         type: string
@@ -73,6 +77,8 @@ jobs:
   build:
     name: ${{ matrix.seed && format('build (seed {0})', matrix.seed) || 'build' }}
     needs: seeds
+    env:
+      DDR_DEBUGGER: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_debugger && 'on' || 'off' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -113,6 +119,10 @@ jobs:
               out.write(f'value={seed}\n')
           print(f'Quartus fitter seed: {seed}')
           PY
+
+      - name: Enable DDR runtime debugger
+        if: env.DDR_DEBUGGER == 'on'
+        run: printf '\nset_global_assignment -name VERILOG_MACRO "NGAGE_DDR_DEBUGGER=1"\n' >> NGage.qsf
 
       - name: Prepare report directories
         run: mkdir -p output_files build
@@ -208,6 +218,7 @@ jobs:
               v >= 0 for c, v in worst.items() if c != 'setup')
           text = (f'Commit: {sha}\nQuartus: 17.0.2\nProject: NGage\n'
                   f'Fitter seed: {seed}\n'
+                  f'DDR debugger: {os.environ["DDR_DEBUGGER"]}\n'
                   f'Timing check: {"success" if met else "failure"}\n'
                   + ''.join(f'Worst {c} slack: {v:.3f} ns\n' for c, v in worst.items())
                   + f'104 MHz timing met: {"yes" if met else "no"}\n'
@@ -271,7 +282,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('output_files/NGage.rbf') != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: NGage-rbf-${{ steps.rbf.outputs.label || 'unverified' }}${{ matrix.seed && format('-seed{0}', matrix.seed) || '' }}
+          name: NGage-rbf-${{ env.DDR_DEBUGGER == 'on' && 'debugger-' || '' }}${{ steps.rbf.outputs.label || 'unverified' }}${{ matrix.seed && format('-seed{0}', matrix.seed) || '' }}
           path: |
             output_files/NGage.rbf
             build-info.txt

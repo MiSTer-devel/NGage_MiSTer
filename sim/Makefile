@@ -23,7 +23,7 @@ VEXTRA ?=
 VBIND ?=
 RUNFLAGS := +verilator+seed+$(SEED) +verilator+rand+reset+2
 
-BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
+BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace runtime upp intc timers periph save pmm-save pmm-date top
 
 .PHONY: test $(BENCHES) coreboot flashcopy hps-read-test mdi-miter periph-miter flash-slots clean
 
@@ -255,6 +255,19 @@ $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp
 top: $(BUILD)/top/Vemu | $(OUT)
 	cd $(ROOT) && $< $(RUNFLAGS) --out $(OUT)
 	cd $(ROOT) && sim/harness/hps_read_test.sh $(BUILD)/top
+
+# The runtime recorder and its host decoder. Shorten the snapshot period
+# to 1,000 clocks so the bench exercises both slots and history wrap.
+$(BUILD)/runtime/Vdbg_runtime: $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/mister/dbg_runtime.sv $(ROOT)/sim/harness/runtime_main.cpp
+	mkdir -p $(BUILD)/runtime && $(VERILATOR) $(VFLAGS) --top-module dbg_runtime --Mdir $(BUILD)/runtime -GCLOCK_HZ=4000 $^
+runtime: $(BUILD)/runtime/Vdbg_runtime
+	cd $(BUILD)/runtime && $< $(RUNFLAGS) && python3 $(ROOT)/sim/harness/runtime_test.py
+
+# Separate build directory so an enabled recorder cannot leak into top.
+.PHONY: top-debugger
+top-debugger:
+	$(MAKE) BUILD=$(BUILD)/debugger VEXTRA=-DNGAGE_DDR_DEBUGGER=1 $(BUILD)/debugger/top/Vemu
+	cd $(ROOT) && $(BUILD)/debugger/top/Vemu $(RUNFLAGS) --firmware-only --debugger
 
 # The firmware on the whole core (sim/harness/coreboot_main.cpp): not in
 # `make test`, it needs the flash images (tools/mkimage.py; firmware, never

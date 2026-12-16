@@ -2,7 +2,7 @@
 // devices, stand-ins for hps_io and video_mixer (sim/stubs), and a model of
 // the DDRAM port.
 //
-//   Vemu [--out DIR] [--firmware-only]
+//   Vemu [--out DIR] [--firmware-only] [--debugger]
 //
 //  * with no firmware the panel sleeps and the outputs show a black 176x208
 //    frame;
@@ -59,7 +59,7 @@ struct Bench {
 	static constexpr uint32_t DDR_BASE = 0x31000000u, DDR_SIZE = 0x01800000u;
 	DdramModel dm{51u << 20, 5};
 	uint8_t *ddr;                    // the flash windows in dm
-	uint64_t ddr_writes = 0;
+	uint64_t ddr_writes = 0, debug_writes = 0;
 	bool ddr_stray = false;
 	SdramChip chip{9};
 	// OSD info messages
@@ -211,16 +211,18 @@ struct Bench {
 		t->eval();
 		// the DDRAM port takes a write at an edge where WE is high and BUSY low
 		// (registers start at 0 on the FPGA, at random here: skip the reset)
-		if (clocks > 16) {
+		if (clocks >= 8) {
 			if (t->DDRAM_WE && !t->DDRAM_BUSY) {
 				uint64_t byte = (uint64_t)t->DDRAM_ADDR << 3;
 				for (int i = 0; i < 8; i++) {
 					if (!(t->DDRAM_BE >> i & 1)) continue;
 					uint64_t a = byte + i;
+					if (a >= 0x331F0000u && a < 0x33200000u) continue;
 					if ((a < DDR_BASE || a >= 0x33000000u) &&
 					    (a < 0x33200000u || a >= 0x33210000u)) ddr_stray = true;
 				}
-				ddr_writes++;
+				if (byte >= 0x331F0000u && byte < 0x33200000u) debug_writes++;
+				else ddr_writes++;
 			}
 			dm.step(t->DDRAM_RD, t->DDRAM_WE, t->DDRAM_ADDR, t->DDRAM_BURSTCNT, t->DDRAM_DIN, t->DDRAM_BE);
 		}
@@ -305,9 +307,10 @@ bool dark(const sim::Image &got) {
 int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
 	std::string out = "sim/build/out";
-	bool firmware_only = false;
+	bool firmware_only = false, debugger = false;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
+		else if (!strcmp(argv[i], "--debugger")) debugger = true;
 		else if (!strcmp(argv[i], "--firmware-only")) firmware_only = true;
 	}
 	Bench b;
@@ -386,6 +389,10 @@ int main(int argc, char **argv) {
 	b.ticks(20);
 	CHECK_EQ(R.emu__DOT__keys, 0, "keys released after the joystick walk");
 	printf("keys: joystick and keyboard reach the key vector\n");
+
+	CHECK_EQ(b.debug_writes, debugger ? 2u : 0u, "DDR debugger header writes");
+	if (debugger)
+		CHECK(!memcmp(&b.dm.byte(0x331F0000u), "NGT3", 4), "DDR debugger session header");
 
 	// MiSTer's clock, as hps_io sends it when the core starts (the CPU start
 	// waits for it, up to 3 s): 2004-06-01 12:00:00 in BCD
@@ -625,6 +632,19 @@ int main(int argc, char **argv) {
 	};
 	if (firmware_only) {
 		check_nem4();
+		if (debugger) {
+			// ldr r0, =STI; mov r1, #'Z'; strb r1, [r0]; b .
+			const uint32_t program[] = {0xe59f0008, 0xe3a0105a, 0xe5c01000, 0xeafffffe, 0x0de00000};
+			std::vector<uint8_t> image(sizeof program);
+			memcpy(image.data(), program, sizeof program);
+			b.download(3, image, true, 8u << 20);
+			b.ticks(100000);
+			CHECK_EQ(b.dm.byte(0x331F0008u), 1, "first STI record published");
+			CHECK_EQ(b.dm.byte(0x331F0130u), 'Z', "STI payload in DDR");
+			while (b.clocks < 26010000) b.tick();
+			CHECK_EQ(b.dm.byte(0x331FF7F8u), 1, "first snapshot sealed at 104 MHz");
+			CHECK(!b.ddr_stray, "debug writes inside the diagnostic window");
+		} else CHECK(!b.debug_writes, "no debugger writes in the default build");
 		CHECK_EQ(b.dm.protocol_errors, 0, "DDRAM port protocol errors");
 		CHECK(!b.dm.bad_access, "DDR3 accesses stay inside the model");
 		return sim::finish("firmware profiles");
@@ -804,6 +824,7 @@ int main(int argc, char **argv) {
 		printf("messages: the seven that remain, each at its number\n");
 	}
 	if (b.chip.errors) sim::fail("the SDRAM chip model reported %d error(s)", b.chip.errors);
+	CHECK(debugger || !b.debug_writes, "no debugger writes in the default build");
 	if (b.dm.protocol_errors) sim::fail("%d DDRAM port protocol error(s)", b.dm.protocol_errors);
 	CHECK(!b.dm.bad_access, "DDR3 access outside the model");
 	printf("SDRAM: %llu refreshes, %llu reads, %llu writes; DDR3: %llu reads\n", (unsigned long long)b.chip.refreshes,
