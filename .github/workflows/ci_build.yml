@@ -11,9 +11,7 @@ on:
         description: Comma-separated Quartus fitter seeds (1 to 2147483647, blank uses NGage.qsf)
         type: string
         required: false
-  # A pull request that changes what a build reads is built with ten seeds,
-  # and the run's summary page shows their figures in one table. Ten jobs a
-  # pull request: two pull requests fill the account's twenty at a time.
+  # Build each qualifying pull request with twenty distinct fitter seeds.
   pull_request:
     paths:
       - 'rtl/**'
@@ -52,7 +50,8 @@ jobs:
 
           raw = os.environ['FITTER_SEEDS'].strip()
           if os.environ['EVENT_NAME'] == 'pull_request':
-              seeds = ['5', '6', '7', '9', '13', '20', '30', '40', '50', '80']
+              seeds = ['5', '6', '7', '9', '13', '17', '20', '27', '30', '40',
+                       '43', '50', '61', '71', '80', '97', '113', '127', '133', '152']
           elif not raw:
               seeds = ['']
           else:
