@@ -26,7 +26,11 @@ menu can change placement.
 
 - Pull requests that change build inputs run ten fitter seeds. For a
   branch in this repository, include `<!-- quartus-seeds=20 -->` in the
-  PR description when opening it to run twenty seeds in one timing table.
+  PR description to run twenty seeds. Use `<!-- quartus-seeds=20x3 -->`
+  for up to three batches of twenty. This starts with reference seed 133
+  and 19 fresh seeds. Each further batch runs only if no earlier build
+  produced a `timing-met` RBF. All seeds in a run are distinct and share
+  one results table.
   Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the
   project default or enter a list such as `7,13,50`. Download the
@@ -53,7 +57,7 @@ the individual benches. The board tests run sequentially and write to
 | `make lint` | Top level, peripherals and CPU SystemVerilog |
 | `make test` | Board devices, memory system and MiSTer integration |
 | `make -C sim bt bt-serial bt-setup` | Offline QD controller, setup screen and [Bluetooth bridge](BLUETOOTH.md) UART at the CBUS registers |
-| `uv run tools/test_bt_bridge.py` | Two virtual controllers, discovery, connection, data and disconnect over TCP |
+| `python3 test_bt_bridge.py` [on MiSTer](BLUETOOTH.md#verification) | Native bridge, setup, discovery, connection, data and disconnect |
 | `make -C sim save pmm-save pmm-date` | Flash writeback and date records on both phones |
 | `make -C sim flash-slots` | Clock enables and register holds for the three-cycle NOR paths in [NGage.sdc](../NGage.sdc). Requires sv2v and Yosys. |
 | `make -C sim flashcopy hps-read-test` | CPU flash copy and HPS disk reads. Requires ARM bare-metal binutils. |
