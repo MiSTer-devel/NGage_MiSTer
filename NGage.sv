@@ -35,7 +35,7 @@ module emu (
 
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
+assign UART_DTR = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign VGA_F1 = 0;
@@ -76,6 +76,7 @@ localparam CONF_STR = {
 	"H1S0,VHD,Mount C: save;",
 	"H1S1,VHD,Mount PMM save;",
 	"SC4,MMCIMGBINVHD,Mount MMC card;",
+	"O[6],QD Bluetooth on reset,Offline,Serial bridge;",
 	"-;",
 	"O[2:1],Rotate,Off,Clockwise,Anticlockwise;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
@@ -979,11 +980,16 @@ keypad_matrix keypad_matrix
 
 ///////////////////////   BLUETOOTH   ////////////////////////////
 
-// the Bluetooth module: a controller with nobody in range
+// Only change controllers on a phone reset, never halfway through a link.
+reg bt_bridge = 1'b0;
+always @(posedge clk_sys) if (mem_reset) bt_bridge <= status[6] && !nem4;
 bt_module bt_module
 (
 	.clk(clk_sys),
 	.reset(mem_reset),
+	.bridge(bt_bridge),
+	.uart_rxd(UART_RXD), .uart_cts_n(UART_CTS),
+	.uart_txd(UART_TXD), .uart_rts_n(UART_RTS),
 	.rd(bt_rd),
 	.wr(bt_wr),
 	.rn(bt_reg),

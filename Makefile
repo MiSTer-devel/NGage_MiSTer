@@ -2,7 +2,7 @@ VERILATOR ?= verilator
 
 # Modules linted as tops of their own, so that a block is checked with its
 # default parameters even where the shell ties ports off.
-LINT_TOPS := emu lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_input ddram_loader dbg_trace dbg_sti dbg_counters \
+LINT_TOPS := emu lcd_panel video_out keypad_matrix nor_flash mmc_card bt_module ngage_input ddram_loader dbg_trace dbg_sti dbg_counters \
              sdram ddram_flash upp_bus ngage_mem flash_save pmm_date rtc_wall \
              upp_periph upp_intc upp_timers upp_dma upp_mmc upp_lcdif upp_uif upp_cbus upp_gpio upp_dsp_pcm upp_pcm \
              upp_mdi upp_mdi_peer upp_nem4_keypad upp_simif upp_test_sim wb_arb2
@@ -12,7 +12,7 @@ LINT_TOPS := emu lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_inpu
 help:
 	@echo "make lint   Lint the RTL with Verilator (-Wall)"
 	@echo "make test   Build and run every Verilator bench in sim/ (one at a time)"
-	@echo "make -C sim <bench>   One bench: lcd video keypad flash mmc bt sdram sdram-faults ddrflash upp"
+	@echo "make -C sim <bench>   One bench: lcd video keypad flash mmc bt bt-serial sdram sdram-faults ddrflash upp"
 	@echo "                      intc timers periph save pmm-save pmm-date top"
 	@echo "make clean  Remove sim/build"
 	@echo "make cpu-gen        Regenerate rtl/cpu/arm925t_gen.v (tools/gen_cpu.sh, needs sv2v)"

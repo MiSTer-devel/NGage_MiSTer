@@ -14,6 +14,8 @@
 #   NGAGE_PMM       Settings, 64 KiB (default $NGAGE_OUT/pmm.vhd)
 #   NGAGE_MMC       Raw image with <image>.cid and <image>.csd
 #   NGAGE_MMC_SAVE  Destination for a modified card on exit
+#   NGAGE_BT_PORT   Use the virtual Bluetooth bridge (docs/BLUETOOTH.md)
+#   NGAGE_BT_HOST   Bridge host (default 127.0.0.1)
 #
 # model/args.sh gives the default flash paths. The model creates C: and
 # PMM together if both files are absent. It writes changes back on exit.
@@ -22,7 +24,8 @@
 # Clock and audio
 #   NGAGE_RTC       QEMU -rtc base value (default localtime)
 #   NGAGE_ICOUNT    Default shift=4,sleep=off (16 ns per instruction,
-#                   skips idle time). Use "none" for wall-clock time.
+#                   skips idle time). Bluetooth uses sleep=on,align=on.
+#                   Use "none" for wall-clock time.
 #   NGAGE_AUDIO     QEMU audio driver, e.g. coreaudio (default none).
 #                   The model always writes audio.wav and audio.log.
 #                   For playback use NGAGE_ICOUNT=shift=4,sleep=on,align=on.

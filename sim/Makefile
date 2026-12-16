@@ -1,6 +1,6 @@
 # Verilator benches for the board-level devices, the memory system and the
 # MiSTer shell. Run from the repository root with `make test`, or one bench
-# at a time with `make -C sim lcd` (lcd, video, keypad, flash, mmc, bt, sdram,
+# at a time with `make -C sim lcd` (lcd, video, keypad, flash, mmc, bt, bt-serial, sdram,
 # sdram-faults, ddrflash, upp, intc, timers, periph, save, pmm-save, pmm-date, top). Each bench is built
 # into sim/build/<name> and run at once; pictures go to sim/build/out.
 # The benches run one after the other. `make -C sim coreboot` (not part of
@@ -23,7 +23,7 @@ VEXTRA ?=
 VBIND ?=
 RUNFLAGS := +verilator+seed+$(SEED) +verilator+rand+reset+2
 
-BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
+BENCHES := lcd video keypad flash mmc bt bt-serial sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
 
 .PHONY: test $(BENCHES) coreboot flashcopy hps-read-test mdi-miter periph-miter flash-slots clean
 
@@ -141,13 +141,21 @@ upp: $(BUILD)/upp/Vngage_mem
 # The Bluetooth module against the reference model's (model/hw/ngage_bt_chip.h,
 # the same header the model is built from), with the phone's own traffic
 # first; its reset takes 50 clocks here and an inquiry's 1.28 s 200
-BT_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/bt_module.sv
+BT_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/upp/upp_fifo.sv \
+          $(ROOT)/rtl/board/bt_serial.sv $(ROOT)/rtl/board/bt_module.sv
 $(BUILD)/bt/Vbt_module: $(BT_RTL) $(ROOT)/sim/harness/bt_main.cpp $(ROOT)/sim/harness/common.h \
                         $(ROOT)/model/hw/ngage_bt_chip.h
 	mkdir -p $(BUILD)/bt && $(VERILATOR) $(VFLAGS) --top-module bt_module --Mdir $(BUILD)/bt -o Vbt_module \
 		-GRESET_CLKS=50 -GINQ_UNIT_CLKS=200 $(BT_RTL) $(ROOT)/sim/harness/bt_main.cpp
 bt: $(BUILD)/bt/Vbt_module
 	$< $(RUNFLAGS) --seed $(SEED) --session $(ROOT)/sim/harness/bt_session.txt
+
+# Bit-level serial test. Optionally replay one phone's QEMU bt.log.
+$(BUILD)/bt-serial/Vbt_module: $(BT_RTL) $(ROOT)/sim/harness/bt_serial_main.cpp $(ROOT)/sim/harness/common.h
+	mkdir -p $(@D) && $(VERILATOR) $(VFLAGS) --top-module bt_module --Mdir $(@D) -o Vbt_module \
+		-GCLK_HZ=3686400 -GRESET_CLKS=50 $(BT_RTL) $(ROOT)/sim/harness/bt_serial_main.cpp
+bt-serial: $(BUILD)/bt-serial/Vbt_module
+	$< $(RUNFLAGS) $(if $(BT_LOG),--log "$(BT_LOG)")
 
 # The UPP interrupt controller and timers, each against a port of the model
 $(BUILD)/intc/Vupp_intc: $(ROOT)/rtl/upp/upp_intc.sv $(ROOT)/sim/harness/intc_main.cpp $(ROOT)/sim/harness/common.h
@@ -181,7 +189,7 @@ ADSP_RTL := $(ROOT)/rtl/board/ngage_aic23.v \
 PERIPH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/tdp_ram.sv $(FLASH_RTL) \
               $(ROOT)/rtl/board/lcd_panel.sv $(ROOT)/rtl/board/ngage_nem4_lcd.v \
               $(ROOT)/rtl/board/mmc_card.sv $(ROOT)/rtl/board/ngage_keys.sv \
-              $(ROOT)/rtl/board/bt_module.sv \
+              $(ROOT)/rtl/board/bt_module.sv $(ROOT)/rtl/board/bt_serial.sv \
               $(ROOT)/rtl/board/keypad_matrix.sv $(ROOT)/rtl/mem/bram32.sv $(ROOT)/rtl/mem/sdram.sv \
               $(ROOT)/rtl/mem/ddram_flash.sv $(ROOT)/rtl/upp/upp_bus.sv $(ROOT)/rtl/upp/wb_arb2.sv \
               $(ROOT)/rtl/upp/ngage_mem.sv $(ROOT)/rtl/upp/upp_fifo.sv $(ROOT)/rtl/upp/upp_intc.sv \

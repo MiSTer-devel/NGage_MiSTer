@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The N-Gage QD's Bluetooth module as its driver sees it: CBUS device 5, a
-// Bluetooth 1.1 controller with nobody in range. The reference is
+// Bluetooth 1.1 controller with an optional serial link. The reference is
 // model/hw/ngage_bt_chip.h, which keeps the same state register for
 // register (sim/harness/bt_main.cpp compares the two access by access);
 // docs/BLUETOOTH.md has the evidence, read out of btldd.ldd and hci.dll.
@@ -19,7 +19,7 @@
 //   0x0A  write 0x8000: answer through 0x08 with the buffer size, 520
 // The interrupt line pulses for a clock when a status bit is set.
 //
-// Nothing is buffered. Of the phone's packet the module keeps what a
+// Offline, nothing is buffered. Of the phone's packet the module keeps what a
 // command is decoded from (its type byte, opcode, parameter length and the
 // first four parameter bytes) and, for Change_Local_Name, the words as
 // they come, in a small RAM. Its own packet is made a word at a time from
@@ -36,6 +36,11 @@ module bt_module #(
 ) (
 	input  logic        clk,
 	input  logic        reset,        // the phone's power-on reset
+	input  logic        bridge,       // held constant until the next power-on
+	input  logic        uart_rxd,
+	input  logic        uart_cts_n,
+	output logic        uart_txd,
+	output logic        uart_rts_n,
 
 	input  logic        rd,
 	input  logic        wr,
@@ -186,7 +191,7 @@ module bt_module #(
 	// Reaching either one covers the clamped length. Both limits must
 	// allow a five-byte header, and BUF_SIZE always does.
 	wire        c_filled = tx_cnt >= BUF_SIZE || {4'd0, tx_cnt} >= wdata[13:0];
-	wire        c_valid  = w_done && c_filled && wdata[13:0] >= 14'd5 && is_cmd;
+	wire        c_valid  = !bridge && w_done && c_filled && wdata[13:0] >= 14'd5 && is_cmd;
 	wire [9:0]  c_room   = c_len - 10'd5;
 	wire [7:0]  c_plen   = ({2'd0, plen} > c_room) ? c_room[7:0] : plen;
 	wire [5:0]  c_ogf    = op[15:10];
@@ -339,14 +344,30 @@ module bt_module #(
 	                          par_set[rep_idx], par_q, name_len, name_q[15:8]);
 
 	// ------------------------------------------------------------------
-	// Reads
+	// External controller. Keep the CBUS registers, interrupt and reset
+	// timing here. Only one of the two controllers may answer a command.
 	// ------------------------------------------------------------------
+	wire w_reset = wr && rn == R_STATUS && wdata[0];
+	wire send_packet = bridge && w_done && c_filled && wdata[13:0] >= 14'd5 &&
+	                   wdata[13:0] <= {4'd0, BUF_SIZE};
+	wire serial_ack, serial_rx, syncing;
+	wire [9:0] serial_len;
+	wire [15:0] serial_data;
+	bt_serial #(.CLK_HZ(CLK_HZ)) link (
+		.clk(clk), .reset(reset || !bridge), .restart(w_reset), .syncing(syncing),
+		.rxd(uart_rxd), .cts_n(uart_cts_n), .txd(uart_txd), .rts_n(uart_rts_n),
+		.write_word(w_data && bridge), .write_addr(tx_w), .wdata(wdata),
+		.commit(send_packet), .ack(serial_ack),
+		.read_word(rd && !in_reset && rn == R_DATA), .rdata(serial_data),
+		.length(serial_len), .arrived(serial_rx)
+	);
+
 	always_comb begin
 		rdata = 16'd0;
 		if (!in_reset) begin
 			case (rn)
-				R_DATA:   rdata = (rx_kind != RX_NONE) ? rx_word : 16'd0;
-				R_RXLEN:  rdata = (rx_kind != RX_NONE) ? {7'd0, rx_len} : 16'd0;
+				R_DATA:   rdata = bridge ? serial_data : (rx_kind != RX_NONE) ? rx_word : 16'd0;
+				R_RXLEN:  rdata = bridge ? {6'd0, serial_len} : (rx_kind != RX_NONE) ? {7'd0, rx_len} : 16'd0;
 				R_STATUS: rdata = {8'd0, ev_reset, ev_ack, 1'b0, ev_rx, 1'b0, 1'b1, 2'b00};
 				R_REG0:   rdata = reg0;
 				R_REASON: rdata = {12'd0, reason_host, 3'd0};
@@ -359,7 +380,6 @@ module bt_module #(
 
 	wire r_data  = rd && !in_reset && rn == R_DATA && rx_kind != RX_NONE;
 	wire r_last  = r_data && rx_idx + 9'd2 >= rx_len;
-	wire w_reset = wr && rn == R_STATUS && wdata[0];
 	wire inq_end = inq_left == 6'd1 && inq_cnt == UW'(INQ_UNIT_CLKS - 1);
 
 	always_ff @(posedge clk) begin
@@ -437,8 +457,6 @@ module bt_module #(
 			if (w_done) begin
 				tx_cnt <= 10'd0;
 				reg0   <= {2'b01, wdata[13:0]};
-				ev_ack <= 1'b1;
-				v_ev   = 1'b1;
 			end
 			if (c_valid) begin
 				if (par_we) par_set[c_wr[3:0]] <= 1'b1;
@@ -469,6 +487,14 @@ module bt_module #(
 				end
 			end
 		end
+		if ((w_done && !send_packet) || (serial_ack && !in_reset)) begin
+			ev_ack <= 1'b1;
+			v_ev   = 1'b1;
+		end
+		if (serial_rx && !in_reset) begin
+			ev_rx <= 1'b1;
+			v_ev  = 1'b1;
+		end
 
 		// ---- the inquiry's time ----
 		if (inq_run) begin
@@ -486,8 +512,8 @@ module bt_module #(
 
 		// ---- the reset the phone asked for ----
 		if (in_reset) begin
-			rst_cnt <= rst_cnt - 1'd1;
-			if (rst_cnt == RW'(1)) begin
+			if (rst_cnt != RW'(1)) rst_cnt <= rst_cnt - 1'd1;
+			else if (!syncing) begin
 				in_reset    <= 1'b0;
 				reason_host <= 1'b1;
 				ev_reset    <= 1'b1;

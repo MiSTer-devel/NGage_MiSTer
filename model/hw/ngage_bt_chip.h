@@ -55,7 +55,7 @@
 
 #define BT_REASON_HOST  0x0008
 #define BT_BUF_SIZE     520         /* the driver's largest write */
-#define BT_RX_MAX       256         /* the longest event here: Read_Local_Name's */
+#define BT_RX_MAX       BT_BUF_SIZE /* including ACL in external controller mode */
 #define BT_NAME_LEN     248
 #define BT_NPAR         16
 
@@ -67,12 +67,12 @@
 
 /* What the module holds for the phone (rx_kind) and where a command's
  * return values come from (rep_src). */
-enum { BT_RX_NONE, BT_RX_REPLY, BT_RX_INQ };
+enum { BT_RX_NONE, BT_RX_REPLY, BT_RX_INQ, BT_RX_EXTERNAL };
 enum { BT_SRC_NONE, BT_SRC_FIX, BT_SRC_PAR, BT_SRC_NAME };
 
 /*
  * The state is what the core's copy keeps, register for register, so that
- * the two can be compared after every access: the module does not buffer
+ * the two can be compared after every access: the offline module does not buffer
  * packets. Of the phone's packet it keeps the bytes a command is decoded
  * from (tx[0], tx[2..8]; tx[] is whole here only for the log) and the
  * words of a new name; its own packet is made a word at a time, as the
@@ -99,6 +99,8 @@ typedef struct BtChip {
     /* the packet held for the phone */
     uint8_t rx_kind;
     uint16_t rx_len, rx_idx;
+    bool external;                  /* keep CBUS, send whole packets to the bridge */
+    uint8_t rx[BT_RX_MAX];
     /* for the owner (cleared by it) */
     bool irq;                       /* an event was raised: pulse the line */
     bool reset_req;                 /* call bt_chip_reset_done after the reset time */
@@ -172,7 +174,9 @@ static inline void bt_chip_init(BtChip *c)
  * has passed. */
 static inline void bt_chip_reset(BtChip *c)
 {
+    bool external = c->external;
     bt_chip_init(c);
+    c->external = external;
     c->in_reset = true;
     c->reset_req = true;
     c->inq_stop = true;
@@ -192,6 +196,9 @@ static inline uint8_t bt_rx_byte(const BtChip *c, unsigned i)
 {
     unsigned k = i - 8, e = c->rep_idx;
 
+    if (c->rx_kind == BT_RX_EXTERNAL) {
+        return c->rx[i];
+    }
     if (c->rx_kind == BT_RX_INQ) {
         /* Inquiry Complete: one parameter, the status. hci.dll (0x5046BCE8)
          * takes no other length: with two bytes (a status and a count of
@@ -338,12 +345,17 @@ static inline void bt_chip_write(BtChip *c, unsigned reg, uint16_t v)
             c->tx_idx = 0;
             c->reg0 = 0x4000 | n;
             bt_chip_event(c, BT_ST_ACK);
+            if (c->external && (n < 5 || n > BT_BUF_SIZE)) {
+                break;
+            }
             if (n > BT_BUF_SIZE) {
                 n = BT_BUF_SIZE;
             }
             if (got >= n) {                     /* all of it was written */
                 c->tx_done = n;
-                bt_hci_packet(c, n);
+                if (!c->external) {
+                    bt_hci_packet(c, n);
+                }
             }
         }
         break;

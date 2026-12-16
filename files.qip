@@ -9,6 +9,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/nor_sector_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/nor_flash.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/mmc_card.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/bt_module.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/bt_serial.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/bram32.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/ddram_flash.sv

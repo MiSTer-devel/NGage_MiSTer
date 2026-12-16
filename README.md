@@ -85,8 +85,10 @@ confirmation before powering off.
 | Clock on a black screen | Press any key to dismiss the screen saver. |
 | Sonic N shows a muted speaker | Press 0 (Y) a few times to raise the volume. |
 
-Bluetooth multiplayer is unavailable. The QD can search for devices,
-but the core has no radio.
+For experimental QD multiplayer, see [Virtual Bluetooth](docs/BLUETOOTH.md).
+The default **Offline** setting searches with no devices in range.
+**Serial bridge** needs a computer running the bridge and a core built
+with that menu option.
 
 [Known issues](docs/TODO.md) ·
 [RetroTINK 4K profile](docs/RETROTINK4K.md) ·
