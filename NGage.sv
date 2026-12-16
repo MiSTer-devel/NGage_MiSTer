@@ -76,11 +76,9 @@ localparam CONF_STR = {
 	"H1S1,VHD,Mount PMM save;",
 	"SC4,MMCIMGBINVHD,Mount MMC card;",
 	"P2,QD Bluetooth;",
-	"D2P2R[18],Host game...;",
-	"D2P2R[19],Join game...;",
+	"D2P2R[18],Host;",
+	"D2P2R[19],Join;",
 	"d3P2R[20],Disconnect and reset;",
-	"P2-;",
-	"D3P2O[6],Manual on reset,Offline,Serial bridge;",
 	"-;",
 	"O[2:1],Rotate,Off,Clockwise,Anticlockwise;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
@@ -98,7 +96,7 @@ localparam CONF_STR = {
 	"R[0],Reset and close OSD;",
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
-	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README,BT bridge not responding,BT link lost - disconnect;",
+	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README,BT bridge not responding,BT link lost;",
 	"V,v",`NGAGE_VERSION
 };
 
@@ -172,7 +170,7 @@ generate
 endgenerate
 wire unused_sd = &{1'b0, img_mounted[3:2], sd_ack[3:2]};
 
-hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(5)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .WIDE(1), .VDNUM(5)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -183,7 +181,7 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(5)) hps_io
 	.buttons(buttons),
 	.status(status),
 	.status_menumask({12'd0, bt_setup_on | bt_linked,
-	                  bt_setup_on | bt_linked | bt_bridge | status[6] | nem4, images_in, crop_ok}),
+	                  bt_setup_on | bt_linked | bt_bridge | nem4, images_in, crop_ok}),
 	.status_in(128'd0),
 	.status_set(1'b0),
 	.info_req(info_req),
@@ -997,10 +995,10 @@ keypad_matrix keypad_matrix
 ///////////////////////   BLUETOOTH   ////////////////////////////
 
 // Only change controllers on a phone reset, never halfway through a link.
-always @(posedge clk_sys) if (mem_reset) bt_bridge <= (status[6] || bt_linked) && !nem4;
+always @(posedge clk_sys) if (mem_reset) bt_bridge <= bt_linked && !nem4;
 
 wire bt_tx, bt_rts_n, setup_tx;
-wire can_start = !nem4 && !bt_bridge && !status[6];
+wire can_start = !nem4 && !bt_bridge;
 bt_setup bt_setup
 (
 	.clk(clk_sys), .reset(sys_reset || nem4),
@@ -1013,8 +1011,8 @@ bt_setup bt_setup
 	.x(scan_x), .y(scan_y), .visible(bt_visible), .rgb(bt_rgb)
 );
 
-// Active-low DTR is Linux's DSR. The automatic bridge owns the port
-// only for setup and the ensuing game. Manual mode uses plain CBUS.
+// Active-low DTR is Linux's DSR. The bridge owns the port only
+// for setup and the ensuing game.
 assign UART_DTR = !(bt_setup_on || bt_linked);
 assign UART_TXD = bt_setup_on ? setup_tx : bt_tx;
 assign UART_RTS = !bt_setup_on && bt_rts_n;

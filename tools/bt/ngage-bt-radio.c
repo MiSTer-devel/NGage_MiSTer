@@ -366,7 +366,7 @@ int main(int argc, char **argv) {
         close(log);
     }
     fprintf(stderr, "Using hci%u (PID %ld). %s\n", index_id, (long)getpid(),
-            port ? "QEMU connected." : "Choose QD Bluetooth > Manual on reset > Serial bridge, then reset.");
+            port ? "Loopback client connected." : "UART ready for a legacy serial core.");
     int64_t next_check = 0;
     while (!stopping) {
         if (serial && now_ms() >= next_check) {

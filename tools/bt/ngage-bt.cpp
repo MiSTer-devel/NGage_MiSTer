@@ -271,8 +271,7 @@ struct Phone {
     }
 };
 
-// One IPv4 endpoint, also used by the manual command line. Never bind
-// all interfaces. A failed join must return control to the address editor.
+// Listen on the selected IPv4 address. Return failed joins to the editor.
 static int network(bool host, const std::string& name, int port) {
     addrinfo hints{}, *list = nullptr;
     hints.ai_family = AF_INET;
@@ -383,8 +382,7 @@ static int run(bool host, int net, Serial& uart, bool managed) {
     return 0;
 }
 
-// The loopback entry is also useful for a private SSH forward. Keep
-// the interface selection explicit on boards with both Wi-Fi and LAN.
+// Offer addresses another board can reach.
 static std::vector<std::string> local_addresses() {
     std::vector<std::string> result;
     ifaddrs* interfaces;
@@ -394,12 +392,15 @@ static std::vector<std::string> local_addresses() {
                 !(it->ifa_flags & IFF_UP) || (it->ifa_flags & IFF_LOOPBACK))
                 continue;
             auto* addr = reinterpret_cast<sockaddr_in*>(it->ifa_addr);
+            auto ip4 = ntohl(addr->sin_addr.s_addr);
+            if (!ip4 || (ip4 >> 24) == 127) continue;
             char ip[INET_ADDRSTRLEN];
-            if (inet_ntop(AF_INET, &addr->sin_addr, ip, sizeof ip)) result.emplace_back(ip);
+            if (inet_ntop(AF_INET, &addr->sin_addr, ip, sizeof ip) &&
+                std::ranges::find(result, ip) == result.end())
+                result.emplace_back(ip);
         }
         freeifaddrs(interfaces);
     }
-    result.emplace_back("127.0.0.1");
     return result;
 }
 
@@ -450,28 +451,22 @@ static int automatic(const char* tty, int port) {
     int request = screen.read_key(1200);
     if (request != 0xf8 && request != 0xf9) return 1;
     const bool host = request == 0xf8;
-    auto addresses = local_addresses();
+    auto addresses = host ? local_addresses() : std::vector<std::string>{};
     size_t which = 0;
     Editor editor;
 
     auto paint = [&](const std::string& message) {
         Screen ui;
         if (host) {
-            ui.center(0, "HOST GAME");
-            if (addresses[which] == "127.0.0.1") {
-                ui.center(2, "LOCAL ONLY");
-                ui.center(3, "FOR SSH FORWARDING");
+            ui.center(0, "YOUR ADDRESS");
+            if (addresses.empty()) {
+                ui.center(4, "NO NETWORK");
             } else {
-                ui.center(2, "GIVE YOUR FRIEND");
-                ui.center(3, "THIS ADDRESS");
+                ui.center(4, "< " + addresses[which] + " >");
+                ui.center(6, "TCP PORT " + std::to_string(port));
+                ui.center(14, "ENTER/A CONFIRM");
             }
-            ui.center(5, addresses[which]);
-            if (addresses.size() > 1) ui.center(6, "< CHANGE IP >");
-            ui.center(8, "TCP " + std::to_string(port));
-            ui.center(10, "TRUSTED LAN OR VPN");
-            ui.center(11, "ONLY");
-            ui.center(14, "ENTER / A  HOST");
-            ui.center(15, "ESC / B  CANCEL");
+            ui.center(15, "ESC/B CANCEL");
         } else {
             editor.draw(ui);
         }
@@ -490,10 +485,12 @@ static int automatic(const char* tty, int port) {
         if (!key) continue;
         bool confirm = false;
         if (host) {
-            if (key == LEFT || key == UP) which = (which + addresses.size() - 1) % addresses.size();
-            if (key == RIGHT || key == DOWN) which = (which + 1) % addresses.size();
             if (key == BACK) key = CANCEL;
-            confirm = key == OK || key == SELECT || key == START;
+            if (!addresses.empty()) {
+                if (key == LEFT) which = (which + addresses.size() - 1) % addresses.size();
+                if (key == RIGHT) which = (which + 1) % addresses.size();
+                confirm = key == OK || key == SELECT || key == START;
+            }
         } else {
             key = editor.edit(key);
             confirm = key == OK;
@@ -635,8 +632,7 @@ int main(int argc, char** argv) try {
         else if (flag == 'v')
             verbose = true;
         else {
-            fprintf(stderr, "Usage: ngage-bt [-v] [-t /dev/ttyS1] install | start | auto [PORT] | host [IP [PORT]] | join ADDRESS [PORT]\n"
-                            "Default 127.0.0.1:6405. Trusted network or private tunnel only.\n");
+            fprintf(stderr, "Usage: ngage-bt [-v] [-t /dev/ttyS1] install | start | auto [PORT]\n");
             return flag == 'h' ? 0 : 2;
         }
     }
@@ -656,21 +652,13 @@ int main(int argc, char** argv) try {
         return start();
     }
     if (n == 1 && !strcmp(args[0], "start")) return start();
-    bool setup = n && !strcmp(args[0], "auto");
-    bool host = n && !strcmp(args[0], "host");
-    if (setup ? n > 2 : ((!host && (n < 2 || strcmp(args[0], "join"))) || n > 3))
-        throw std::runtime_error("Expected host [IP [PORT]] or join ADDRESS [PORT]. Try -h");
+    if (n < 1 || n > 2 || strcmp(args[0], "auto"))
+        throw std::runtime_error("Expected install, start or auto. Try -h");
     char* end = nullptr;
-    long port = n == (setup ? 2 : 3) ? strtol(args[n - 1], &end, 10) : 6405;
+    long port = n == 2 ? strtol(args[1], &end, 10) : 6405;
     if ((end && *end) || port < 1 || port > 65535)
         throw std::runtime_error("Invalid TCP port");
-    if (setup) return automatic(tty, port);
-    const char* address = n >= 2 ? args[1] : "127.0.0.1";
-    int net = network(host, address, port);
-    Serial uart(tty);
-    fprintf(stderr, "%s %s:%ld, UART %s. Select Serial bridge and reset the QD.\n",
-            host ? "Hosting on" : "Joined", address, port, tty);
-    return run(host, net, uart, false);
+    return automatic(tty, port);
 } catch (const std::exception& error) {
     fprintf(stderr, "ngage-bt: %s\n", error.what());
     return 1;

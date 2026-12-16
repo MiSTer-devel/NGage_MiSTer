@@ -53,7 +53,7 @@ lint_off -rule MULTIDRIVEN -file "rtl/board/tdp_ram.sv"
 // the reset, Bluetooth, rotation, scandoubler, video and aspect ratio bits; of the
 // buttons the user button; of a joystick the 17 the J1 line names; of
 // ioctl_index the file number (the upper bits number the extension).
-lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'status'[127:123,120:21,17:16]*"
+lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'status'[127:123,120:21,17:16,6]*"
 lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'buttons'[0]*"
 lint_off -rule UNUSEDSIGNAL -file "rtl/mister/ngage_input.sv" -match "*Bits of signal are not used: 'j'[31:25]*"
 lint_off -rule UNUSEDSIGNAL -file "rtl/mister/ddram_loader.sv" -match "*Bits of signal are not used: 'ioctl_index'[15:6]*"

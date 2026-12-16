@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["rootcanal==1.13.0"]
-# ///
-"""Test the Python bridge, or set NGAGE_BT_BIN to the native Linux executable."""
+"""Test the MiSTer executable using pseudo-terminals on a private test network."""
 
 import asyncio
-import contextlib
+import ctypes
 import os
 import socket
+import subprocess
 import unittest
 
-NATIVE = os.getenv("NGAGE_BT_BIN")
-if not NATIVE:
-    import bt_bridge
+HOST = "192.0.2.10"
+BRIDGE = os.getenv("NGAGE_BT_BIN", "./ngage-bt")
 
 
 def frame(packet):
@@ -48,18 +44,27 @@ class Client:
 
 
 class BridgeTest(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        if NATIVE:
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                self.port = sock.getsockname()[1]
-            return
-        ready = asyncio.get_running_loop().create_future()
-        server = asyncio.create_task(bt_bridge.serve(0, ready))
-        self.addCleanup(server.cancel)
-        self.port = await asyncio.wait_for(ready, 3)
+    def setUp(self):
+        # Host only offers non-loopback addresses. Isolate the test process
+        # before adding an interface or allowing the executable to listen.
+        if ctypes.CDLL(None, use_errno=True).unshare(0x40000000):  # CLONE_NEWNET
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err))
+        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
 
-    async def serial(self, mode, *, menu=False):
+    def add_network(self):
+        for args in (
+            "tuntap add mode tap dev test0",
+            "link set test0 up",
+            f"addr add {HOST}/24 dev test0",
+            "addr add 198.51.100.23/24 dev test0",
+        ):
+            subprocess.run(["ip", *args.split()], check=True)
+
+    async def serial(self, mode):
         # Exercise both Linux UART endpoints without an FPGA or a second board.
         import termios
 
@@ -69,10 +74,10 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(writer.close)
         before = termios.tcgetattr(slave)
         proc = await asyncio.create_subprocess_exec(
-            NATIVE,
+            BRIDGE,
             "-t",
             os.ttyname(slave),
-            *(["auto"] if menu else [mode, "127.0.0.1"]),
+            "auto",
             str(self.port),
             stderr=asyncio.subprocess.PIPE,
         )
@@ -102,11 +107,14 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             os.fdopen(os.dup(master), "rb", buffering=0),
         )
         self.addCleanup(transport.close)
-        if menu:
-            await self.setup_screen(mode, reader, writer)
-            line = await asyncio.wait_for(proc.stderr.readline(), 3)
-            self.assertIn(b"127.0.0.1" if mode == "host" else b"localhost", line)
-            self.assertIn(b"CBUS", await asyncio.wait_for(proc.stderr.readline(), 3))
+        await self.setup_screen(mode, reader, writer)
+        if mode == "offline":
+            self.assertEqual(await asyncio.wait_for(proc.wait(), 3), 0)
+            return
+        line = await asyncio.wait_for(proc.stderr.readline(), 3)
+        address = "localhost" if mode == "localhost" else HOST
+        self.assertIn(address.encode(), line)
+        self.assertIn(b"CBUS", await asyncio.wait_for(proc.stderr.readline(), 3))
         return Client(reader, writer)
 
     async def setup_screen(self, mode, reader, writer):
@@ -124,26 +132,35 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(reader.readexactly(256), 3)
                 rows.add(code - 0x80)
 
-        host = mode == "host"
+        host = mode in ("host", "offline")
         self.assertEqual(await exchange(0xF8 if host else 0xF9), set(range(16)))
+        if mode == "offline":
+            for key in (0xD1, 0xD0, 0xD4, 0x5A):
+                self.assertEqual(await exchange(key), set())
+            self.assertEqual(await exchange(0xD5, 0xF3), set())
+            return
         if host:
-            # Left wraps to loopback, keeping the test off the physical network.
-            await exchange(0xD1)
-            await exchange(0xD4)  # gamepad A
+            self.assertEqual(await exchange(0xD1), {4})  # left to second IP
+            self.assertEqual(await exchange(0xD0), {4})  # right to first IP
+            await exchange(0xD4)  # A confirms
         else:
-            # Try a blank entry, then type a name after the error.
-            await exchange(0x5A)
-            self.assertEqual((await exchange(None, 0xF1)), {13})
+            await exchange(0x5A)  # submit a blank address, then correct it
+            self.assertEqual(await exchange(None), {13})
             await exchange(0xD4)  # type and erase a digit on the pad
             await exchange(0xD5)
-            for key in bytes.fromhex("4b 44 21 1c 4b 33 44 1b 2c"):  # localhost
+            keys = (
+                "4b 44 21 1c 4b 33 44 1b 2c"
+                if mode == "localhost"
+                else "16 46 1e 49 45 49 1e 49 16 45"
+            )
+            for key in bytes.fromhex(keys):
                 await exchange(key)
             await exchange(0x5A)  # Enter
         self.assertEqual(await exchange(None, 0xF2), set())
 
     async def connect(self, client=None):
         if client is None:
-            client = Client(*await asyncio.open_connection("127.0.0.1", self.port))
+            client = Client(*await asyncio.open_connection(HOST, self.port))
             self.addAsyncCleanup(client.writer.wait_closed)
             self.addCleanup(client.writer.close)
         # A reset marker may span reads. The bridge's initialization
@@ -157,8 +174,8 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         return client
 
     async def test_reset_and_bad_frames(self):
-        if NATIVE:
-            await self.serial("host")
+        self.add_network()
+        await self.serial("host")
         phone = await self.connect()
         self.assertEqual(
             await phone.command("05 10"), bytes.fromhex("53 01 40 08 00 08 00")
@@ -171,27 +188,24 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await phone.command("09 10"), phone.address)
         for bad in ("02 09", "00 05 01 00 03 0c 02", "00 06 02 00 00 20 02 00"):
             other = await self.connect()
-            with (
-                contextlib.nullcontext()
-                if NATIVE
-                else self.assertLogs("bt_bridge", level="WARNING")
-            ):
-                other.writer.write(bytes.fromhex(bad))
-                self.assertEqual(await asyncio.wait_for(other.reader.read(1), 2), b"")
+            other.writer.write(bytes.fromhex(bad))
+            self.assertEqual(await asyncio.wait_for(other.reader.read(1), 2), b"")
         self.assertEqual(await phone.command("09 10"), phone.address)
 
-    async def test_link(self):
-        host = await self.connect(await self.serial("host") if NATIVE else None)
-        guest = await self.connect(await self.serial("join") if NATIVE else None)
-        await self.exercise_link(host, guest)
+    async def test_no_network(self):
+        await self.serial("offline")
 
-    @unittest.skipUnless(NATIVE, "requires the Linux executable")
+    async def test_join_hostname(self):
+        listener = socket.socket()
+        self.addCleanup(listener.close)
+        listener.bind(("127.0.0.1", self.port))
+        listener.listen()
+        await self.serial("localhost")
+
     async def test_menu_link(self):
-        host = await self.connect(await self.serial("host", menu=True))
-        guest = await self.connect(await self.serial("join", menu=True))
-        await self.exercise_link(host, guest)
-
-    async def exercise_link(self, host, guest):
+        self.add_network()
+        host = await self.connect(await self.serial("host"))
+        guest = await self.connect(await self.serial("join"))
         self.assertNotEqual(host.address, guest.address)
         await host.command("1a 0c", b"\x03")  # page and inquiry scan
         await guest.command("01 04", bytes.fromhex("33 8b 9e 03 01"), status=True)

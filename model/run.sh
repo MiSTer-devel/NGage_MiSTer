@@ -14,8 +14,8 @@
 #   NGAGE_PMM       Settings, 64 KiB (default $NGAGE_OUT/pmm.vhd)
 #   NGAGE_MMC       Raw image with <image>.cid and <image>.csd
 #   NGAGE_MMC_SAVE  Destination for a modified card on exit
-#   NGAGE_BT_PORT   Use the virtual Bluetooth bridge (docs/BLUETOOTH.md)
-#   NGAGE_BT_HOST   Bridge host (default 127.0.0.1)
+#   NGAGE_BT_PORT   Join a MiSTer hosting QD Bluetooth on this port (6405)
+#   NGAGE_BT_HOST   MiSTer address (default 127.0.0.1 for local tests)
 #
 # model/args.sh gives the default flash paths. The model creates C: and
 # PMM together if both files are absent. It writes changes back on exit.

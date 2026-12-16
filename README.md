@@ -87,7 +87,7 @@ confirmation before powering off.
 
 For experimental QD multiplayer, see [Virtual Bluetooth](docs/BLUETOOTH.md).
 The core works offline by default. With the optional `ngage-bt` executable
-installed, open **QD Bluetooth** and select **Host game** or **Join game**.
+installed, open **QD Bluetooth** and select **Host** or **Join**.
 Use the host's IPv4 address or DNS name on a trusted network.
 
 [Known issues](docs/TODO.md) ·

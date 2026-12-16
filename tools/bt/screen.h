@@ -104,7 +104,7 @@ struct Editor {
     int x = 0, y = 0;
 
     void draw(Screen& s) const {
-        s.center(0, "JOIN GAME");
+        s.center(0, "JOIN");
         s.put(1, 2, "IP OR DOMAIN");
         std::string tail = address + "_";
         if (tail.size() > 40) tail.erase(0, tail.size() - 40);
@@ -113,8 +113,8 @@ struct Editor {
         for (int i = 0; i < 40; ++i)
             s.put(1 + 2 * (i % 10), 6 + i / 10, grid.substr(i, 1), i == 10 * y + x);
         s.center(11, "A TYPE  B DELETE");
-        s.center(14, "ENTER / START  JOIN");
-        s.center(15, "ESC / R  CANCEL");
+        s.center(14, "ENTER/START JOIN");
+        s.center(15, "ESC/R CANCEL");
     }
 
     int edit(int key) {
@@ -134,8 +134,8 @@ struct Editor {
         case OK: case START: return OK;
         case CANCEL: return CANCEL;
         default:
-            if (address.size() < 253 && grid.find(char(key)) != std::string_view::npos)
-                address.push_back(char(key));
+            // decode() and the grid already limit text to the address keys.
+            if (address.size() < 253) address.push_back(char(key));
         }
         return 0;
     }
