@@ -42,6 +42,11 @@ module bt_module #(
 	output logic        uart_txd,
 	output logic        uart_rts_n,
 
+	input  logic        setup, setup_tx_valid,
+	input  logic [7:0]  setup_tx_byte,
+	output logic        uart_tx_ready, uart_rx_valid, uart_rx_error,
+	output logic [7:0]  uart_rx_byte,
+
 	input  logic        rd,
 	input  logic        wr,
 	input  logic [4:0]  rn,           // the register
@@ -354,9 +359,25 @@ module bt_module #(
 	wire serial_ack, serial_rx, syncing;
 	wire [9:0] serial_len;
 	wire [15:0] serial_data;
-	bt_serial #(.CLK_HZ(CLK_HZ)) link (
-		.clk(clk), .reset(reset || !bridge), .restart(w_reset), .syncing(syncing),
-		.rxd(uart_rxd), .cts_n(uart_cts_n), .txd(uart_txd), .rts_n(uart_rts_n),
+	// Setup and CBUS own the port at different times. F2 ends setup
+	// before the phone reset enables the bridge. That gap clears the
+	// UART, whereas a CBUS reset must finish the current frame.
+	wire link_reset = reset || !bridge;
+	wire link_tx_valid, link_rts_n;
+	wire [7:0] link_tx_byte;
+	assign uart_rts_n = !setup && link_rts_n;
+	bt_uart #(.CLK_HZ(CLK_HZ)) uart (
+		.clk(clk), .reset(!setup && link_reset),
+		.rxd(uart_rxd), .cts_n(uart_cts_n), .txd(uart_txd),
+		.tx_valid(setup ? setup_tx_valid : link_tx_valid),
+		.tx_byte(setup ? setup_tx_byte : link_tx_byte), .tx_ready(uart_tx_ready),
+		.rx_byte(uart_rx_byte), .rx_valid(uart_rx_valid), .rx_error(uart_rx_error)
+	);
+
+	bt_serial link (
+		.clk(clk), .reset(link_reset), .restart(w_reset), .syncing(syncing),
+		.tx_valid(link_tx_valid), .tx_byte(link_tx_byte), .tx_ready(uart_tx_ready),
+		.rx_byte(uart_rx_byte), .rx_valid(uart_rx_valid), .rx_error(uart_rx_error), .rts_n(link_rts_n),
 		.write_word(w_data && bridge), .write_addr(tx_w), .wdata(wdata),
 		.commit(send_packet), .ack(serial_ack),
 		.read_word(rd && !in_reset && rn == R_DATA), .rdata(serial_data),

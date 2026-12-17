@@ -108,12 +108,18 @@ for the [setup screen](../rtl/mister/bt_setup.sv) before CBUS takes over.
 
 The FPGA repeats `F8` or `F9` until it receives the first screen. Each row
 starts with a byte from `80` through `8F` followed by 256 bytes of bitmap
-data. Each of its eight lines has a 32-byte stride. Linux sends `F1`
+data. Each of its eight lines has a 32-byte stride. The FPGA stores
+the 22 visible bytes per line and skips the padding. Linux sends `F1`
 to display the screen, `F2` to start the session, `F3` to cancel or
 `F4` to keep the editor alive. While editing, the FPGA sends keyboard
 make codes and gamepad button presses. The [editor](../tools/bt/screen.h)
 renders only during setup. Disconnect releases DTR and resets the
 phone offline.
+
+The [controller](../rtl/board/bt_module.sv) shares one UART between
+setup and CBUS. The phone reset after `F2` clears the UART before packet
+traffic starts. A controller reset during play keeps the UART running
+so the current packet can finish before the reset echo.
 
 ### Compatibility and framing
 

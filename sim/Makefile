@@ -137,18 +137,18 @@ $(BUILD)/upp/Vngage_mem: $(UPP_DEPS)
 upp: $(BUILD)/upp/Vngage_mem
 	$< $(RUNFLAGS) --seed $(SEED)
 
-BT_SETUP_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/bt_uart.sv $(ROOT)/rtl/mister/bt_setup.sv
-$(BUILD)/bt-setup/Vbt_setup: $(BT_SETUP_RTL) $(ROOT)/sim/harness/bt_setup_main.cpp $(ROOT)/sim/harness/common.h
-	mkdir -p $(@D) && $(VERILATOR) $(VFLAGS) --top-module bt_setup --Mdir $(@D) -o Vbt_setup \
-		-GCLK_HZ=3686400 $(BT_SETUP_RTL) $(ROOT)/sim/harness/bt_setup_main.cpp
-bt-setup: $(BUILD)/bt-setup/Vbt_setup
+BT_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/upp/upp_fifo.sv \
+          $(ROOT)/rtl/board/bt_uart.sv $(ROOT)/rtl/board/bt_serial.sv $(ROOT)/rtl/board/bt_module.sv
+BT_SETUP_RTL := $(BT_RTL) $(ROOT)/rtl/mister/bt_setup.sv $(ROOT)/sim/harness/bt_setup_tb.sv
+$(BUILD)/bt-setup/Vbt_setup_tb: $(BT_SETUP_RTL) $(ROOT)/sim/harness/bt_setup_main.cpp $(ROOT)/sim/harness/common.h
+	mkdir -p $(@D) && $(VERILATOR) $(VFLAGS) --top-module bt_setup_tb --Mdir $(@D) \
+		$(BT_SETUP_RTL) $(ROOT)/sim/harness/bt_setup_main.cpp
+bt-setup: $(BUILD)/bt-setup/Vbt_setup_tb
 	$< $(RUNFLAGS)
 
 # The Bluetooth module against the reference model's (model/hw/ngage_bt_chip.h,
 # the same header the model is built from), with the phone's own traffic
 # first; its reset takes 50 clocks here and an inquiry's 1.28 s 200
-BT_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/upp/upp_fifo.sv \
-          $(ROOT)/rtl/board/bt_uart.sv $(ROOT)/rtl/board/bt_serial.sv $(ROOT)/rtl/board/bt_module.sv
 $(BUILD)/bt/Vbt_module: $(BT_RTL) $(ROOT)/sim/harness/bt_main.cpp $(ROOT)/sim/harness/common.h \
                         $(ROOT)/model/hw/ngage_bt_chip.h
 	mkdir -p $(BUILD)/bt && $(VERILATOR) $(VFLAGS) --top-module bt_module --Mdir $(BUILD)/bt -o Vbt_module \

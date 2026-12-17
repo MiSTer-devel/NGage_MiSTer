@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // OSD control, setup screen and handoff to the packet UART.
-#include "Vbt_setup.h"
+#include "Vbt_setup_tb.h"
 #include "common.h"
 
 namespace {
 constexpr int bit = 16;
 struct Bench {
-	Vbt_setup t;
+	Vbt_setup_tb t;
 	int resets = 0, failures = 0, losses = 0;
 
 	void tick(int n = 1) {
@@ -37,11 +37,11 @@ struct Bench {
 		}
 		CHECK_EQ(got, byte, "setup UART byte");
 		CHECK(t.txd, "missing stop bit");
-		tick(bit);
+		tick(bit / 2);
 	}
 	void test() {
 		t.host = t.guest = t.stop = t.osd_open = t.joy = t.ps2_key = 0;
-		t.dsr_n = t.cts_n = 0;
+		t.dsr_n = t.cts_n = t.controller_reset = 0;
 		t.rxd = 1;
 		t.reset = 1; tick(5); t.reset = 0; tick(5);
 		CHECK(!t.setup && !t.linked && !t.visible, "offline by default");
@@ -85,12 +85,25 @@ struct Bench {
 		t.guest = 1; tick(); t.guest = 0;
 		expect(0xf9);
 		receive(0xf1);
+		// Hold a key behind CTS while Linux takes over the port.
+		t.cts_n = 1; tick(4);
+		t.joy = 1; tick(); t.joy = 0;
 		receive(0xf2);
 		CHECK(t.linked && !t.visible && !t.setup && resets == 1, "join and reset once");
+		t.cts_n = 0;
+		for (int i = 0; i < 10 * bit; ++i) {
+			tick();
+			CHECK(t.txd && !t.rts_n, "no setup key in the packet stream");
+		}
+		t.controller_reset = 1; tick(); t.controller_reset = 0;
+		expect(0); expect(0);
+		CHECK_EQ(t.status, 0, "waiting for controller reset echo");
+		receive(0); receive(0); tick(6);
+		CHECK_EQ(t.status, 0x84, "first controller reset after setup");
 		t.dsr_n = 1; tick(8);
 		CHECK(losses == 1 && t.linked && resets == 1, "loss leaves the phone running");
 		t.stop = 1; tick(4); t.stop = 0;
-		CHECK(!t.linked && resets == 2, "disconnect and return to offline");
+		CHECK(!t.linked && resets == 2 && t.rts_n && t.txd, "disconnect and return to offline");
 
 		t.cts_n = 1; t.host = 1; tick(); t.host = 0;
 		tick(4 * 3686400 + 20);

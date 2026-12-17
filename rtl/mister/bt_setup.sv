@@ -9,21 +9,16 @@ module bt_setup #(
 	input  logic host, guest, stop, osd_open,
 	input  logic [10:0] ps2_key,
 	input  logic [9:0] joy,
-	input  logic rxd, cts_n, dsr_n,
-	output logic txd,
+	input  logic dsr_n,
+	output logic tx_valid,
+	output logic [7:0] tx_byte,
+	input  logic tx_ready, rx_valid, rx_error,
+	input  logic [7:0] rx_byte,
 	output logic setup, linked, restart, failed, lost,
 	input  logic [7:0] x, y,
 	output logic visible,
 	output logic [15:0] rgb
 );
-	logic tx_valid, tx_ready, rx_valid, rx_error;
-	logic [7:0] tx_byte, rx_byte;
-	bt_uart #(.CLK_HZ(CLK_HZ)) uart (
-		.clk(clk), .reset(!setup), .rxd(rxd), .cts_n(cts_n), .txd(txd),
-		.tx_valid(tx_valid), .tx_byte(tx_byte), .tx_ready(tx_ready),
-		.rx_byte(rx_byte), .rx_valid(rx_valid), .rx_error(rx_error)
-	);
-
 	logic [11:0] addr;
 	logic drawing;
 	wire [7:0] line = y - 8'd40;

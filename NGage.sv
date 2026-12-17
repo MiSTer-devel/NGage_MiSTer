@@ -1005,7 +1005,8 @@ keypad_matrix keypad_matrix
 // Only change controllers on a phone reset, never halfway through a link.
 always @(posedge clk_sys) if (mem_reset) bt_bridge <= bt_linked && !nem4;
 
-wire bt_tx, bt_rts_n, setup_tx;
+wire setup_tx_valid, bt_tx_ready, bt_rx_valid, bt_rx_error;
+wire [7:0] setup_tx_byte, bt_rx_byte;
 wire can_start = !nem4 && !bt_bridge;
 bt_setup bt_setup
 (
@@ -1013,7 +1014,9 @@ bt_setup bt_setup
 	.host(status[18] && can_start), .guest(status[19] && can_start),
 	.stop(status[20]), .osd_open(OSD_STATUS),
 	.ps2_key(ps2_key), .joy(joystick_0[9:0] | joystick_1[9:0]),
-	.rxd(UART_RXD), .cts_n(UART_CTS), .dsr_n(UART_DSR), .txd(setup_tx),
+	.dsr_n(UART_DSR),
+	.tx_valid(setup_tx_valid), .tx_byte(setup_tx_byte), .tx_ready(bt_tx_ready),
+	.rx_byte(bt_rx_byte), .rx_valid(bt_rx_valid), .rx_error(bt_rx_error),
 	.setup(bt_setup_on), .linked(bt_linked), .restart(bt_restart),
 	.failed(bt_failed), .lost(bt_lost),
 	.x(scan_x), .y(scan_y), .visible(bt_visible), .rgb(bt_rgb)
@@ -1022,15 +1025,16 @@ bt_setup bt_setup
 // Active-low DTR is Linux's DSR. The bridge owns the port only
 // for setup and the ensuing game.
 assign UART_DTR = !(bt_setup_on || bt_linked);
-assign UART_TXD = bt_setup_on ? setup_tx : bt_tx;
-assign UART_RTS = !bt_setup_on && bt_rts_n;
 bt_module bt_module
 (
 	.clk(clk_sys),
 	.reset(mem_reset),
 	.bridge(bt_bridge),
 	.uart_rxd(UART_RXD), .uart_cts_n(UART_CTS),
-	.uart_txd(bt_tx), .uart_rts_n(bt_rts_n),
+	.uart_txd(UART_TXD), .uart_rts_n(UART_RTS),
+	.setup(bt_setup_on), .setup_tx_valid(setup_tx_valid), .setup_tx_byte(setup_tx_byte),
+	.uart_tx_ready(bt_tx_ready), .uart_rx_byte(bt_rx_byte),
+	.uart_rx_valid(bt_rx_valid), .uart_rx_error(bt_rx_error),
 	.rd(bt_rd),
 	.wr(bt_wr),
 	.rn(bt_reg),

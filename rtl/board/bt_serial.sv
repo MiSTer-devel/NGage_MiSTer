@@ -4,15 +4,14 @@
 // The length on the wire is big endian. Zero resets the controller, and
 // the bridge echoes it after the last packet from the previous session.
 // Keep the UART running across a CBUS reset so neither end loses framing.
-module bt_serial #(
-	parameter int CLK_HZ = 104_000_000,
-	parameter int BAUD = 230400
-) (
+module bt_serial (
 	input  logic        clk,
 	input  logic        reset,
-	input  logic        rxd,
-	input  logic        cts_n,
-	output logic        txd,
+	output logic        tx_valid,
+	output logic [7:0]  tx_byte,
+	input  logic        tx_ready,
+	input  logic [7:0]  rx_byte,
+	input  logic        rx_valid, rx_error,
 	output logic        rts_n,
 
 	input  logic        restart,
@@ -37,17 +36,10 @@ module bt_serial #(
 		.clk(clk), .we(write_word), .waddr(write_addr), .wdata(wdata),
 		.raddr(pos[9:1] - 9'd1), .rdata(tx_word)
 	);
-	wire [7:0] tx_byte = pos == 0 ? {6'd0, tx_len[9:8]} :
-	                     pos == 1 ? tx_len[7:0] :
-	                     pos[0] ? tx_word[7:0] : tx_word[15:8];
-
-	wire tx_ready, rx_valid, rx_error;
-	wire [7:0] rx_byte;
-	bt_uart #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) uart (
-		.clk(clk), .reset(reset), .rxd(rxd), .cts_n(cts_n), .txd(txd),
-		.tx_valid(sending), .tx_byte(tx_byte), .tx_ready(tx_ready),
-		.rx_byte(rx_byte), .rx_valid(rx_valid), .rx_error(rx_error)
-	);
+	assign tx_valid = sending;
+	assign tx_byte = pos == 0 ? {6'd0, tx_len[9:8]} :
+	                 pos == 1 ? tx_len[7:0] :
+	                 pos[0] ? tx_word[7:0] : tx_word[15:8];
 
 	always_ff @(posedge clk) begin
 		ack <= 1'b0;
