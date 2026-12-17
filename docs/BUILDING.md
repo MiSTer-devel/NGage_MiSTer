@@ -16,8 +16,9 @@ quartus_sta -t tools/report_timing.tcl
 Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
-The [release RBF](../releases/NGage_20261216.rbf?raw=true) met 104 MHz
-with fitter seed 25, the default in [NGage.qsf](../NGage.qsf).
+The [December 16 release](../releases/NGage_20261216.rbf?raw=true) met
+104 MHz with fitter seed 25. [NGage.qsf](../NGage.qsf) sets the default
+seed for the current sources.
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
