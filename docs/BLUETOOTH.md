@@ -74,7 +74,7 @@ of the peripherals.
 ## How it works
 
 Symbian still handles device discovery, SDP, L2CAP and RFCOMM. The
-[bridge in Main](https://github.com/jakesjews/Main_MiSTer/blob/ngage-bluetooth/support/ngage/bridge.cc)
+[bridge in Main](https://github.com/jakesjews/Main_MiSTer/blob/ngage-bluetooth/support/ngage/bridge.cpp)
 runs a BlueZ Classic controller for each phone on the host.
 Each phone gets a distinct address starting at `00:60:57:00:00:01`.
 It survives a controller reset and can change on reconnect. There is
