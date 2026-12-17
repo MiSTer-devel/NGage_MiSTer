@@ -58,6 +58,19 @@ struct Bench {
 		CHECK(t.visible && t.rgb == 0x573f, "first pixel on the title row");
 		t.x = 1; tick(5);
 		CHECK_EQ(t.rgb, 0x08c4, "adjacent background pixel");
+		// Exercise all three banks, the last column and the scanline padding.
+		receive(0x8f);
+		for (int i = 0; i < 256; ++i) receive(i ^ 0x5a);
+		for (int y = 0; y < 8; ++y) {
+			t.y = 160 + y;
+			for (int x = 0; x < 176; ++x) {
+				t.x = x; tick(2);
+				int byte = (32 * y + x / 8) ^ 0x5a;
+				CHECK_EQ(t.rgb, (byte & (0x80 >> (x % 8))) ? 0xffff : 0x08c4, "last row");
+			}
+		}
+		t.x = 0; t.y = 40; tick(2);
+		CHECK_EQ(t.rgb, 0x573f, "earlier row survives partial update");
 		t.osd_open = 1; t.ps2_key = 0x65a; tick(5);
 		CHECK(t.txd, "ignore OSD selection key");
 		t.osd_open = 0; t.ps2_key = 0x31c; tick();

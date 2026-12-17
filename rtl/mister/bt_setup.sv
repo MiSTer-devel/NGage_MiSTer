@@ -27,11 +27,16 @@ module bt_setup #(
 	logic [11:0] addr;
 	logic drawing;
 	wire [7:0] line = y - 8'd40;
-	wire [7:0] bits;
-	sdp_ram #(.AW(12), .DW(8)) screen (
-		.clk(clk), .we(setup && drawing && rx_valid), .waddr(addr), .wdata(rx_byte),
-		.raddr({line[6:0], x[7:3]}), .rdata(bits)
-	);
+	// Each 32-byte scanline has 22 visible bytes. Put the column first so
+	// Quartus can fit the 128 lines into three 1 KiB banks without a multiply.
+	(* max_depth = 1024 *) logic [7:0] screen [0:22*128-1];
+	logic [7:0] bits;
+	always_ff @(posedge clk) begin
+		if (setup && drawing && rx_valid && addr[4:0] < 5'd22)
+			screen[{addr[4:0], addr[11:5]}] <= rx_byte;
+		bits <= screen[{x[7:3], line[6:0]}];
+	end
+
 	// video_out presents the next coordinate a pixel period in advance.
 	logic [2:0] col;
 	logic inside_row, accent;

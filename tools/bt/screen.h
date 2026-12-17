@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // 22 by 16 setup display on the phone's 176-pixel-wide panel. Render
-// here so the FPGA needs only a 4 KiB bitmap, no font or text editor.
+// here so the FPGA stores only the visible bitmap. The UART carries
+// 32 bytes per scanline including 10 padding bytes.
 #pragma once
 #include <array>
 #include <cstdint>
