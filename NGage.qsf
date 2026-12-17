@@ -76,9 +76,8 @@ set_global_assignment -name SEED 25
 # Disable ALSA audio output to save some resources
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 
-# The measurement core: the debug overlay, its per-second counters and the
-# trace triggers (about 1,700 ALMs, for tools/mister_dbg.py and the board
-# tools); every build without this macro is the stripped core
+# Debug overlay, event counters, CPU and STI trace buffers, and bench outputs.
+# See tools/mister_dbg.py and tools/mister_trace.py.
 #set_global_assignment -name VERILOG_MACRO "NGAGE_DEBUG=1"
 
 

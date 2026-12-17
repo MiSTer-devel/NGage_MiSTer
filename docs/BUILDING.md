@@ -42,7 +42,10 @@ menu can change placement.
   `rsync --delete` there and fetches the RBF and reports over SSH.
 - For hardware debugging, enable `NGAGE_DEBUG=1` in `NGage.qsf` before
   compiling. Turn on **Debug overlay** in the OSD and decode a capture
-  with [mister_dbg.py](../tools/mister_dbg.py).
+  with [mister_dbg.py](../tools/mister_dbg.py). The same flag enables
+  CPU and bus traces and the firmware STI log in DDR3. Read them with
+  [mister_trace.py](../tools/mister_trace.py). The board benches also
+  set this flag to expose the signals they check.
 
 ## Tests
 

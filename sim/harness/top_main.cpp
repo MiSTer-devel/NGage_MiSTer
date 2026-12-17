@@ -233,7 +233,7 @@ struct Bench {
 				for (int i = 0; i < 8; i++) {
 					if (!(t->DDRAM_BE >> i & 1)) continue;
 					uint64_t a = byte + i;
-					if ((a < DDR_BASE || a >= 0x33000000u) &&
+					if ((a < DDR_BASE || a >= 0x33110008u) && // flash, trace and STI
 					    (a < 0x33200000u || a >= 0x33210000u)) ddr_stray = true;
 				}
 				ddr_writes++;
@@ -604,6 +604,23 @@ int main(int argc, char **argv) {
 	check_date(false);
 	download(4, cs1);
 	CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "CS1 reload preserves C:");
+
+	// Exercise both debug writers through the shared DDR3 loader. Send
+	// "TEST" to STI, then read the date register to trigger a trace dump.
+	{
+		const uint32_t debug_prog[] = {
+			0xe59f0010, 0xe59f1010, 0xe5801000, 0xe59f000c, 0xe5901000, 0xeafffffe,
+			0x0de00000, 0x54534554, 0x0c1f0100
+		};
+		std::vector<uint8_t> rom(sizeof debug_prog);
+		memcpy(rom.data(), debug_prog, sizeof debug_prog);
+		download(3, rom);
+		b.ticks(200000);
+		CHECK(memcmp(&b.ddr[0x02100000], "TEST", 4) == 0, "STI byte order in DDR3");
+		CHECK_EQ(b.dm.half(0x33110000), 4, "STI byte count");
+		CHECK(memcmp(&b.ddr[0x02000000], "NGAGETRC", 8) == 0, "hardware trace header in DDR3");
+		CHECK(!b.ddr_stray, "unexpected DDR3 write during debug capture");
+	}
 
 	// Each run of this ARM program clears one halfword on each chip. Load
 	// r0-r8 from the literal pool, send the four AMD program writes to CS1,
