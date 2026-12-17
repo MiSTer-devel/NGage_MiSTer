@@ -22,7 +22,7 @@ module rtc_wall #(
 
 	input  logic [64:0] rtc,
 
-	output logic        valid = 1'b0,
+	output logic        valid,
 	output logic [5:0]  sec = 6'd0,
 	output logic [5:0]  min = 6'd0,
 	output logic [4:0]  hour = 5'd0,
@@ -31,6 +31,11 @@ module rtc_wall #(
 );
 
 	localparam int PW = $clog2(CLK_HZ);
+
+	// This bit only ever sets. Quartus 17 otherwise folds it to 1 and
+	// drops the CPU's startup timeout before the first RTC transfer.
+	(* preserve *) logic time_received = 1'b0;
+	assign valid = time_received;
 
 	logic [PW-1:0] pre = '0;
 	logic          tog_q = 1'b0;
@@ -83,7 +88,7 @@ module rtc_wall #(
 		tog_q <= rtc[64];
 		set_q <= 1'b0;
 		days  <= days_n;
-		if (set_q) valid <= 1'b1;
+		if (set_q) time_received <= 1'b1;
 
 		if (pre == PW'(CLK_HZ - 1)) begin
 			pre <= '0;
