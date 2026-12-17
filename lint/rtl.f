@@ -31,6 +31,8 @@ rtl/board/nor_sector_ram.sv
 rtl/board/nor_flash.sv
 rtl/board/mmc_card.sv
 rtl/board/bt_module.sv
+rtl/board/bt_uart.sv
+rtl/board/bt_serial.sv
 rtl/mem/bram32.sv
 rtl/mem/sdram.sv
 rtl/mem/ddram_flash.sv
@@ -60,6 +62,7 @@ rtl/upp/upp_euart.v
 rtl/upp/upp_periph.sv
 rtl/upp/wb_arb2.sv
 rtl/upp/ngage_mem.sv
+rtl/mister/bt_setup.sv
 rtl/mister/ngage_input.sv
 rtl/mister/ddram_loader.sv
 rtl/mister/flash_save.sv
