@@ -10416,6 +10416,13 @@ module arm925t_icache (
 	assign o_dbg_icache[3] = (((state_ff == SELECT_TLB) && o_wb_cyc) && o_wb_stb) && (i_wb_ack || i_wb_err);
 	assign wb_cti[2] = CTI_EOB;
 	assign unused = |{wb_err[1]};
+	wire cache_write;
+	wire [31:0] cache_wdata;
+	assign wb_wen[0] = 1'b0;
+	assign wb_dat[0] = 32'd0;
+	always @(posedge i_clk)
+		if (!i_reset && wb_cyc[0])
+			;
 	arm925t_icache_fsm #(
 		.CACHE_LINE(CACHE_LINE),
 		.WAYS(WAYS)
@@ -10482,9 +10489,9 @@ module arm925t_icache (
 		.o_wb_cti_ff(),
 		.o_wb_stb_nxt(wb_stb[0]),
 		.o_wb_adr_nxt(wb_adr[0]),
-		.o_wb_dat_nxt(wb_dat[0]),
+		.o_wb_dat_nxt(cache_wdata),
 		.o_wb_sel_nxt(wb_sel[0]),
-		.o_wb_wen_nxt(wb_wen[0]),
+		.o_wb_wen_nxt(cache_write),
 		.o_wb_cti_nxt(wb_cti[0]),
 		.o_wb_bte_nxt(cache_bte),
 		.i_wb_dat(i_wb_dat),

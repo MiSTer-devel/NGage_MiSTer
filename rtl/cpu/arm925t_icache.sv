@@ -163,6 +163,18 @@ assign wb_cti[2] = CTI_EOB;
 assign unused = |{wb_err[1]};
 
 // Basic cache FSM - serves as manager 0.
+// ARM925T: fetch never stores and an instruction line is never dirty.
+// Keep the unused write-back mux off the ACK path to manager_data[0].
+logic cache_write;
+logic [31:0] cache_wdata;
+assign wb_wen[0] = 1'b0;
+assign wb_dat[0] = 32'd0;
+// synthesis translate_off
+always @(posedge i_clk) if (!i_reset && wb_cyc[0])
+        assert (!cache_write && cache_wdata == 0)
+                else $fatal(1, "Unexpected instruction cache write");
+// synthesis translate_on
+
 arm925t_icache_fsm #(.CACHE_LINE(CACHE_LINE), .WAYS(WAYS)) u_cache_fsm (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
@@ -232,9 +244,9 @@ arm925t_icache_fsm #(.CACHE_LINE(CACHE_LINE), .WAYS(WAYS)) u_cache_fsm (
 
         .o_wb_stb_nxt           (wb_stb[0]),
         .o_wb_adr_nxt           (wb_adr[0]),
-        .o_wb_dat_nxt           (wb_dat[0]),
+        .o_wb_dat_nxt           (cache_wdata),
         .o_wb_sel_nxt           (wb_sel[0]),
-        .o_wb_wen_nxt           (wb_wen[0]),
+        .o_wb_wen_nxt           (cache_write),
         .o_wb_cti_nxt           (wb_cti[0]),
         .o_wb_bte_nxt           (cache_bte),
         .i_wb_dat               (i_wb_dat),
