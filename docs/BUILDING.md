@@ -16,8 +16,9 @@ quartus_sta -t tools/report_timing.tcl
 Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
-The [release RBF](../releases/NGage_20261216.rbf?raw=true) met 104 MHz
-with fitter seed 25, the default in [NGage.qsf](../NGage.qsf).
+The [December 16 release](../releases/NGage_20261216.rbf?raw=true) met
+104 MHz with fitter seed 25. [NGage.qsf](../NGage.qsf) sets the default
+seed for the current sources.
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
@@ -54,6 +55,7 @@ the individual benches. The board tests run sequentially and write to
 | --- | --- |
 | `make lint` | Top level, peripherals and CPU SystemVerilog |
 | `make test` | Board devices, memory system and MiSTer integration |
+| `make -C sim bt bt-serial bt-setup` | Offline QD controller, [Main handshake](BLUETOOTH.md#automatic-setup) and CBUS packets on the shared UART |
 | `make -C sim save pmm-save pmm-date` | Flash writeback and date records on both phones |
 | `make -C sim flash-slots` | Clock enables and register holds for the three-cycle NOR paths in [NGage.sdc](../NGage.sdc). Requires sv2v and Yosys. |
 | `make -C sim flashcopy hps-read-test` | CPU flash copy and HPS disk reads. Requires ARM bare-metal binutils. |

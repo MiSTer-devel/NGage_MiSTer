@@ -22,6 +22,9 @@
  */
 
 #include "qemu/osdep.h"
+#include "chardev/char-fe.h"
+#include "qapi/error.h"
+#include "qemu/error-report.h"
 #include "qemu/log.h"
 #include "qemu/timer.h"
 #include "hw/arm/ngage.h"
@@ -40,11 +43,15 @@ typedef struct NGageBt {
     uint16_t latch, enable;
     QEMUTimer *reset_timer, *inq_timer;
     FILE *log;
+    CharFrontend link;
+    uint8_t header[2];
+    unsigned have;
+    bool syncing;
 } NGageBt;
 
 static NGageBt *the_bt;
 
-static void bt_log(NGageBt *s, const char *fmt, ...)
+static void G_GNUC_PRINTF(2, 3) bt_log(NGageBt *s, const char *fmt, ...)
 {
     va_list ap;
 
@@ -80,6 +87,24 @@ static void bt_irq_update(NGageBt *s)
     ngage_ctsi_set(1, (s->latch & s->enable) != 0);
 }
 
+/* A big-endian byte count followed by exactly the bytes on CBUS. A zero
+ * count resets the radio. Its echo separates old events from the new
+ * session, even if a reset hit part way through receiving a packet. */
+static void bt_send(NGageBt *s, unsigned n)
+{
+    uint8_t frame[2 + BT_BUF_SIZE];
+
+    stw_be_p(frame, n);
+    memcpy(frame + 2, s->chip.tx, n);
+    /* Never block the CPU waiting for the network. A short write loses
+     * framing, so close the session rather than splicing the next packet. */
+    if (qemu_chr_fe_backend_open(&s->link) &&
+        qemu_chr_fe_write(&s->link, frame, n + 2) != (int)n + 2) {
+        error_report("ngage: Bluetooth write failed");
+        qemu_chr_fe_disconnect(&s->link);
+    }
+}
+
 /* Whatever the module did in the last call: log it, pulse the line. */
 static void bt_after(NGageBt *s)
 {
@@ -89,6 +114,9 @@ static void bt_after(NGageBt *s)
 
     if (c->tx_done) {
         bt_log_bytes(s, "HCI<", c->tx, c->tx_done);
+        if (c->external) {
+            bt_send(s, c->tx_done);
+        }
         c->tx_done = 0;
     }
     if (c->rx_new) {
@@ -112,6 +140,11 @@ static void bt_after(NGageBt *s)
         c->reset_req = false;
         bt_log(s, "reset requested");
         timer_mod(s->reset_timer, now + BT_RESET_NS);
+        if (c->external && !s->syncing) {
+            s->syncing = true;
+            bt_send(s, 0);
+            qemu_chr_fe_accept_input(&s->link);
+        }
     }
     if (c->irq) {
         c->irq = false;
@@ -120,13 +153,81 @@ static void bt_after(NGageBt *s)
     }
 }
 
+/* Like the board, wait for both the minimum delay and the radio reset. */
 static void bt_reset_done(void *opaque)
 {
     NGageBt *s = opaque;
 
+    if (s->syncing || timer_pending(s->reset_timer)) {
+        return;
+    }
     bt_chip_reset_done(&s->chip);
     bt_log(s, "reset done");
     bt_after(s);
+    if (s->chip.external) {
+        qemu_chr_fe_accept_input(&s->link);
+    }
+}
+
+/* Stop at each boundary. TCP can queue the next packet while btldd is
+ * reading this one. Never overwrite a partially consumed CBUS packet. */
+static int bt_can_receive(void *opaque)
+{
+    NGageBt *s = opaque;
+
+    if (s->chip.rx_kind != BT_RX_NONE || (s->chip.in_reset && !s->syncing)) {
+        return 0;
+    }
+    return s->have < 2 ? 2 - s->have : 2 + lduw_be_p(s->header) - s->have;
+}
+
+static void bt_receive(void *opaque, const uint8_t *buf, int size)
+{
+    NGageBt *s = opaque;
+    BtChip *c = &s->chip;
+    unsigned n;
+
+    if (s->have < 2) {
+        memcpy(s->header + s->have, buf, size);
+    } else {
+        memcpy(c->rx + (s->have - 2), buf, size);
+    }
+    s->have += size;
+    if (s->have < 2) {
+        return;
+    }
+    n = lduw_be_p(s->header);
+    if ((n && n < 4) || n > BT_RX_MAX) {
+        error_report("ngage: invalid Bluetooth frame size %u", n);
+        s->have = 0;
+        qemu_chr_fe_disconnect(&s->link);
+    } else if (!n) {
+        s->have = 0;
+        if (s->syncing) {
+            s->syncing = false;
+            bt_reset_done(s);
+        }
+    } else if (s->have == n + 2) {
+        s->have = 0;
+        if (!s->syncing) {
+            c->rx_kind = BT_RX_EXTERNAL;
+            c->rx_idx = 0;
+            c->rx_len = n;
+            c->rx_new = true;
+            bt_chip_event(c, BT_ST_RX);
+            bt_after(s);
+        }
+    }
+}
+
+static void bt_link_event(void *opaque, QEMUChrEvent event)
+{
+    NGageBt *s = opaque;
+
+    if (event == CHR_EVENT_CLOSED) {
+        s->have = 0;
+        bt_log(s, "bridge disconnected");
+    }
 }
 
 static void bt_inq_done(void *opaque)
@@ -143,6 +244,9 @@ uint32_t ngage_bt_read(unsigned reg)
     uint32_t v = bt_chip_read(&s->chip, reg);
 
     bt_after(s);
+    if (s->chip.external && reg == BT_REG_DATA && s->chip.rx_kind == BT_RX_NONE) {
+        qemu_chr_fe_accept_input(&s->link);
+    }
     return v;
 }
 
@@ -206,12 +310,20 @@ static const MemoryRegionOps bt_st_ops = {
 void ngage_bt_create(MemoryRegion *sysmem, FILE *log)
 {
     NGageBt *s = g_new0(NGageBt, 1);
+    Chardev *bridge = qemu_chr_find("ngage-bt");
 
     the_bt = s;
     s->log = log;
     bt_chip_init(&s->chip);
     s->reset_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bt_reset_done, s);
     s->inq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bt_inq_done, s);
+    if (bridge) {
+        s->chip.external = true;
+        qemu_chr_fe_init(&s->link, bridge, &error_fatal);
+        qemu_chr_fe_set_handlers(&s->link, bt_can_receive, bt_receive,
+                                 bt_link_event, NULL, s, NULL, true);
+        bt_log(s, "external controller");
+    }
     memory_region_init_io(&s->en_mr, NULL, &bt_en_ops, s, "ngage.ctsi-014", 4);
     memory_region_add_subregion(sysmem, 0x0C150014, &s->en_mr);
     memory_region_init_io(&s->st_mr, NULL, &bt_st_ops, s, "ngage.ctsi-102", 2);

@@ -232,6 +232,10 @@ module periph_tb #(
 	bt_module #(.RESET_CLKS(BT_RESET_CLKS)) bt (
 		.clk(clk),
 		.reset(reset || !sdram_ready),
+		.bridge(1'b0), .uart_rxd(1'b1), .uart_cts_n(1'b1),
+		.uart_txd(), .uart_rts_n(),
+		.setup(1'b0), .setup_tx_valid(1'b0), .setup_tx_byte(8'd0),
+		.uart_tx_ready(), .uart_rx_byte(), .uart_rx_valid(), .uart_rx_error(),
 		.rd(bt_rd), .wr(bt_wr), .rn(bt_reg), .wdata(bt_wdata), .rdata(bt_rdata),
 		.busy(bt_busy), .irq(bt_irq)
 	);
