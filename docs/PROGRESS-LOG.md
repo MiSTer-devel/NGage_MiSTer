@@ -96,9 +96,28 @@ partial writes. An in-game timer alone also misses visible stalls.
 
 ## FPGA timing
 
-Quartus Prime Lite 17.0.2 met timing at 104 MHz for
+Both releases met timing at 104 MHz in Quartus Prime Lite 17.0.2.
+The phone comparisons above used seed 6.
+
+### 16 December 2026
+
+[NGage_20261216.rbf](../releases/NGage_20261216.rbf?raw=true)
+used [fitter seed 25](https://github.com/MiSTer-devel/NGage_MiSTer/actions/runs/49914165451/job/153859730993).
+
+| Check | Worst slack across four corners |
+| --- | ---: |
+| Setup | +0.074 ns |
+| Hold | +0.057 ns |
+| Recovery | +3.607 ns |
+| Removal | +0.390 ns |
+
+The fit used 32,732 ALMs, 41,396 registers, 413 M10Ks and 43 DSP blocks.
+The RBF SHA-256 is `2cfde5028c5a1b3dc958dca12ba7ff586dad99c780897846324d64fce7e3c8d9`.
+
+### 14 December 2026
+
 [NGage_20261214.rbf](../releases/NGage_20261214.rbf?raw=true)
-with fitter seed 152. The phone comparisons above used seed 6.
+used fitter seed 152.
 
 | Check | Worst slack across four corners |
 | --- | ---: |

@@ -14,6 +14,8 @@
 //    program at the start of the CS0 image (a store to SDRAM, a load back, a
 //    second store);
 //  * mounting an MMC image makes the card read its last block (the sidecar);
+//  * one OSD opening writes both mounted flash images through the shared
+//    DDR port, with no repeated saves while the menu stays open;
 //  * a second program wakes the panel and draws a picture through the UPP's
 //    LCD interface as the firmware does (MADCTL 0xD4, 12-bit pixels): it
 //    comes out of the MiSTer video outputs upright, against the picture built
@@ -71,7 +73,7 @@ struct Bench {
 	std::vector<uint32_t> sd_lbas;
 	// slot 1: the CS1 save file
 	std::vector<uint8_t> img1, img2;
-	bool serving_pmm = false;
+	bool serving_pmm = false, s1_write = false;
 	uint64_t pmm_reads = 0;
 	int s1_state = 0, s1_delay = 0, s1_word = 0, s1_words = 0;
 	uint32_t s1_lba = 0;
@@ -93,8 +95,6 @@ struct Bench {
 	}
 	~Bench() { t->final(); delete t; }
 
-	// slot 1, served when slot 0 is quiet: reads of blk_cnt + 1 blocks; a
-	// write request is only counted (nothing should ask for one here)
 	void download(int index, const std::vector<uint8_t> &data, bool complete = true, uint32_t bytes = 0, uint32_t offset = 0) {
 		auto &h = *r;
 		h.emu__DOT__hps_io__DOT__sim_index = index;
@@ -131,36 +131,52 @@ struct Bench {
 
 	}
 
+	// The two save slots share one HPS buffer with the MMC.
 	void s1_step() {
 		auto &h = *r;
-		if (h.emu__DOT__hps_io__DOT__sim_sd_wr1 || h.emu__DOT__hps_io__DOT__sim_sd_wr2) s1_writes++;
+		bool c = h.emu__DOT__hps_io__DOT__sim_sd_rd1 || h.emu__DOT__hps_io__DOT__sim_sd_wr1;
+		bool pm = h.emu__DOT__hps_io__DOT__sim_sd_rd2 || h.emu__DOT__hps_io__DOT__sim_sd_wr2;
 		switch (s1_state) {
 		case 0:
-			if ((h.emu__DOT__hps_io__DOT__sim_sd_rd1 || h.emu__DOT__hps_io__DOT__sim_sd_rd2) && sd_state == 0) {
-				serving_pmm = !h.emu__DOT__hps_io__DOT__sim_sd_rd1;
+			if ((c || pm) && sd_state == 0) {
+				serving_pmm = !c;
+				s1_write = serving_pmm ? h.emu__DOT__hps_io__DOT__sim_sd_wr2 : h.emu__DOT__hps_io__DOT__sim_sd_wr1;
 				s1_lba = serving_pmm ? h.emu__DOT__hps_io__DOT__sim_sd_lba2 : h.emu__DOT__hps_io__DOT__sim_sd_lba1;
 				int count = serving_pmm ? h.emu__DOT__hps_io__DOT__sim_sd_blk_cnt2 : h.emu__DOT__hps_io__DOT__sim_sd_blk_cnt1;
+				CHECK(count == 7 && !(s1_lba & 7), "aligned 4 KiB flash transfer");
 				s1_words = 256 * (count + 1);
 				s1_delay = 40;
 				s1_state = 1;
 			}
 			break;
 		case 1:
-			if (--s1_delay == 0) { h.emu__DOT__hps_io__DOT__sim_sd_ack = serving_pmm ? 4 : 2; s1_word = 0; s1_delay = 3; s1_state = 2; }
+			if (--s1_delay == 0) {
+				h.emu__DOT__hps_io__DOT__sim_sd_addr = 0;
+				h.emu__DOT__hps_io__DOT__sim_sd_ack = serving_pmm ? 4 : 2;
+				s1_word = 0; s1_delay = 3; s1_state = 2;
+			}
 			break;
 		case 2:
 			if (--s1_delay > 0) break;
 			s1_delay = 3;
 			if (s1_word < s1_words) {
 				size_t off = (size_t)s1_lba * 512 + s1_word * 2;
-				h.emu__DOT__hps_io__DOT__sim_sd_addr = s1_word;
-				const auto &image = serving_pmm ? img2 : img1;
-				h.emu__DOT__hps_io__DOT__sim_sd_dout = (uint16_t)(image.at(off) | image.at(off + 1) << 8);
-				h.emu__DOT__hps_io__DOT__sim_sd_wr_buf = 1;
+				auto &image = serving_pmm ? img2 : img1;
+				if (s1_write) {
+					uint16_t word = serving_pmm ? h.emu__DOT__hps_io__DOT__sim_sd_din2 : h.emu__DOT__hps_io__DOT__sim_sd_din1;
+					image.at(off) = (uint8_t)word;
+					image.at(off + 1) = (uint8_t)(word >> 8);
+					h.emu__DOT__hps_io__DOT__sim_sd_addr = s1_word + 1;
+				} else {
+					h.emu__DOT__hps_io__DOT__sim_sd_addr = s1_word;
+					h.emu__DOT__hps_io__DOT__sim_sd_dout = (uint16_t)(image.at(off) | image.at(off + 1) << 8);
+					h.emu__DOT__hps_io__DOT__sim_sd_wr_buf = 1;
+				}
 				s1_word++;
 			} else {
 				h.emu__DOT__hps_io__DOT__sim_sd_ack = 0;
-				if (serving_pmm) ++pmm_reads;
+				if (s1_write) ++s1_writes;
+				else if (serving_pmm) ++pmm_reads;
 				else ++s1_reads;
 				s1_state = 0;
 			}
@@ -312,7 +328,6 @@ int main(int argc, char **argv) {
 	}
 	Bench b;
 	auto &R = *b.r;
-	auto count = [&](int n) { return std::count(b.infos.begin(), b.infos.end(), n); };
 
 	// no firmware: the panel sleeps and the picture is black
 	sim::Image f;
@@ -418,13 +433,13 @@ int main(int argc, char **argv) {
 	b.download(0x00, std::vector<uint8_t>(4096, 0x33), false);
 	b.ticks(20);
 	CHECK(R.emu__DOT__cpu_reset, "a boot0.rom of the wrong size must hold reset");
-	CHECK(b.infos == std::vector<int>{7}, "the notice for a boot0.rom of the wrong size");
+	CHECK(b.infos == std::vector<int>{5}, "the notice for a boot0.rom of the wrong size");
 	b.infos.clear();
 	b.ddr_writes = 0;
 	b.download(3, {}, false);
 	b.ticks(20);
 	CHECK(R.emu__DOT__cpu_reset, "incomplete flash upload must hold reset");
-	CHECK(b.infos == std::vector<int>{7}, "invalid flash size notice");
+	CHECK(b.infos == std::vector<int>{5}, "invalid flash size notice");
 	b.infos.clear();
 	download(0x00, cs0);                 // boot0.rom
 	b.ticks(1000);
@@ -498,12 +513,12 @@ int main(int argc, char **argv) {
 		b.ticks(20);
 		CHECK(b.infos.empty(), "a message for a C: save that mounted, or for the start after it");
 		CHECK(b.disk_led, "LED_DISK while the save loads");
-		// Save C: now with nothing changed: "C: saved" at once, nothing written
+		// Manual save with nothing changed leaves the file and screen alone.
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << 7;
 		b.ticks(200);
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
 		b.ticks(200);
-		CHECK(b.infos == std::vector<int>{3}, "OSD message 3 (C: saved)");
+		CHECK(b.infos.empty(), "no message for a clean manual save");
 		CHECK_EQ(b.s1_writes, 0, "no write-back with nothing changed");
 	}
 
@@ -524,6 +539,7 @@ int main(int argc, char **argv) {
 	// records has MiSTer's date in both before the CPU starts again; the
 	// record after them and the file are left as they were.
 	const auto check_date = [&](bool nem4) {
+		const auto writes_before = b.s1_writes;
 		const std::vector<uint8_t> plain = b.img2;
 		std::vector<uint8_t> pm(64u << 10, 0xFF);
 		static const uint8_t head[] = {0xF0, 0xF0, 0xF8, 0xFF, 0x02, 0x00, 'P', 'M', 'M', 'C', 'A', 'T', 1, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 2, 0};
@@ -565,7 +581,7 @@ int main(int argc, char **argv) {
 		memcpy(&pm[data], &day, 8);
 		memcpy(&pm[data + 20], &day, 8);
 		CHECK(memcmp(&b.ddr[0x02200000], pm.data(), pm.size()) == 0, "nothing else in PMM changed");
-		CHECK_EQ(b.s1_writes, 0, "the date is not written to the file");
+		CHECK_EQ(b.s1_writes, writes_before, "the date is not written to the file");
 		// a reset of the phone writes it again
 		memset(&b.ddr[0x02200000 + data], 0x77, 8);
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 1;
@@ -588,6 +604,45 @@ int main(int argc, char **argv) {
 	check_date(false);
 	download(4, cs1);
 	CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "CS1 reload preserves C:");
+
+	// Each run of this ARM program clears one halfword on each chip. Load
+	// r0-r8 from the literal pool, send the four AMD program writes to CS1,
+	// then repeat with base zero for CS0 and spin. Changes while the menu
+	// stays open wait for another opening or the explicit Save button.
+	b.infos.clear();
+	for (uint32_t i = 0; i < 3; ++i) {
+		const uint32_t c = 0x3FFE - i * 2, pm = 0x5FFE - i * 2;
+		const uint32_t save_prog[] = {
+			0xe28f0028, 0xe89001ff, 0xe18030b1, 0xe18040b2, 0xe18050b1, 0xe1c760b0,
+			0xe3a00000, 0xe18030b1, 0xe18040b2, 0xe18050b1, 0xe1c860b0, 0xeafffffe,
+			0x02000000, 0xaaa, 0x554, 0xaa, 0x55, 0xa0, 0, 0x02400000 + c, 0x00ff0000 + pm
+		};
+		std::vector<uint8_t> rom(sizeof save_prog);
+		memcpy(rom.data(), save_prog, sizeof save_prog);
+		download(3, rom);
+		b.ticks(50000);
+		CHECK_EQ(b.dm.half(0x32400000 + c), 0, "guest changed C:");
+		CHECK_EQ(b.dm.half(0x33200000 + pm), 0, "guest changed PMM");
+		CHECK_EQ(b.s1_writes, i * 2, "no writes without a new OSD opening");
+		b.disk_led = false;
+		if (i < 2) {
+			b.t->OSD_STATUS = 0;
+			b.ticks(20);
+			b.t->OSD_STATUS = 1;
+		} else {
+			R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << 7;
+			b.ticks(20);
+			R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
+		}
+		b.ticks(30000);
+		CHECK(b.disk_led && !(b.t->LED_DISK & 1), "disk activity during OSD save finished");
+		CHECK_EQ(b.s1_writes, (i + 1) * 2, "one 4 KiB write per drive");
+		CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "OSD saved C:");
+		CHECK(memcmp(&b.ddr[0x02200000], b.img2.data(), b.img2.size()) == 0, "OSD saved PMM");
+		CHECK(b.infos.empty(), "no message for automatic or manual saves");
+	}
+	b.t->OSD_STATUS = 0;
+	printf("OSD saves: both drives, once per opening or manual request\n");
 
 	const auto check_nem4 = [&]() {
 		// Switch while both QD saves are mounted. Until F4 is also replaced, the
@@ -765,9 +820,8 @@ int main(int argc, char **argv) {
 	printf("reset: checked through the CPU, the LCD interface and the video outputs\n");
 	check_nem4();
 
-	// The messages the core still shows, each by its number in the config
-	// string's list: the answers to "Save C: and PMM now", a read-only save
-	// file and one of the wrong size. Last, because it changes the save files.
+	// The remaining messages warn about read-only and wrong-sized files.
+	// Test these last because they change the mounted drives.
 	{
 		auto wait_for = [&](size_t n, uint64_t limit) {
 			uint64_t t1 = b.clocks;
@@ -784,24 +838,16 @@ int main(int argc, char **argv) {
 			while ((R.emu__DOT__fs_loading || R.emu__DOT__pm_loading) && b.clocks < t1 + 30000000) b.tick();
 			CHECK(!R.emu__DOT__fs_loading && !R.emu__DOT__pm_loading, "a save file still loading");
 		};
-		b.infos.clear();
-		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << 7;
-		b.ticks(200);
-		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
-		wait_for(2, 2000000);
-		CHECK_EQ(b.infos.size(), 2, "messages for Save C: and PMM now");
-		CHECK_EQ(count(3), 1, "message 3 (C: saved)");
-		CHECK_EQ(count(6), 1, "message 6 (PMM saved)");
 		mount(2, 4u << 20, true);
 		CHECK(b.infos == std::vector<int>{2}, "message 2 (C: read-only: no saves)");
 		mount(4, 64u << 10, true);
-		CHECK(b.infos == std::vector<int>{5}, "message 5 (PMM read-only)");
+		CHECK(b.infos == std::vector<int>{4}, "message 4 (PMM read-only)");
 		mount(2, 12345, false);
 		CHECK(b.infos == std::vector<int>{1}, "message 1 (C: save file must be 4 or 8 MB)");
 		mount(4, 12345, false);
-		CHECK(b.infos == std::vector<int>{4}, "message 4 (PMM save must be 64 KiB)");
+		CHECK(b.infos == std::vector<int>{3}, "message 3 (PMM save must be 64 KiB)");
 		R.emu__DOT__hps_io__DOT__sim_readonly = 0;
-		printf("messages: the seven that remain, each at its number\n");
+		printf("messages: firmware and save file warnings\n");
 	}
 	if (b.chip.errors) sim::fail("the SDRAM chip model reported %d error(s)", b.chip.errors);
 	if (b.dm.protocol_errors) sim::fail("%d DDRAM port protocol error(s)", b.dm.protocol_errors);

@@ -5,8 +5,6 @@
 // the CPU's Wishbone master, the SDRAM chip, the DDRAM port and hps_io's SD
 // slot for the save file.
 module save_tb #(
-	parameter int QUIET_CLKS = 80000,
-	parameter int MAX_CLKS   = 300000,
 	parameter bit PMM = 0
 ) (
 	input  logic         clk,
@@ -72,7 +70,6 @@ module save_tb #(
 	output logic         present,
 	output logic         active,
 	output logic [1:0]   note,
-	output logic         saved,
 
 	// what the bench watches
 	output logic         mark,
@@ -124,7 +121,7 @@ module save_tb #(
 		.sdram_dqmh(sdram_dqmh), .sdram_dq_o(sdram_dq_o), .sdram_dq_oe(sdram_dq_oe), .sdram_dq_i(sdram_dq_i)
 	);
 
-	flash_save #(.QUIET_CLKS(QUIET_CLKS), .MAX_CLKS(MAX_CLKS), .BLOCK_BITS(BLOCK_BITS),
+	flash_save #(.BLOCK_BITS(BLOCK_BITS),
 	             .BASE_ADDR(PMM ? 29'h0664_0000 : 29'h0648_0000), .LEGACY_FULL_IMAGE(!PMM)) save (
 		.clk(clk),
 		.reset(por),
@@ -136,7 +133,7 @@ module save_tb #(
 		.bk_req(bk_req), .bk_blk(window_blk), .bk_taken(bk_taken),
 		.bk_valid(bk_valid), .bk_data(bk_data),
 		.detach(detach), .save_now(save_now),
-		.loading(loading), .saving_on(saving_on), .unsaved(unsaved), .present(present), .active(active), .note(note), .saved(saved)
+		.loading(loading), .saving_on(saving_on), .unsaved(unsaved), .present(present), .active(active), .note(note)
 	);
 
 endmodule

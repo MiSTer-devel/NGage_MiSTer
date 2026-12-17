@@ -16,14 +16,20 @@ quartus_sta -t tools/report_timing.tcl
 Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
-The [release RBF](../releases/NGage_20261214.rbf?raw=true) met 104 MHz
-with fitter seed 152, the default in [NGage.qsf](../NGage.qsf).
+The [release RBF](../releases/NGage_20261216.rbf?raw=true) met 104 MHz
+with fitter seed 25, the default in [NGage.qsf](../NGage.qsf).
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
 
 ### Other ways to build
 
+- Pull requests that change build inputs use seeds 1–20. For branches in
+  this repository, add `<!-- quartus-seeds=20x4 -->` to the PR description
+  for automatic retries. If no build meets timing, CI tries seeds 21–40,
+  then 41–60, then 61–80. It stops after the first batch with a
+  `timing-met` RBF. One table links all attempted seeds to their reports
+  and cores. Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the
   project default or enter a list such as `7,13,50`. Download the
   `timing-met` artifact and check `build-info.txt`. A setup violation

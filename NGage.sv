@@ -93,7 +93,7 @@ localparam CONF_STR = {
 	"R[0],Reset and close OSD;",
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
-	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README;",
+	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,PMM save must be 64 KiB,PMM read-only,Firmware files not valid: see the README;",
 	"V,v",`NGAGE_VERSION
 };
 
@@ -473,8 +473,8 @@ wire [13:0] save_mark_blk, save_blk;
 wire [6:0]  pmm_mark_blk, pm_blk;
 wire [12:0] fs_blk;
 wire [63:0] save_data;
-wire        fs_active, fs_saved, fs_present, fs_bk_req;
-wire        pm_active, pm_saved, pm_present, pm_bk_req;
+wire        fs_active, fs_present, fs_bk_req;
+wire        pm_active, pm_present, pm_bk_req;
 wire  [1:0] fs_note, pm_note;
 
 // The DDR read port accepts one block and returns the whole burst to its owner.
@@ -487,6 +487,16 @@ always @(posedge clk_sys) begin
 	if (sys_reset) save_owner_pmm <= 1'b0;
 end
 
+// A single request for both drives when the MiSTer menu opens or the
+// user selects Save. Holding the menu open must not keep saving.
+reg [2:0] osd_sync = 3'b000;
+reg save_prev = 1'b0;
+always @(posedge clk_sys) begin
+	osd_sync  <= {osd_sync[1:0], OSD_STATUS};
+	save_prev <= status[7];
+end
+wire save_now = (osd_sync[1] && !osd_sync[2]) || (status[7] && !save_prev);
+
 flash_save flash_save (
 	.clk(clk_sys), .reset(sys_reset),
 	.img_mounted(img_mounted[0]), .img_readonly(img_readonly), .img_size(img_size),
@@ -496,8 +506,8 @@ flash_save flash_save (
 	.mark(save_mark && save_mark_blk[13]), .mark_blk(save_mark_blk[12:0]),
 	.bk_req(fs_bk_req), .bk_blk(fs_blk), .bk_taken(save_taken && !save_pmm),
 	.bk_valid(save_valid && !save_owner_pmm), .bk_data(save_data),
-	.detach(1'b0), .save_now(status[7]), .loading(fs_loading),
-	.saving_on(), .unsaved(), .present(fs_present), .active(fs_active), .note(fs_note), .saved(fs_saved)
+	.detach(1'b0), .save_now(save_now), .loading(fs_loading),
+	.saving_on(), .unsaved(), .present(fs_present), .active(fs_active), .note(fs_note)
 );
 
 flash_save #(.BASE_ADDR(29'h0664_0000), .BLOCK_BITS(7), .LEGACY_FULL_IMAGE(0)) pmm_save (
@@ -508,8 +518,8 @@ flash_save #(.BASE_ADDR(29'h0664_0000), .BLOCK_BITS(7), .LEGACY_FULL_IMAGE(0)) p
 	.ld_we(pm_we), .ld_addr(pm_addr), .ld_din(pm_din), .ld_be(pm_be), .ld_busy(ld_busy || ld_own != LD_PMM),
 	.mark(pmm_mark), .mark_blk(pmm_mark_blk), .bk_req(pm_bk_req), .bk_blk(pm_blk), .bk_taken(save_taken && save_pmm),
 	.bk_valid(save_valid && save_owner_pmm), .bk_data(save_data),
-	.detach(1'b0), .save_now(status[7]), .loading(pm_loading),
-	.saving_on(), .unsaved(), .present(pm_present), .active(pm_active), .note(pm_note), .saved(pm_saved)
+	.detach(1'b0), .save_now(save_now), .loading(pm_loading),
+	.saving_on(), .unsaved(), .present(pm_present), .active(pm_active), .note(pm_note)
 );
 
 sdram_clkout sdram_clkout
@@ -872,24 +882,21 @@ assign wb_sel   = cpu_be;
 assign wb_cti   = cpu_burst ? 3'b010 : 3'b111;
 assign wb_bte   = cpu_bte;
 
-// On-screen messages: only for a file the core cannot use and for the
-// answer to "Save C: and PMM now". A start that goes well shows none.
-// Queued, with a low cycle between pulses, so that two events on the same
-// clock both get shown.
-wire  [6:0] info_events = {flash_size_error, pm_saved, pm_note == 2'd3, pm_note == 2'd2,
-                           fs_saved, fs_note == 2'd3, fs_note == 2'd2};
-reg   [6:0] info_pending = 0;
+// Only report files that cannot be used or written.
+wire  [4:0] info_events = {flash_size_error, pm_note == 2'd3, pm_note == 2'd2,
+                           fs_note == 2'd3, fs_note == 2'd2};
+reg   [4:0] info_pending = 0;
 reg   [7:0] info_q = 0;
 reg         info_req_q = 0;
 reg   [7:0] info_next;
-reg   [6:0] info_mask;
+reg   [4:0] info_mask;
 always @* begin
 	info_next = 0;
 	info_mask = 0;
-	for (int i = 6; i >= 0; i--) begin
+	for (int i = 4; i >= 0; i--) begin
 		if (info_pending[i]) begin
 			info_next = 8'(i + 1);
-			info_mask = 7'(1 << i);
+			info_mask = 5'(1 << i);
 		end
 	end
 end
