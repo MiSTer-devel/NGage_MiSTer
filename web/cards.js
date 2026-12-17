@@ -6,7 +6,7 @@
 (function () {
 	'use strict';
 
-	const { read, readFolder, make, loadArc, CardError } = window.NGageCard;
+	const { read, readFolder, makeCards, loadArc } = window.NGageCard;
 	const $ = (id) => document.getElementById(id);
 	const status = $('status'), bar = $('bar'), ask = $('ask'), list = $('games'), problems = $('problems');
 	const mode = $('mode'), cards = $('cards'), done = $('done'), notes = $('notes'), template = $('card');
@@ -61,8 +61,6 @@
 		problems.hidden = !lines.length;
 	}
 
-	const oneCard = () => mode.querySelector('input:checked').value === 'one';
-
 	function showCard(made, what) {
 		const card = template.content.firstElementChild.cloneNode(true);
 		card.querySelector('h2').textContent = made.save;
@@ -94,34 +92,20 @@
 		}));
 		list.hidden = !games.length;
 		mode.hidden = games.length < 2;
-		const shared = games.length > 1 && oneCard();
+		const shareable = games.filter((g) => !g.needsOwnCard).length;
+		for (const label of mode.querySelectorAll('label')) label.hidden = shareable < 2;
+		$('separate').hidden = shareable === games.length;
 		links.forEach((url) => URL.revokeObjectURL(url));
 		links = [];
 		const out = [], told = [];
 		cards.replaceChildren(blank.cloneNode(true));
 		done.hidden = true;
-		if (shared || games.length === 1) {
-			try {
-				const made = await make(games);
-				out.push(showCard(made, games.length === 1 ? games[0].name : plural(games.length, 'game')));
-				told.push(...made.notes);
-			} catch (e) {
-				if (!(e instanceof CardError)) throw e;
-				wrong.push(e.code === 'clash' ? 'These games conflict (' + e.message + '). Choose separate cards.'
-					: 'The games exceed the card capacity (' + e.message + '). Choose separate cards.');
-			}
-		} else {
-			for (const g of games) {
-				try {
-					const made = await make([g]);
-					out.push(showCard(made, g.name));
-					told.push(...made.notes.map((n) => g.name + ': ' + n));
-				} catch (e) {
-					if (!(e instanceof CardError)) throw e;
-					wrong.push(explain(e, g.name));
-				}
-			}
+		const result = await makeCards(games, mode.querySelector('input:checked').value === 'one');
+		for (const made of result.cards) {
+			out.push(showCard(made, made.count === 1 ? made.name : plural(made.count, 'game')));
+			told.push(...made.notes.map((n) => result.cards.length > 1 ? made.save + ': ' + n : n));
 		}
+		wrong.push(...result.problems.map((p) => explain(p.error, p.name)));
 		cards.replaceChildren(...(out.length ? out : [blank.cloneNode(true)]));
 		notes.replaceChildren(...told.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
 		done.hidden = !told.length;
@@ -154,7 +138,24 @@
 
 	// items: [{ file }] and [{ entries, dirs, name }] (a folder)
 	async function take(items) {
-		waiting.push(...items);
+		const ids = new Map(), gamesByName = new Map();
+		for (const item of items) {
+			const name = (item.file?.name || item.name).toLowerCase();
+			if (item.file && name.endsWith('.cid')) {
+				const key = name.slice(0, -4);
+				ids.set(key, ids.has(key) ? null : item.file);
+			} else {
+				for (const key of new Set([name, name.replace(/\.[^.]+$/, '')])) {
+					gamesByName.set(key, gamesByName.has(key) ? null : item);
+				}
+				waiting.push(item);
+			}
+		}
+		for (const [key, cid] of ids) {
+			const item = gamesByName.get(key);
+			if (item && cid && (!item.cid || key === item.file?.name.toLowerCase())) item.cid = cid;
+		}
+		if (ids.size && !waiting.length) say('Drop the game and its matching .cid file together.', true);
 		if (busy || !waiting.length) return;
 		busy = true;
 		mode.disabled = true;
@@ -169,9 +170,9 @@
 				await new Promise((resolve) => setTimeout(resolve));
 				last = performance.now();
 			};
-			const opts = { arc, tick };
 			while (waiting.length) {
 				const it = waiting.shift();
+				const opts = { arc, tick, cid: it.cid };
 				const name = it.file ? it.file.name : it.name;
 				bar.value = 0;
 				say('Reading ' + name);
@@ -184,20 +185,7 @@
 					continue;
 				}
 				wrong.push(...found.problems.map((p) => explain(p.error, p.name)));
-				for (const g of found.games) {
-					// on a shared card a game is taken only when the card can still be made with it
-					if (oneCard() && games.length) {
-						say('Adding ' + g.name);
-						try {
-							await make([...games, g]);
-						} catch (e) {
-							if (!(e instanceof CardError)) throw e;
-							wrong.push(explain(e, g.name));
-							continue;
-						}
-					}
-					games.push(g);
-				}
+				games.push(...found.games);
 			}
 			say('Making the card');
 			wrong.push(...await render());
@@ -208,9 +196,9 @@
 			say('Could not build the card. ' + e.message, true);
 		} finally {
 			mode.disabled = false;
-			waiting.length = 0;
 			bar.hidden = true;
 			busy = false;
+			if (waiting.length) take([]);
 		}
 	}
 

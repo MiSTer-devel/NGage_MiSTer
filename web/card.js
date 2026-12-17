@@ -2,8 +2,7 @@
 //
 // Makes game-card images (.mmc) for the N-Gage QD core on MiSTer, as
 // tools/mkcard.py does, from what a game comes as:
-//   - the card's files, the way cracked games are passed around: a folder
-//     that holds System, or an archive of one (.zip, .rar, .7z);
+//   - a folder that holds System, or an archive of one (.zip, .rar, .7z);
 //   - a Java ME game (.jar);
 //   - an Aaru dump of a card (.aaruf, or the zip it came in);
 //   - a card image: an .mmc made earlier, or raw sectors.
@@ -107,6 +106,95 @@
 
 	async function digest(bytes, how) {
 		return hex(new Uint8Array(await globalThis.crypto.subtle.digest(how, bytes)));
+	}
+
+	// Retail games can check the physical card ID well after launch. Several
+	// different games share a NOKIA.DAT, so match both root files exactly.
+	// Review kits can share *both* files. Their keys include the executable
+	// bytes too. Never select a release from a title or an app path alone.
+	// card-ids.json contains the first 15 CID bytes. sidecar adds the CRC7.
+	const cardIds = typeof module !== 'undefined' && module.exports ? require('./card-ids.json') : root.NGageCardIds;
+	const idApps = new Set(Object.values(cardIds).map((r) => r.app).filter(Boolean));
+	async function matchCard(g, dat, id) {
+		if ((dat && dat.size !== 20) || id?.size > 1024) return;
+		const markers = new Blob([dat?.data || '', id?.data || '']);
+		if (dat && id?.size) {
+			const match = cardIds[await digest(await bytesOf(markers), 'SHA-256')];
+			if (match && !match.app) return match;
+		}
+		for (const path of idApps) {
+			const app = g.files.get(path);
+			if (!app) continue;
+			// Some dumps only have an app. Don't give an existing shared
+			// card its ID just because one of its apps matches.
+			if (!dat && !id && g.dump) {
+				const dir = path.split('/')[2];
+				if (g.dirs.has('system/midp') || [...g.apps.keys()].some((key) => key !== dir && !key.startsWith(dir + '_'))) continue;
+			}
+			const key = await digest(await bytesOf(new Blob([markers, app.data])), 'SHA-256');
+			if (cardIds[key]?.app === path) return cardIds[key];
+		}
+	}
+	// A raw .cid stores the register in card order. MMCDUMP prints four
+	// words in the opposite order, also used in EKA2L1 folder names.
+	function printedCid(text) {
+		const words = text.match(/(?:MMC[ -]ID[: ]+|\[)((?:[\da-f]{1,8}-){3}[\da-f]{1,8})(?=$|[\s)\]])/i);
+		if (!words) return;
+		const hex = words[1].split('-').reverse().map((s) => s.padStart(8, '0')).join('');
+		const cid = Uint8Array.from(hex.match(/../g), (s) => parseInt(s, 16));
+		if (withCrc(cid)[15] === cid[15]) return cid.slice(0, 15);
+	}
+	async function suppliedCid(file) {
+		if (file.size > 4096) return;
+		if (file.size === 15 || file.size === 16) return (await bytesOf(file)).slice(0, 15);
+		const text = (await file.text()).trim();
+		if (/^[\da-f]{30}([\da-f]{2})?$/i.test(text)) return Uint8Array.from(text.slice(0, 30).match(/../g), (s) => parseInt(s, 16));
+		return printedCid(text);
+	}
+	async function identifyCards(out, cidFile) {
+		for (const g of out.games) {
+			const dat = g.files.get('nokia.dat'), id = g.files.get('game.id');
+			const d = g.dump;
+			if (!dat && !id && !g.apps.size && !d) continue;
+			// Keep original registers. Only repair images with the card maker's
+			// synthetic manufacturer, product name and revision (see madeCid).
+			if (d?.cid && (!d.trailer || !isGeneratedCid(d.cid))) {
+				g.needsOwnCard = true;
+				g.notes.push('Original card ID preserved.');
+				continue;
+			}
+			const info = g.files.get('mmcinfo.txt');
+			let supplied;
+			const side = (out.games.length === 1 && cidFile) || g.cidFile;
+			if (side) {
+				supplied = await suppliedCid(side);
+				if (!supplied?.some(Boolean)) {
+					supplied = null;
+					g.notes.push('Could not read the .cid file. Using normal card detection.');
+				}
+			}
+			if (!supplied && info?.size <= 4096) supplied = printedCid(await info.data.text());
+			supplied ||= printedCid(g.name);
+			if (!supplied && out.games.length === 1) supplied = printedCid(stem(g.from));
+			if (supplied) {
+				g.needsOwnCard = true;
+				g.cardId = supplied;
+				g.notes.push('Using the supplied card ID.');
+				continue;
+			}
+			const match = await matchCard(g, dat, id);
+			if (!match && (dat?.size !== 20 || !id?.size)) continue;
+			g.needsOwnCard = true;
+			if (match) {
+				g.cardId = Uint8Array.from(match.cid.match(/../g), (s) => parseInt(s, 16));
+				const note = match.profile ? 'Using an ID from a similar card. Original ID unknown.'
+					: match.recovered ? 'Card ID reconstructed from the recorded checksum.' : 'Card ID restored';
+				g.notes.push(note + ' · ' + match.name);
+			} else {
+				g.notes.push('Unknown card ID. If the game reports “Memory card corrupted”, use an Aaru dump or add the original .cid file.');
+			}
+		}
+		return out;
 	}
 
 	// ------------------------------------------------- the archive reader
@@ -454,7 +542,7 @@
 		}
 		const fat = await readFat(sectors);
 		const game = makeGame(stem(name), name, fat.files, fat.dirs, []);
-		game.dump = { sectors, cid, csd };
+		game.dump = { sectors, cid, csd, trailer: cid ? last : null };
 		return game;
 	}
 
@@ -595,6 +683,14 @@
 
 	// Extras > Apps looks for installed MIDlet suites on the card. Symbian
 	// creates the settings and record store itself on first launch.
+	// QD MidpInstaller escapes each component using the index in this table.
+	// A single unescaped vendor or suite can prevent the whole Apps list opening.
+	const midpEscapes = '\\/:*?"<>|.';
+	const midpName = (text) => Array.from(text, (c) => {
+		const index = midpEscapes.indexOf(c);
+		return index >= 0 ? '_0' + index : c === '_' ? '__' : c;
+	}).join('');
+
 	async function readJar(blob, name, opts) {
 		const java = typeof module !== 'undefined' && module.exports ? require('./j2me.js') : root.NGageJ2ME;
 		if (!java) throw new CardError('jar', 'Java game support failed to load');
@@ -618,11 +714,15 @@
 		const title = fields.get('midlet-name'), vendor = fields.get('midlet-vendor'), version = fields.get('midlet-version');
 		if (!title || !vendor || !version || !fields.get('midlet-1')) throw new CardError('jar', 'incomplete MIDlet manifest');
 
-		// Symbian writes version dots as "_09", e.g. 1.1.0 becomes 1_091_090.
-		const safe = (s) => s.replace(/[\x00-\x1f"*/:<>?\\|]/g, '_').replace(/[. ]+$/, '_');
-		const base = safe(title);
-		const dir = 'System/midp/' + safe(vendor) + '/untrusted/' + base + '/' + safe(version).replaceAll('.', '_09') + '/';
-		const jad = main.replace(/^MIDlet-Jar-(Size|URL):.*\n?/gim, '').trim()
+		// Apps also uses the descriptor's title as a filename. Escape the
+		// installation path and keep a usable title in the JAD, leaving
+		// the manifest and the MIDlet entry points inside the JAR alone.
+		const label = /[\x00-\x1f"*/:<>?\\|]/.test(title)
+			? title.replace(/[\x00-\x1f"*/:<>?\\|]+/g, ' ').replace(/ +/g, ' ').trim() || 'Game' : title;
+		const base = midpName(label);
+		const dir = 'System/midp/' + midpName(vendor) + '/untrusted/' + base + '/' + midpName(version) + '/';
+		const descriptor = label === title ? main : main.replace(/^MIDlet-Name:.*$/gim, () => 'MIDlet-Name: ' + label);
+		const jad = descriptor.replace(/^MIDlet-Jar-(Size|URL):.*\n?/gim, '').trim()
 			+ '\nMIDlet-Jar-Size: ' + blob.size + '\nMIDlet-Jar-URL: ' + base + '.jar\n';
 		const file = (leaf, data = new Blob()) => ({ path: dir + leaf, data });
 		const game = gameFromRoot(intake([
@@ -682,21 +782,28 @@
 		const top = intake(entries, dirs);
 		const roots = findRoots(top, [], []);
 		const filesIn = (n) => n.files.size + [...n.dirs.values()].reduce((s, d) => s + filesIn(d), 0);
-		const beside = filesIn(top) - roots.reduce((s, r) => s + filesIn(r.node), 0);
+		// A collection can contain both card folders and loose JARs. Never
+		// reinstall a JAR that's already part of a card's filesystem.
+		const inside = entries.filter((e) => {
+			if (!INSIDE.has(extOf(e.path)) || baseName(e.path).startsWith('._')) return false;
+			const parts = e.path.toLowerCase().split(/[\\/]/).filter((s) => s && s !== '.');
+			if (parts.some((p) => p === '..' || JUNK_DIRS.has(p))) return false;
+			return !roots.length || (extOf(e.path) === 'jar' && !roots.some((r) => r.path.every((p, i) => parts[i] === p.toLowerCase())));
+		});
+		const beside = filesIn(top) - roots.reduce((s, r) => s + filesIn(r.node), 0) - inside.length;
 		for (const r of roots) {
 			const title = r.path.length ? r.path[r.path.length - 1] : name;
 			try {
 				const game = gameFromRoot(r.node, title, from);
-				if (beside && roots.length === 1) game.notes.push(beside + (beside === 1 ? ' file' : ' files') + ' beside the game\'s folder left out');
+				if (beside > 0 && roots.length === 1) game.notes.push(beside + (beside === 1 ? ' file' : ' files') + ' beside the game\'s folder left out');
 				out.games.push(game);
 			} catch (e) {
 				if (!(e instanceof CardError)) throw e;
 				out.problems.push({ name: title, error: e });
 			}
 		}
-		if (roots.length) return;
-		const inside = entries.filter((e) => INSIDE.has(extOf(e.path)) && !baseName(e.path).startsWith('._'));
 		if (!inside.length) {
+			if (roots.length) return;
 			out.problems.push({ name: from, error: new CardError('no-system', 'no System folder') });
 			return;
 		}
@@ -704,6 +811,7 @@
 			out.problems.push({ name: from, error: new CardError('unsupported', 'too many nested archives') });
 			return;
 		}
+		const sidecars = new Map(entries.filter((e) => extOf(e.path) === 'cid').map((e) => [e.path.toLowerCase(), e.data]));
 		for (const e of inside.sort((a, b) => (a.path < b.path ? -1 : 1))) {
 			let cicm = null;
 			if (extOf(e.path) === 'aaruf') {
@@ -711,7 +819,10 @@
 				if (side) cicm = new TextDecoder().decode(await bytesOf(side.data));
 			}
 			const before = out.problems.length;
+			const index = out.games.length;
 			await readFile(out, e.data, baseName(e.path), opts, depth, cicm);
+			const cidFile = sidecars.get(e.path.toLowerCase() + '.cid');
+			if (cidFile && out.games.length === index + 1) out.games[index].cidFile = cidFile;
 			for (const p of out.problems.slice(before)) p.name += ' in ' + from;
 		}
 	}
@@ -724,7 +835,7 @@
 	async function read(source, name, opts) {
 		const out = { games: [], problems: [] };
 		await readFile(out, source, name, options(opts), 0, null);
-		return out;
+		return identifyCards(out, opts?.cid);
 	}
 
 	// The same for a dropped folder: entries [{ path, data, time }] with paths
@@ -733,7 +844,7 @@
 	async function readFolder(entries, dirs, name, opts) {
 		const out = { games: [], problems: [] };
 		await readEntries(out, entries, dirs, name, name, options(opts), 0);
-		return out;
+		return identifyCards(out, opts?.cid);
 	}
 
 	// ------------------------------------------------- several games on one card
@@ -804,6 +915,7 @@
 		const notes = [];
 		const own = new Map();          // game -> its files without the card root's
 		for (const g of games) {
+			if (g.needsOwnCard) throw clash(g.name + ' needs its own card ID');
 			if (g.opaque) throw clash(g.name + ' has an unreadable filesystem');
 			await analyse(g);
 			own.set(g, new Set([...g.files.keys()].filter((low) => low.includes('/'))));
@@ -1206,6 +1318,9 @@
 		const d = new Date(stamp), year = Math.min(Math.max(d.getFullYear(), 1997), 2012), serial = crc32(utf8(name));
 		return [0, 0, 0, ...utf8(pnm), 0x10, serial >>> 24, (serial >>> 16) & 255, (serial >>> 8) & 255, serial & 255, ((d.getMonth() + 1) << 4) | (year - 1997)];
 	}
+	function isGeneratedCid(cid) {
+		return !cid[0] && !cid[1] && !cid[2] && cid[9] === 0x10 && /^[A-Z0-9]+ *$/.test(ascii(cid, 3, 6));
+	}
 	// CSD: the SonicN retail card's, made writable (as an ordinary card of
 	// the time), with this capacity: (cSize + 1) x 2^(mult + 2) blocks
 	function madeCsd(mult, cSize) {
@@ -1251,10 +1366,13 @@
 				const q = Math.floor(blocks / 2 ** (mult + 2));
 				if (q > 4096 || q < 1) throw new CardError('too-big', 'image exceeds 1 GB');
 				csd = madeCsd(mult, q - 1);
-				notes.push('Generated CID and CSD registers for this raw image.');
+				notes.push(one.cardId ? 'Generated the CSD for this raw image.' : 'Generated CID and CSD registers for this raw image.');
 			}
+			// For an existing .mmc, leave every byte outside the CID untouched.
+			const trailer = d.trailer?.slice() || sidecar(d.cid || one.cardId || madeCid(name, one.newest), csd);
+			if (d.trailer && one.cardId) trailer.set(withCrc(one.cardId), 16);
 			return {
-				blob: new Blob([d.sectors, sidecar(d.cid || madeCid(name, one.newest), csd)]), save, name,
+				blob: new Blob([d.sectors, trailer]), save, name,
 				mb: Math.round(d.sectors.size / 1048576), files: one.files.size, content: one.size, free: null, kept: true, notes,
 			};
 		}
@@ -1262,12 +1380,56 @@
 		const stamp = files.reduce((t, f) => Math.max(t, f.time), 0) || NO_TIME;
 		const card = fatCard(files, dirs, stamp);
 		return {
-			blob: new Blob([...card.parts, sidecar(madeCid(name, stamp), madeCsd(card.mult, C_SIZE))]), save, name,
+			blob: new Blob([...card.parts, sidecar(one?.cardId || madeCid(name, stamp), madeCsd(card.mult, C_SIZE))]), save, name,
 			mb: card.mb, files: card.files, content: card.content, free: card.free, kept: false, notes,
 		};
 	}
 
-	const api = { read, readFolder, make, loadArc, readFat, CardError, slug, SIZES: SIZES.map((r) => r[0]), ARCHIVE_MAX };
+	// Try the whole shared card once. Only retry one at a time if there is
+	// a conflict, keeping the other games together in their original order.
+	async function makeCards(games, share) {
+		const cards = [], problems = [], names = new Set();
+		const shared = new Set(share ? games.filter((g) => !g.needsOwnCard) : []);
+		const add = (made, count) => {
+			const stem = made.save.slice(0, -4);
+			for (let i = 2; names.has(made.save); i++) made.save = stem + '-' + i + '.mmc';
+			names.add(made.save);
+			cards.push({ ...made, count });
+		};
+		if (shared.size > 1) {
+			try {
+				add(await make([...shared]), shared.size);
+			} catch (e) {
+				if (!(e instanceof CardError)) throw e;
+				shared.clear();
+				let combined;
+				for (const g of games) {
+					if (g.needsOwnCard) continue;
+					try {
+						combined = await make([...shared, g]);
+						shared.add(g);
+					} catch (reason) {
+						if (!(reason instanceof CardError)) throw reason;
+					}
+				}
+				if (combined) add(combined, shared.size);
+			}
+		} else shared.clear();
+		for (const g of games) {
+			if (shared.has(g)) continue;
+			try {
+				const made = await make([g]);
+				if (shared.size && !g.needsOwnCard) made.notes.push('Saved separately because it could not share this card.');
+				add(made, 1);
+			} catch (error) {
+				if (!(error instanceof CardError)) throw error;
+				problems.push({ name: g.name, error });
+			}
+		}
+		return { cards, problems };
+	}
+
+	const api = { read, readFolder, make, makeCards, loadArc, readFat, CardError, slug, SIZES: SIZES.map((r) => r[0]), ARCHIVE_MAX };
 	if (typeof module !== 'undefined' && module.exports) module.exports = api;
 	else root.NGageCard = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
