@@ -22,9 +22,7 @@ module ngage_adsp (
     output wire [ 6:0] codec_address,
     output wire [15:0] codec_word,
     input  wire        codec_response_valid,
-    input  wire        codec_response_error,
-    output wire        link_ready,
-    output wire [11:0] debug_status
+    input  wire        codec_response_error
 );
     localparam BOOT=4'd0, LINK=4'd1, READY=4'd2, ACK=4'd3,
         DIAG=4'd4, RESULT=4'd5, REPLY=4'd6, CONFIRM=4'd7;
@@ -45,12 +43,10 @@ module ngage_adsp (
         .reset         (local_reset),
         .reset_only    (reset_only),
         .request_valid (state == BOOT),
-        .request_ready (),
         .tx_valid      (bootstrap_valid),
         .tx_ready      (host_rx_ready),
         .tx_data       (bootstrap_data),
-        .complete_valid(bootstrap_done),
-        .complete_ready(1'b1)
+        .complete_valid(bootstrap_done)
     );
     wire diag_ready, diag_valid;
     wire [15:0] diag_result;
@@ -72,7 +68,6 @@ module ngage_adsp (
         .codec_response_error(codec_response_error),
         .response_valid      (diag_valid),
         .response_ready      (state == RESULT),
-        .response_unsupported(),
         .response_result     (diag_result)
     );
 
@@ -80,7 +75,6 @@ module ngage_adsp (
     // must never recreate the old masked-interrupt UART drain deadlock.
     assign host_tx_ready = 1'b1;
     assign host_rx_valid = enabled && !local_reset && (bootstrap_valid || state==ACK || state==REPLY);
-    assign link_ready = !local_reset && state >= READY;
 
     reg [1:0] rx_state;
     reg [7:0] rx_index, rx_last, rx_length, resource, control, rx_flags;
@@ -210,44 +204,6 @@ module ngage_adsp (
                     default: rx_state <= 0;
                 endcase
             end
-        end
-    end
-
-    // Passive DDR observations survive clock gating but clear on phone reset.
-    // No observer feeds protocol control or backpressures the guest.
-    reg diagnostic_seen, diagnostic_complete, diagnostic_ok, diagnostic_acked;
-    assign debug_status = {
-        diagnostic_acked,
-        diagnostic_ok,
-        diagnostic_complete,
-        diagnostic_seen,
-        enabled,
-        clock_ready,
-        link_ready,
-        active,
-        state
-    };
-    always @(posedge clk) begin
-        if (reset) begin
-            diagnostic_seen     <= 0;
-            diagnostic_complete <= 0;
-            diagnostic_ok       <= 0;
-            diagnostic_acked    <= 0;
-        end else if (!local_reset) begin
-            if (state == DIAG && diag_ready && test_id == 16'h42) begin
-                diagnostic_seen     <= 1;
-                diagnostic_complete <= 0;
-                diagnostic_ok       <= 0;
-                diagnostic_acked    <= 0;
-            end
-            if (state == RESULT && diag_valid && test_id == 16'h42) begin
-                diagnostic_complete <= 1;
-                diagnostic_ok       <= diag_result == 0;
-            end
-            if (frame_done && resource == 8'h7f && control == 8'h82 &&
-                rx_length == 2 && rx_sequence == device_sequence &&
-                state == CONFIRM && !rx_flags[7] && request_kind == DIAGNOSTIC && test_id == 16'h42)
-                diagnostic_acked <= 1;
         end
     end
 

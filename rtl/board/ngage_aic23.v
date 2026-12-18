@@ -11,21 +11,18 @@ module ngage_aic23 (
     input  wire [15:0] control_word,
     output wire        control_ready,
     output reg         response_valid,
-    output reg         response_error,
-    output reg         reset_seen
+    output reg         response_error
 );
     assign control_ready = !reset;
     always @(posedge clk) begin
         if (reset) begin
             response_valid <= 0;
             response_error <= 0;
-            reset_seen     <= 0;
         end else begin
             response_valid <= control_valid && control_ready;
             response_error <= 0;
             if (control_valid && control_ready) begin
                 response_error <= control_address != 7'h1a || control_word != 16'h1e00;
-                if (control_address == 7'h1a && control_word == 16'h1e00) reset_seen <= 1;
             end
         end
     end

@@ -10,18 +10,15 @@ module ngage_adsp_bootstrap_tx (
     input  wire       reset,
     input  tri0       reset_only,
     input  wire       request_valid,
-    output wire       request_ready,
     output wire       tx_valid,
     input  wire       tx_ready,
     output reg  [7:0] tx_data,
-    output wire       complete_valid,
-    input  wire       complete_ready
+    output wire       complete_valid
 );
     localparam IDLE = 2'd0, SEND = 2'd1, DONE = 2'd2;
     reg [1:0] state;
     reg [4:0] index;
 
-    assign request_ready  = !reset && state == IDLE;
     assign tx_valid       = !reset && state == SEND;
     assign complete_valid = !reset && state == DONE;
 
@@ -63,7 +60,7 @@ module ngage_adsp_bootstrap_tx (
                     if (index == 27) state <= DONE;
                     else index <= index + 1'b1;
                 end
-                DONE:    if (complete_ready) state <= IDLE;
+                DONE:    state <= IDLE;
                 default: state <= IDLE;
             endcase
         end

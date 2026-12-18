@@ -13,7 +13,6 @@ module upp_test_sim #(
     input  wire       rx_pop,
     output wire       rx_valid,
     output wire [7:0] rx_data,
-    output reg        overflow,
     output wire [6:0] available,
     output wire       tx_will_emit,
     output wire       busy
@@ -113,7 +112,6 @@ module upp_test_sim #(
             accepted_length <= {2'd0, count} < free_slots ? count : free_slots[4:0];
             emit_index      <= 0;
             emit_state      <= free_slots != 0 ? EMIT_WRITE : EMIT_PUBLISH;
-            if ({2'd0, count} > free_slots) overflow <= 1;
         end
     endtask
     function supported_ef;
@@ -257,7 +255,6 @@ module upp_test_sim #(
             header_count    <= 0;
             select_left     <= 0;
             terminal_left   <= 0;
-            overflow        <= 0;
             emit_state      <= EMIT_IDLE;
             response_kind   <= RESPONSE_PAIR;
             response_pair   <= 0;

@@ -42,7 +42,9 @@ module dbg_sti #(
 
 	always_ff @(posedge clk) begin
 		if (sti_we && !full) fifo[wp] <= {sti_be, sti_data};
-		head <= fifo[rp];
+		// On the first write to an empty FIFO, the RAM still reads the old
+		// word at rp. S_IDLE will consume the new word on the next clock.
+		head <= empty && sti_we ? {sti_be, sti_data} : fifo[rp];
 	end
 
 	// ---- the ring in DDR3: one lane write a byte ----
