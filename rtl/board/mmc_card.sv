@@ -75,9 +75,11 @@ module mmc_card #(
 	output logic        dat_oe,
 	input  logic        stop_queued,
 
+`ifdef NGAGE_DEBUG
 	// an image is mounted and its registers are loaded
 	output logic        present,
 	output logic        write_protected,
+`endif
 	// a transfer with the HPS is under way
 	output logic        active,
 
@@ -304,6 +306,9 @@ module mmc_card #(
 
 	assign sd_blk_cnt = h_blk_cnt;
 	assign sd_lba = h_lba;
+`ifndef NGAGE_DEBUG
+	logic present, write_protected;
+`endif
 	assign active = h_state != H_IDLE;
 	assign present = l_state == L_READY;
 	assign write_protected = ro | csd[13] | csd[12];

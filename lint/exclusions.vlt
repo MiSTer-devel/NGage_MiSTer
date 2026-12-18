@@ -8,13 +8,6 @@ lint_off -rule PROCASSINIT
 lint_off -rule VARHIDDEN
 lint_off -rule SIMILARNAME
 
-// arm925t exports the D-cache events for the overlay's next integration.
-// NGage.sv is owned by that parallel change; only this debug output is open.
-
-// lcd_panel: the bottom fixed area of VSCRDEF follows from the other two
-// (TFA + VSA + BFA = 208); it is kept so that the register is complete.
-lint_off -rule UNUSEDSIGNAL -file "rtl/board/lcd_panel.sv" -match "*Signal is not used: 'bfa'*"
-
 // nor_flash: the sector and bank helpers take whole addresses and use the
 // bits that select a sector or a bank.
 lint_off -rule UNUSEDSIGNAL -file "rtl/board/nor_flash.sv" -match "*Bits of function variable are not used*"

@@ -46,8 +46,10 @@ module flash_save #(
 	input  logic        detach,
 	input  logic        save_now,      // one clock on menu opening or manual save
 	output logic        loading = 1'b0,
+`ifdef NGAGE_DEBUG
 	output logic        saving_on,
 	output logic        unsaved,
+`endif
 	output logic        present,       // an image is mounted and in DDR3
 	output logic        active,
 	output logic [1:0]  note = 2'd0    // pulse: 1 mounted, 2 wrong size, 3 read-only
@@ -68,6 +70,9 @@ module flash_save #(
 	logic [8:0] beat;                 // copy beat in the 4 KiB buffer
 	logic [1:0] cph;                  // copy phase
 	wire [31:0] page_lba = 32'({full_image, page, 3'b000});
+`ifndef NGAGE_DEBUG
+	logic saving_on;
+`endif
 	wire dirty_mark = mark && saving_on;
 	wire [PAGE_BITS-1:0] mark_page = PAGE_BITS'(mark_blk >> 3);
 
@@ -136,7 +141,9 @@ module flash_save #(
 	// Control
 	// ------------------------------------------------------------------
 	assign saving_on = attached && !ro && !loading;
+`ifdef NGAGE_DEBUG
 	assign unsaved   = saving_on && pending;
+`endif
 	assign present   = attached && !loading;
 	assign active    = loading || (pending && st != S_IDLE);
 	assign bk_blk    = {page, beat[8:6]};

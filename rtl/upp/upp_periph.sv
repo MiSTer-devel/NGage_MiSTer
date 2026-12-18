@@ -127,7 +127,6 @@ module upp_periph #(
 	output logic [7:0]  lcd_d_o,
 	output logic        lcd_d_oe,
 	input  logic [7:0]  lcd_d_i,
-	output logic        lcd_active,      // the interface has driven the bus since reset
 	output logic        nem4_lcd_valid,
 	output logic        nem4_lcd_header,
 	output logic [31:0] nem4_lcd_data,
@@ -180,15 +179,16 @@ module upp_periph #(
 	input  logic [31:0] rtc_date,
 	input  logic        c_blank,       // HLE 0x0C1F0104 bit 0: CS1's C: area is erased
 
+`ifdef NGAGE_DEBUG
+	// writes to the STI trace window
+	output logic        sti_we,
+	output logic [3:0]  sti_be,
+	output logic [31:0] sti_data,
+`endif
+
 	// the audio device's output, signed, at 48 kHz
 	output logic [15:0] audio_l,
-	output logic [15:0] audio_r,
-
-	// writes to the STI trace window (debug)
-	output logic        sti_we,
-	output logic [20:0] sti_addr,
-	output logic [3:0]  sti_be,
-	output logic [31:0] sti_data
+	output logic [15:0] audio_r
 );
 
 	// ------------------------------------------------------------------
@@ -196,7 +196,7 @@ module upp_periph #(
 	// ------------------------------------------------------------------
 	wire        in_c1 = p_addr[27:20] == 8'hC1;
 	wire [7:0]  page  = p_addr[19:12];
-	wire [11:0] off   = {p_addr[11:2], 2'b00};
+	wire [11:0] off   = p_addr[11:0] & 12'hFFC;
 
 	wire pg20 = in_c1 && page == 8'h20;
 	wire pg21 = in_c1 && page == 8'h21;
@@ -452,12 +452,14 @@ module upp_periph #(
 		.m_ack(dma_ack && own_au),
 		.m_err(dma_err && own_au),
 		.m_dat_i(dma_dat_i),
-		.out_l(audio_l),
-		.out_r(audio_r),
+`ifdef NGAGE_DEBUG
 		.out_valid(),
 		.frame_we(),
 		.frame_l(),
-		.frame_r()
+		.frame_r(),
+`endif
+		.out_l(audio_l),
+		.out_r(audio_r)
 	);
 
 	// the shared master port: the owner keeps it while it has CYC up
@@ -512,7 +514,6 @@ module upp_periph #(
 		.rdata(d_lcd),
 		.busy(b_lcd),
 		.tx_ready(lcd_tx_ready),
-		.active(lcd_active),
 		.nem4_word_valid(nem4_lcd_valid),
 		.nem4_word_header(nem4_lcd_header),
 		.nem4_word_data(nem4_lcd_data),
@@ -665,7 +666,6 @@ module upp_periph #(
 		.rx_pop(sim_rx_pop),
 		.rx_valid(sim_rx_valid),
 		.rx_data(sim_rx_data),
-		.overflow(),
 		.available(sim_rx_available),
 		.tx_will_emit(sim_tx_will_emit),
 		.busy(simif_busy)
@@ -796,14 +796,15 @@ module upp_periph #(
 		end
 	end
 
+`ifdef NGAGE_DEBUG
 	// ------------------------------------------------------------------
 	// STI trace window
 	// ------------------------------------------------------------------
 	always_ff @(posedge clk) begin
 		sti_we   <= wr && h_sti;
-		sti_addr <= p_addr[20:0];
 		sti_be   <= p_be;
 		sti_data <= p_wdata;
 	end
+`endif
 
 endmodule

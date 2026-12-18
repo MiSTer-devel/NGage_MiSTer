@@ -108,7 +108,7 @@ module save_tb #(
 		.mdi_req(1'b0), .mdi_we(1'b0), .mdi_word(8'd0), .mdi_wdata(32'd0), .mdi_be(4'd0),
 		.mdi_ack(), .mdi_err(), .mdi_rdata(),
 		.p_sel(), .p_we(), .p_addr(), .p_wdata(), .p_be(), .p_rdata(32'd0), .p_wait(1'b0),
-		.flash_busy(), .unmapped(),
+		.unmapped(),
 		.ld_rd(1'b0), .ld_valid(), .ld_data(), .ld_we(ld_we), .ld_addr(ld_addr), .ld_din(ld_din), .ld_be(ld_be), .ld_busy(ld_busy),
 		.save_mark(c_mark), .save_mark_blk(c_mark_blk), .pmm_mark(pmm_mark), .pmm_mark_blk(pmm_mark_blk),
 		.save_rd(bk_req), .save_pmm(PMM), .save_blk(bk_blk),
