@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Cycle-exact miter of rtl/upp/upp_periph.sv, upp_simif.v and upp_euart.v against a git revision.
 
-The default revision, 6a72619, is the three files before the decodes behind `done` were held
-(a register a decode, loaded every clock; `done` and the strobes it gates read those). The
-reference is read from git, not written again, and renamed upp_periph_ref / upp_simif_ref /
-upp_euart_ref. A shadow module, bound into every upp_periph instance, runs it on the same
+By default compare against the imported sources at c229d11. The reference is read
+from git and renamed upp_periph_ref / upp_simif_ref / upp_euart_ref.
+A shadow module, bound into every upp_periph instance, runs it on the same
 inputs and stops the run at any difference, in every clock after the first reset edge, in
 
   - every output of upp_periph (p_rdata, with rd_q, from the storage's first full clear on:
     the block RAM starts with contents of its own in each instance);
   - done, wr, rd, cnt, rdy_q, rd_q, dma_hit_q, off_q, init_busy, clock_control;
+  - held decodes against live ones after the first clock of each access;
   - the strobes into the sub-blocks, found in the reference's instantiations (storage.we and
     every instance's wr, rd, write, commit, claim, ready, alarm_irq_clear).
 
@@ -39,7 +39,7 @@ checking that the miter catches a wrong edit; give each variant a build folder o
 import argparse, re, subprocess
 from pathlib import Path
 ap = argparse.ArgumentParser()
-ap.add_argument('--ref', default='6a72619')
+ap.add_argument('--ref', default='c229d11')
 ap.add_argument('--bench', choices=['periph', 'top'])
 ap.add_argument('--build')
 ap.add_argument('--dut')
@@ -65,6 +65,8 @@ def renamed(text, pairs):
 ref = renamed(show('upp_periph.sv'), [('module upp_periph #(', 'module upp_periph_ref #('),
                                       ('\tupp_simif simif (', '\tupp_simif_ref simif ('),
                                       ('\tupp_euart euart1 (', '\tupp_euart_ref euart1 (')])
+# The reference instantiates today's LCD and SIM. Drop their retired monitor pins.
+ref = ref.replace('\t\t.active(lcd_active),\n', '').replace('\t\t.overflow(),\n', '')
 (b / 'upp_periph_ref.sv').write_text(ref)
 (b / 'upp_simif_ref.v').write_text(renamed(show('upp_simif.v'), [('module upp_simif (', 'module upp_simif_ref (')]))
 (b / 'upp_euart_ref.v').write_text(renamed(show('upp_euart.v'), [('module upp_euart (', 'module upp_euart_ref (')]))
@@ -77,6 +79,7 @@ params = re.findall(r'^\s*parameter\s+int\s+(\w+)\s*=', head, re.M)
 ports = [(d, w.strip(), n) for d, w, n in re.findall(r'^\s*(input|output)\s+(?:logic|wire)\s*(\[[^\]]+\])?\s*(\w+)\s*,?', head, re.M)]
 assert len(params) == head.count('parameter') > 0 and len(ports) > 80 and ports[0][2] == 'clk', (len(params), len(ports))
 assert len(re.findall(r'^\s*(?:input|output)\b', head, re.M)) == len(ports), 'a port the pattern does not read'
+ports = [p for p in ports if p[2] not in ('lcd_active', 'sti_addr')]
 ins = [p for p in ports if p[0] == 'input']
 outs = [p for p in ports if p[0] == 'output']
 # the instances of the reference and, of their ports, the strobes
@@ -177,6 +180,7 @@ sv = ('// Made by sim/harness/periph_miter.py: upp_periph at ' + a.ref + ' besid
 """
       + ''.join(f'                if (gold.size_ok && {e}) begin if (p_we) n_{n}_w <= n_{n}_w + 1; else n_{n}_r <= n_{n}_r + 1; end\n' for n, e in sel)
       + '            end\n'
+      + bad('p_sel_d && p_sel && x_held !== live', 'x_held', 'live')
       + ''.join(bad(f'{n} !== g_{n}', n, f'g_{n}') for _, _, n in outs if n != 'p_rdata')
       + ''.join(bad(f'{n} !== gold.{n}', n, f'gold.{n}') for n, _ in own if n != 'rd_q')
       + bad('cleared && p_rdata !== g_p_rdata', 'p_rdata', 'g_p_rdata') + bad('cleared && rd_q !== gold.rd_q', 'rd_q', 'gold.rd_q')
@@ -342,7 +346,7 @@ endmodule
 ''')
 (b / 'tb.sv').write_text(tb)
 rtl = root / 'rtl'
-args = ['verilator', '--binary', '--timing', '--assert', '-Wno-fatal', '-Wno-lint', '-Wno-style', '-Wno-MULTIDRIVEN', '-O3',
+args = ['verilator', '-DNGAGE_DEBUG=1', '--binary', '--timing', '--assert', '-Wno-fatal', '-Wno-lint', '-Wno-style', '-Wno-MULTIDRIVEN', '-O3',
         '--x-assign', 'unique', '--x-initial', 'unique', '--top-module', 'periph_miter', '-j', '6', '--Mdir', str(b / 'obj'),
         '-y', str(rtl / 'upp'), '-y', str(rtl / 'mem'), '-y', str(rtl / 'board'), '+libext+.sv+.v',
         str(rtl / 'board/ngage_keys.sv'), str(b / 'tb.sv'), a.dut or str(rtl / 'upp/upp_periph.sv'),

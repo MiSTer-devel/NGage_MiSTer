@@ -119,15 +119,12 @@ input logic                              i_irq,                  // IRQ signal.
 // ---------------------------------------------------
 
 output logic     [31:0]                  o_instr_wb_adr, // Code address.
-output logic                             o_instr_wb_cyc, // Qualified fetch request.
 output logic                             o_instr_wb_stb, // Qualified fetch request.
-output logic                             o_instr_wb_we,  // Always 0.
 input logic [31:0]                       i_instr_wb_dat, // A 32-bit ZAP instruction.
 input logic [31:0]                       i_instr_data_early,
 input logic                              i_instr_hit,
 input logic                              i_instr_wb_ack, // Instruction available.
 input logic                              i_instr_wb_err, // Instruction abort fault.
-output logic [3:0]                       o_instr_wb_sel, // wishbone byte select.
 
 // Instruction wishbone nxt ports.
 output logic     [31:0]                  o_instr_wb_adr_nxt,
@@ -162,7 +159,6 @@ output logic      [7:0]                  o_pid,
 output logic                             o_dcache_inv,
 output logic                             o_icache_inv,
 output logic                             o_dcache_clean,
-output logic                             o_icache_clean,
 output logic                             o_dtlb_inv,
 output logic                             o_itlb_inv,
 output logic                             o_writebuffer_en,
@@ -171,7 +167,6 @@ output logic                             o_icache_en,
 input   logic                            i_dcache_inv_done,
 input   logic                            i_icache_inv_done,
 input   logic                            i_dcache_clean_done,
-input   logic                            i_icache_clean_done,
 input   logic                            i_icache_err2,
 input logic i_icache_fill_pending, i_icache_fill_done, i_icache_fill_fault,
 input   logic                            i_dcache_err2,
@@ -930,12 +925,11 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
         if(i_reset)fetch_prefix<=0;
         else fetch_prefix<=fetch_region==0 ? next_pid : fetch_region;
     assign o_instr_wb_adr={fetch_prefix,f_address[24:0]};
-    assign o_instr_wb_cyc=o_instr_wb_stb;
     // synthesis translate_off
     always @(posedge i_clk) if(!i_reset)
         assert (o_instr_wb_adr==fcse(f_address)) else $fatal(1,"F2 lost its FCSE prefix");
     // synthesis translate_on
-    assign o_instr_wb_we=0;assign o_instr_wb_sel=15;assign o_cpsr=cpsr[CPSR_MODE:0];
+    assign o_cpsr=cpsr[CPSR_MODE:0];
 
     assign w_serial=w_cls.serial;
     assign w_exception=w_cls.exc;
@@ -1517,7 +1511,6 @@ arm925t_cp15 #(
         .o_dcache_inv           (o_dcache_inv),
         .o_icache_inv           (o_icache_inv),
         .o_dcache_clean         (o_dcache_clean),
-        .o_icache_clean         (o_icache_clean),
         .o_dtlb_inv             (o_dtlb_inv),
         .o_itlb_inv             (o_itlb_inv),
         .o_writebuffer_en       (o_writebuffer_en),
@@ -1526,7 +1519,6 @@ arm925t_cp15 #(
         .i_dcache_inv_done      (i_dcache_inv_done),
         .i_icache_inv_done      (i_icache_inv_done),
         .i_dcache_clean_done    (i_dcache_clean_done),
-        .i_icache_clean_done    (i_icache_clean_done),
         .i_irq                  (i_irq),
         .i_fiq                  (i_fiq),
         .o_hivecs               (hivecs),

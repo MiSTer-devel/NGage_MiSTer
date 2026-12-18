@@ -74,8 +74,9 @@ module ngage_mem #(
 	input  logic [31:0]  p_rdata,
 	input  logic         p_wait,
 
-	output logic [2:0]   flash_busy,   // RY/BY# of the NOR dies (inverted)
+`ifdef NGAGE_DEBUG
 	output logic         unmapped,
+`endif
 
 	// the image loader's DDRAM side
 	input  logic         ld_we,
@@ -284,7 +285,9 @@ module ngage_mem #(
 		.sdr_wbe(sdr_wbe), .sdr_busy(sdr_busy), .sdr_ready(sdram_ready), .sdr_rvalid(sdr_rvalid), .sdr_rword(sdr_rword), .sdr_rsecond(sdr_rsecond), .sdr_rdrop(sdr_rdrop),
 		.sdr_rdata(sdr_rdata),
 		.p_sel(p_sel), .p_we(p_we), .p_addr(p_addr), .p_wdata(p_wdata), .p_be(p_be), .p_rdata(p_rdata), .p_wait(p_wait),
+`ifdef NGAGE_DEBUG
 		.unmapped(unmapped),
+`endif
 		.idle(b_idle)
 	);
 
@@ -322,7 +325,7 @@ module ngage_mem #(
 		.mem_lrvalid(m0_lrvalid),
 		.mem_lrbeat(m0_lrbeat),
 		.mem_lrdata(m0_lrdata),
-		.busy(flash_busy[0])
+		.busy()
 	);
 
 	nor_flash #(.AW(22), .DEVICE_ID(16'h22FA), .NEM4_C_DRIVE(1'b1), .CLK_HZ(CLK_HZ),
@@ -359,7 +362,7 @@ module ngage_mem #(
 		.mem_lrvalid(m1_lrvalid),
 		.mem_lrbeat(m1_lrbeat),
 		.mem_lrdata(m1_lrdata),
-		.busy(flash_busy[1])
+		.busy()
 	);
 	nor_flash #(.AW(22), .DEVICE_ID(16'h22FA), .CLK_HZ(CLK_HZ),
 		.PROGRAM_CLKS(FLASH_PROGRAM_CLKS), .SECTOR_ERASE_CLKS(FLASH_SECTOR_ERASE_CLKS),
@@ -395,7 +398,7 @@ module ngage_mem #(
 		.mem_lrvalid(m2_lrvalid),
 		.mem_lrbeat(m2_lrbeat),
 		.mem_lrdata(m2_lrdata),
-		.busy(flash_busy[2])
+		.busy()
 	);
 
 	ddram_flash ddram_flash (
