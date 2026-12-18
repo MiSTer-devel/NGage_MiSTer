@@ -127,7 +127,7 @@ module periph_tb #(
 		.mdi_req(mdi_req), .mdi_we(mdi_we), .mdi_word(mdi_word), .mdi_wdata(mdi_wdata),
 		.mdi_be(mdi_be), .mdi_ack(mdi_ack), .mdi_err(mdi_err), .mdi_rdata(mdi_rdata),
 		.p_sel(p_sel), .p_we(p_we), .p_addr(p_addr), .p_wdata(p_wdata), .p_be(p_be), .p_rdata(p_rdata), .p_wait(p_wait),
-		.flash_busy(), .unmapped(),
+		.unmapped(),
 		.ld_rd(1'b0), .ld_valid(), .ld_data(), .ld_we(1'b0), .ld_addr(29'd0), .ld_din(64'd0), .ld_be(8'd0), .ld_busy(),
 		.save_mark(), .save_mark_blk(), .pmm_mark(), .pmm_mark_blk(), .save_rd(1'b0), .save_pmm(1'b0), .save_blk(14'd0), .save_taken(), .save_valid(), .save_data(),
 		.ddram_busy(ddram_busy), .ddram_burstcnt(ddram_burstcnt), .ddram_addr(ddram_addr), .ddram_dout(ddram_dout),
@@ -210,7 +210,7 @@ module periph_tb #(
 		.mdi_be(mdi_be), .mdi_ack(mdi_ack), .mdi_err(mdi_err), .mdi_rdata(mdi_rdata),
 		.irq(irq), .fiq(fiq), .dbg_src0(dbg_src0),
 		.lcd_csx(lcd_csx), .lcd_dcx(lcd_dcx), .lcd_wrx(lcd_wrx), .lcd_rdx(lcd_rdx), .lcd_resx(lcd_resx),
-		.lcd_d_o(lcd_d_o), .lcd_d_oe(lcd_d_oe), .lcd_d_i(panel_d), .lcd_active(),
+		.lcd_d_o(lcd_d_o), .lcd_d_oe(lcd_d_oe), .lcd_d_i(panel_d),
 		.nem4_lcd_valid(nem4_lcd_valid), .nem4_lcd_header(nem4_lcd_header),
 		.nem4_lcd_data(nem4_lcd_data), .nem4_lcd_ready(nem4_lcd_ready),
 		.mmc_clk(mmc_clk), .mmc_cmd_o(mmc_cmd_o), .mmc_cmd_oe(mmc_cmd_oe), .mmc_cmd_i(mmc_cmd),
@@ -222,7 +222,7 @@ module periph_tb #(
 		.bt_busy(bt_busy), .bt_irq(bt_irq),
 		.rtc_valid(rtc_valid), .rtc_sec(rtc_sec), .rtc_min(rtc_min), .rtc_hour(rtc_hour), .rtc_days(rtc_days),
 		.rtc_date(rtc_date), .c_blank(1'b0), .audio_l(audio_l), .audio_r(audio_r),
-		.sti_we(sti_we), .sti_addr(), .sti_be(sti_be), .sti_data(sti_data)
+		.sti_we(sti_we), .sti_be(sti_be), .sti_data(sti_data)
 	);
 
 	logic        bt_rd, bt_wr, bt_busy, bt_irq;
@@ -236,7 +236,7 @@ module periph_tb #(
 		.busy(bt_busy), .irq(bt_irq)
 	);
 
-	lcd_panel #(.CLK_HZ(104_000_000)) panel (
+	lcd_panel panel (
 		.clk(clk),
 		.reset(reset),
 		.nem4(nem4),
@@ -244,8 +244,7 @@ module periph_tb #(
 		.nem4_word_data(nem4_lcd_data), .nem4_word_ready(nem4_lcd_ready),
 		.csx(lcd_csx), .dcx(lcd_dcx), .wrx(lcd_wrx), .rdx(lcd_rdx), .resx(lcd_resx),
 		.d_i(lcd_d_oe ? lcd_d_o : panel_d_oe ? panel_d : 8'hFF),
-		.d_o(panel_d), .d_oe(panel_d_oe), .te(),
-		.te_ext_sel(1'b0), .te_ext(1'b0),
+		.d_o(panel_d), .d_oe(panel_d_oe),
 		.scan_en(scan_en), .scan_x(scan_x), .scan_y(scan_y), .scan_rgb(scan_rgb),
 		.display_on()
 	);

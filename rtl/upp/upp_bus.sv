@@ -160,7 +160,9 @@ module upp_bus #(
 	input  logic [31:0]       p_rdata,
 	input  logic              p_wait,
 
+`ifdef NGAGE_DEBUG
 	output logic              unmapped,    // a pulse for each unmapped access
+`endif
 	output logic              idle         // between transactions (for an arbiter in front)
 );
 
@@ -508,7 +510,9 @@ module upp_bus #(
 	end
 
 	always_ff @(posedge clk) begin
+`ifdef NGAGE_DEBUG
 		unmapped <= 1'b0;
+`endif
 
 		// SDRAM: the request is taken at an edge where it is up and the
 		// controller is not busy; read words fill the line buffer
@@ -585,7 +589,9 @@ module upp_bus #(
 							dat_q    <= (tgt == T_EMPTY) ? EMPTY_DATA : UNMAPPED_DATA;
 							ack_q    <= !(UNMAPPED_ERR && tgt == T_UNMAPPED);
 							err_q    <= UNMAPPED_ERR && tgt == T_UNMAPPED;
+`ifdef NGAGE_DEBUG
 							unmapped <= tgt == T_UNMAPPED;
+`endif
 							state    <= S_ACK;
 						end
 						T_CS0, T_CS1, T_CS2: begin

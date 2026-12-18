@@ -70,7 +70,6 @@ module upp_lcdif #(
 	output logic        busy,
 
 	output logic        tx_ready,       // the queue can take a word (DMA pacing)
-	output logic        active,         // the bus has carried a byte since reset
 	output logic        nem4_word_valid,
 	output logic        nem4_word_header,
 	output logic [31:0] nem4_word_data,
@@ -190,7 +189,6 @@ module upp_lcdif #(
 						d_o    <= obuf[7:0];
 						dcx    <= odata;
 						wrx    <= 1'b0;
-						active <= 1'b1;
 						tmr    <= TW'(WR_LOW - 1);
 						st     <= S_WR_LO;
 					end
@@ -270,7 +268,6 @@ module upp_lcdif #(
 			left      <= 17'd0;
 			ocnt      <= 3'd0;
 			rd_have   <= 1'b0;
-			active    <= 1'b0;
 			wrx       <= 1'b1;
 			rdx       <= 1'b1;
 			dcx       <= 1'b1;

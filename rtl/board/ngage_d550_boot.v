@@ -41,9 +41,7 @@ module ngage_d550_boot (
         .codec_address       (codec_address),
         .codec_word          (codec_word),
         .codec_response_valid(codec_response_valid),
-        .codec_response_error(codec_response_error),
-        .link_ready          (),
-        .debug_status        ()
+        .codec_response_error(codec_response_error)
     );
 
     ngage_aic23 n501 (
@@ -54,7 +52,6 @@ module ngage_d550_boot (
         .control_address(codec_address),
         .control_word   (codec_word),
         .response_valid (codec_response_valid),
-        .response_error (codec_response_error),
-        .reset_seen     ()
+        .response_error (codec_response_error)
     );
 endmodule

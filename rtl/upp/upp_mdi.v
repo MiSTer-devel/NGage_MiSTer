@@ -96,8 +96,7 @@ module upp_mdi (
         .tx_valid   (rf_tx_valid),
         .tx_ready   (peer_tx_ready && !tx_pcm),
         .tx_data    (rf_tx_data),
-        .tx_last    (rf_tx_last),
-        .unsupported()
+        .tx_last    (rf_tx_last)
     );
 
     assign pcm_link_up = running && !reset && !mem_err;
