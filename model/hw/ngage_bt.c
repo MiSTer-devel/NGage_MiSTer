@@ -87,17 +87,12 @@ static void bt_irq_update(NGageBt *s)
     ngage_ctsi_set(1, (s->latch & s->enable) != 0);
 }
 
-/* A big-endian byte count followed by exactly the bytes on CBUS. A zero
- * count resets the radio. Its echo separates old events from the new
- * session, even if a reset hit part way through receiving a packet. */
 static void bt_send(NGageBt *s, unsigned n)
 {
     uint8_t frame[2 + BT_BUF_SIZE];
 
     stw_be_p(frame, n);
     memcpy(frame + 2, s->chip.tx, n);
-    /* Never block the CPU waiting for the network. A short write loses
-     * framing, so close the session rather than splicing the next packet. */
     if (qemu_chr_fe_backend_open(&s->link) &&
         qemu_chr_fe_write(&s->link, frame, n + 2) != (int)n + 2) {
         error_report("ngage: Bluetooth write failed");
@@ -153,7 +148,6 @@ static void bt_after(NGageBt *s)
     }
 }
 
-/* Like the board, wait for both the minimum delay and the radio reset. */
 static void bt_reset_done(void *opaque)
 {
     NGageBt *s = opaque;
@@ -169,8 +163,6 @@ static void bt_reset_done(void *opaque)
     }
 }
 
-/* Stop at each boundary. TCP can queue the next packet while btldd is
- * reading this one. Never overwrite a partially consumed CBUS packet. */
 static int bt_can_receive(void *opaque)
 {
     NGageBt *s = opaque;

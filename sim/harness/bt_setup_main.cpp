@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Main handshake and CBUS traffic on the same UART.
 #include "Vbt_setup_tb.h"
 #include "common.h"
 
@@ -70,8 +69,6 @@ struct Bench {
 		receive(0xf2);
 		CHECK(resets == 0 && failures == 3, "cancel before commit leaves the phone running");
 
-		// The pulse can end before CTS is asserted. A slow Main must get
-		// only one request, even past the old 250 ms retry interval.
 		t.cts_n = 1; tick(4);
 		t.host = 1; tick(); t.host = 0; tick(12 * bit);
 		CHECK(t.setup && t.txd && !t.rts_n, "hold request until CTS");

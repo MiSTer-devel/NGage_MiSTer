@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Shorten the phone reset to one clock. Exercise setup and the first
-// CBUS reset through the same UART pins at 16 clocks per bit.
 module bt_setup_tb (
 	input  logic clk, reset, host, guest, stop,
 	input  logic rxd, cts_n, dsr_n, controller_reset,

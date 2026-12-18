@@ -23,7 +23,7 @@ main=MiSTer_NGage
 
 Leave the UART mode off. Multiplayer needs no startup script, external
 bridge or Bluetooth adapter. If you tested the earlier installer, remove
-the line ending in `# NGage Bluetooth` from `/media/fat/linux/user-startup.sh`
+the line containing `ngage-bt start` from `/media/fat/linux/user-startup.sh`
 and reboot to stop the old watcher. You can then remove
 `games/NGage/ngage-bt` and `Scripts/NGage-Bluetooth-Install.sh`.
 

@@ -124,6 +124,8 @@ wire  [21:0] gamma_bus;
 (* maxfan = 24 *) reg nem4 /* verilator public_flat_rd */ = 1'b0;
 wire         bt_setup_on, bt_linked, bt_restart, bt_failed, bt_lost;
 reg          bt_bridge = 1'b0;
+wire         bt_active = bt_setup_on | bt_linked;
+wire         bt_can_start = !nem4 && !bt_bridge;
 wire         info_req;
 wire   [7:0] info;
 
@@ -178,8 +180,7 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .WIDE(1), .VDNUM(5)) hps_io
 	.forced_scandoubler(forced_scandoubler),
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({12'd0, bt_setup_on | bt_linked,
-	                  bt_setup_on | bt_linked | bt_bridge | nem4, images_in, crop_ok}),
+	.status_menumask({12'd0, bt_active, bt_active | !bt_can_start, images_in, crop_ok}),
 	.status_in(128'd0),
 	.status_set(1'b0),
 	.info_req(info_req),
@@ -269,15 +270,13 @@ wire flat_download = ioctl_download && (ioctl_index[5:0] == 6'd3 || ioctl_index[
 // The slow sources (the framework's reset, the OSD's reset bit and button,
 // a flash download and a save restore) are registered once; their OR fans out to
 // the whole memory side from hps_io in one clock.
-// Stretch a successful setup or disconnect like an OSD reset. Let the
-// memory controller and the shared UART settle before boot.
 reg [16:0] bt_reset_count = 0;
 always @(posedge clk_sys) begin
 	if (bt_restart) bt_reset_count <= '1;
-	else if (bt_reset_count != 0) bt_reset_count <= bt_reset_count - 1'd1;
+	else if (|bt_reset_count) bt_reset_count <= bt_reset_count - 1'd1;
 end
 reg  reset_slow = 1'b1;
-always @(posedge clk_sys) reset_slow <= sys_reset | (bt_reset_count != 0) | status[0] | buttons[1] | flat_download |
+always @(posedge clk_sys) reset_slow <= sys_reset | (|bt_reset_count) | status[0] | buttons[1] | flat_download |
 	fs_loading | pm_loading | img_mounted[0] | img_mounted[1];
 wire reset = reset_slow;
 
@@ -894,7 +893,6 @@ assign wb_sel   = cpu_be;
 assign wb_cti   = cpu_burst ? 3'b010 : 3'b111;
 assign wb_bte   = cpu_bte;
 
-// Report file and Bluetooth errors in the order of the CONF_STR messages.
 wire  [6:0] info_events = {bt_lost, bt_failed, flash_size_error,
                            pm_note == 2'd3, pm_note == 2'd2,
                            fs_note == 2'd3, fs_note == 2'd2};
@@ -1001,16 +999,14 @@ keypad_matrix keypad_matrix
 
 ///////////////////////   BLUETOOTH   ////////////////////////////
 
-// Only change controllers on a phone reset, never halfway through a link.
 always @(posedge clk_sys) if (mem_reset) bt_bridge <= bt_linked && !nem4;
 
 wire setup_tx_valid, bt_tx_ready, bt_rx_valid, bt_rx_error;
 wire [7:0] setup_tx_byte, bt_rx_byte;
-wire can_start = !nem4 && !bt_bridge;
 bt_setup bt_setup
 (
 	.clk(clk_sys), .reset(sys_reset || nem4),
-	.host(status[18] && can_start), .guest(status[19] && can_start),
+	.host(status[18] && bt_can_start), .guest(status[19] && bt_can_start),
 	.stop(status[20]), .dsr_n(UART_DSR),
 	.tx_valid(setup_tx_valid), .tx_byte(setup_tx_byte), .tx_ready(bt_tx_ready),
 	.rx_byte(bt_rx_byte), .rx_valid(bt_rx_valid), .rx_error(bt_rx_error),
@@ -1018,9 +1014,7 @@ bt_setup bt_setup
 	.failed(bt_failed), .lost(bt_lost)
 );
 
-// Active-low DTR is Linux's DSR. The bridge owns the port only
-// for setup and the ensuing game.
-assign UART_DTR = !(bt_setup_on || bt_linked);
+assign UART_DTR = !bt_active;
 bt_module bt_module
 (
 	.clk(clk_sys),
@@ -1046,8 +1040,8 @@ bt_module bt_module
 wire       panel_d_oe;
 wire [7:0] lcd_d = upp_lcd_d_oe ? upp_lcd_d : panel_d_oe ? panel_d : 8'hFF;
 
-wire  [7:0] scan_x, scan_y;
 wire        scan_en;
+wire  [7:0] scan_x, scan_y;
 wire [15:0] scan_rgb;
 wire [15:0] panel_rgb;
 wire        lcd_on;

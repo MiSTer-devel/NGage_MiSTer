@@ -485,8 +485,6 @@ int main(int argc, char **argv) {
 	}
 	CHECK(b.infos.empty(), "a message on a start that went well");
 
-	// Main pulses an action only after it has the UART. Check the actual
-	// status bits, active-low modem lines and phone reset at 104 MHz.
 	auto bt_action = [&](int bit) {
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << bit;
 		b.ticks(4);
