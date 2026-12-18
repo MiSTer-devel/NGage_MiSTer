@@ -69,7 +69,7 @@ rtl/mister/flash_save.sv
 rtl/mister/pmm_date.sv
 rtl/mister/rtc_wall.sv
 rtl/mister/dbg_trace.sv
-rtl/mister/dbg_sti.sv
+rtl/mister/dbg_runtime.sv
 rtl/mister/dbg_counters.sv
 rtl/cpu/arm925t_gen.v
 NGage.sv

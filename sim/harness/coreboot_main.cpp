@@ -764,7 +764,7 @@ struct Bench {
 		t->DDRAM_DOUT_READY = dm.dout_ready;
 		t->SDRAM_DQ = chip.sample(clocks + 1);
 		t->eval();
-		if (clocks > 16)
+		if (clocks >= 8) // service the runtime header read as soon as reset is released
 			dm.step(t->DDRAM_RD, t->DDRAM_WE, t->DDRAM_ADDR, t->DDRAM_BURSTCNT, t->DDRAM_DIN, t->DDRAM_BE);
 		cpu_before_edge();
 		t->CLK_50M = 1; t->eval();
