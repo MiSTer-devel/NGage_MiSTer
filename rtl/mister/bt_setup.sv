@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Temporary setup screen between the OSD action and the QD reset.
-// Linux draws 16 rows of 8 scanlines. Only changed rows cross the UART.
-// A row is a command byte (80..8f) then 8 x 32 bytes, MSB first.
 module bt_setup #(
 	parameter int CLK_HZ = 104_000_000
 ) (
@@ -32,7 +29,6 @@ module bt_setup #(
 		.clk(clk), .we(setup && drawing && rx_valid), .waddr(addr), .wdata(rx_byte),
 		.raddr({line[6:0], x[7:3]}), .rdata(bits)
 	);
-	// video_out presents the next coordinate a pixel period in advance.
 	logic [2:0] col;
 	logic inside_row, accent;
 	always_ff @(posedge clk) begin
@@ -42,9 +38,6 @@ module bt_setup #(
 		rgb <= inside_row && bits[col] ? (accent ? 16'h573F : 16'hFFFF) : 16'h08C4;
 	end
 
-	// Requests repeat until Linux draws the first screen. Silence before
-	// that screen means the optional bridge is missing. The UI sends a
-	// heartbeat while the user edits the address or waits for the network.
 	localparam int PERIOD = CLK_HZ/4;
 	localparam int CW = $clog2(PERIOD);
 	logic [CW-1:0] divider;
@@ -67,7 +60,6 @@ module bt_setup #(
 		lost <= 0;
 		if (tx_ready) tx_valid <= 0;
 		if (setup) begin
-			divider <= divider - 1'd1;
 			if (divider == 0) begin
 				divider <= CW'(PERIOD-1);
 				idle <= idle + 1'd1;
@@ -75,9 +67,7 @@ module bt_setup #(
 					tx_byte <= joining ? 8'hF9 : 8'hF8;
 					tx_valid <= 1;
 				end
-			end
-			// PS/2 make codes, with bit 7 for extended keys. D0..D9
-			// represent the d-pad and the first six gamepad buttons.
+			end else divider <= divider - 1'd1;
 			if (visible && !osd_open) begin
 				for (int i = 0; i < 10; i++) if (press[i]) begin
 					tx_valid <= 1;
@@ -108,7 +98,7 @@ module bt_setup #(
 						visible <= 0;
 						setup <= 0;
 					end
-					default: ; // F4 keeps the prompt alive
+					default: ;
 				endcase
 			end
 			if (rx_error || timeout) begin
@@ -126,7 +116,6 @@ module bt_setup #(
 				idle <= 0;
 			end
 		end
-		// A guest losing its socket must not reset a live game.
 		carrier <= linked && !dsr_sync[1];
 		if (linked && carrier && dsr_sync[1]) lost <= 1;
 		if (stop && !stop_q) begin

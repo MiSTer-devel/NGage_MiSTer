@@ -32,7 +32,7 @@ launch a worker from the same binary. Leave `/dev/ttyS1` free. The
 watcher leaves the UART closed and has no listening socket.
 
 To disable automatic startup, remove or rename `ngage-bt`. For a full
-uninstall, also remove the line ending in `# NGage Bluetooth` from
+uninstall, also remove the line containing `ngage-bt start` from
 `user-startup.sh`. The core still works offline. If the setup screen
 gets no reply for four seconds it reports a missing bridge and leaves
 the phone running.

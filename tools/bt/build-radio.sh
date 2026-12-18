@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Standalone physical controller bridge. Only the BlueZ headers are needed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${OUT:-$root/build/bt/radio}
@@ -19,7 +18,6 @@ flags=()
 if [[ "$inc" != /usr/include ]]; then
     flags+=(-isystem "$inc")
 elif [[ -z ${CC:-} ]]; then
-    # Avoid mixing host libc headers with Zig's target libc.
     mkdir -p "$out/include"
     ln -sfn "$inc/bluetooth" "$out/include/bluetooth"
     flags+=(-isystem "$out/include")
