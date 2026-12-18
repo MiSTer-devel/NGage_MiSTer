@@ -76,8 +76,8 @@ set_global_assignment -name SEED 98
 # Disable ALSA audio output to save some resources
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 
-# Debug overlay, event counters, CPU and STI trace buffers, and bench outputs.
-# See tools/mister_dbg.py and tools/mister_trace.py.
+# Debug overlay, CPU trace, runtime snapshots, STI log and bench outputs.
+# See docs/BUILDING.md for capture commands.
 #set_global_assignment -name VERILOG_MACRO "NGAGE_DEBUG=1"
 
 
