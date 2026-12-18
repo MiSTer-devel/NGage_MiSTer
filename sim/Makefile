@@ -13,7 +13,8 @@ SEED      ?= 1
 
 # Benches check behaviour, `make lint` checks style: warnings are not fatal
 # here. X values start random, so nothing may rely on power-up contents.
-VFLAGS := -DNGAGE_DEBUG=1 --cc --exe --build -j 4 -O3 --x-assign unique --x-initial unique \
+BOARD_DEBUG ?= -DNGAGE_DEBUG=1
+VFLAGS := $(BOARD_DEBUG) --cc --exe --build -j 4 -O3 --x-assign unique --x-initial unique \
           -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
           -CFLAGS "-O2 -std=c++17 -I$(ROOT)/sim/harness"
 # Whole-core compile options (Verilator defines or parameters).
@@ -23,7 +24,7 @@ VEXTRA ?=
 VBIND ?=
 RUNFLAGS := +verilator+seed+$(SEED) +verilator+rand+reset+2
 
-BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
+BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace runtime upp intc timers periph save pmm-save pmm-date top
 
 .PHONY: test $(BENCHES) coreboot flashcopy hps-read-test mdi-miter periph-miter flash-slots clean
 
@@ -244,12 +245,24 @@ TOP_RTL := $(ROOT)/sim/stubs/hps_io.sv $(ROOT)/sim/stubs/pll.sv $(ROOT)/sim/stub
 
 $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp $(ROOT)/sim/harness/common.h \
                    $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
-	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) --timescale 1ns/1ps --pins-inout-enables \
+	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) $(if $(BOARD_DEBUG),-CFLAGS "$(BOARD_DEBUG)") --timescale 1ns/1ps --pins-inout-enables \
 		--top-module emu --Mdir $(BUILD)/top -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
 		$(TOP_RTL) $(VBIND) $(ROOT)/sim/harness/top_main.cpp
 top: $(BUILD)/top/Vemu | $(OUT)
 	cd $(ROOT) && $< $(RUNFLAGS) --out $(OUT)
 	cd $(ROOT) && sim/harness/hps_read_test.sh $(BUILD)/top
+
+# The runtime recorder and its host decoder. Shorten the snapshot period
+# to 1,000 clocks so the bench exercises both slots and history wrap.
+$(BUILD)/runtime/Vdbg_runtime: $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/mister/dbg_runtime.sv $(ROOT)/sim/harness/runtime_main.cpp
+	mkdir -p $(BUILD)/runtime && $(VERILATOR) $(VFLAGS) --top-module dbg_runtime --Mdir $(BUILD)/runtime -GCLOCK_HZ=4000 $^
+runtime: $(BUILD)/runtime/Vdbg_runtime
+	cd $(BUILD)/runtime && $< $(RUNFLAGS) && python3 $(ROOT)/sim/harness/runtime_test.py
+
+# The normal board build already includes the whole debugger.
+.PHONY: top-debugger
+top-debugger: $(BUILD)/top/Vemu
+	cd $(ROOT) && $< $(RUNFLAGS) --firmware-only
 
 # The firmware on the whole core (sim/harness/coreboot_main.cpp): not in
 # `make test`, it needs the flash images (tools/mkimage.py; firmware, never
