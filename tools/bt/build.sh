@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build the optional MiSTer UART service with the BlueZ Classic controller.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${OUT:-$root/build/bt/native}
@@ -23,7 +22,6 @@ if [[ -n ${SYSROOT:-} ]]; then flags+=("--sysroot=$SYSROOT"); fi
 if [[ -n ${SANITIZE:-} ]]; then
     flags+=(-O2 -g "-fsanitize=address,undefined" -fno-omit-frame-pointer)
 else
-    # Let the compiler specialize btdev_create for a Classic-only controller.
     flags+=(-Os -flto)
     link+=(-s)
 fi
@@ -34,7 +32,6 @@ for source in emulator/btdev.c src/shared/{util,queue,crypto,ecc}.c lib/bluetoot
         -DHAVE_GETRANDOM -DHAVE_SYS_RANDOM_H -c "$src/$source" -o "$object"
     objects+=("$object")
 done
-# C++ puts the opaque struct tag and the C pointer typedef in the same namespace.
 sed 's/struct btdev_callback /struct btdev_callback_data /' "$src/emulator/btdev.h" >btdev-cxx.h
 "${cross}g++" "${flags[@]}" -I. -std=c++20 -Wall -Wextra -Wno-psabi \
     -c "$root/tools/bt/ngage-bt.cpp" -o bridge.o

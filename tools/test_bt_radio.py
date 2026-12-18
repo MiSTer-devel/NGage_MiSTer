@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Run against the Linux --test build only. No Bluetooth hardware is used."""
 
 import os
 import select
@@ -97,7 +96,7 @@ class RadioTest(unittest.TestCase):
     def init(self):
         cmd = bytes.fromhex("01 03 0c 00")
         self.assertEqual(self.radio.recv(1024), cmd)
-        self.radio.send(bytes.fromhex("04 01 01 00"))  # stale event during reset
+        self.radio.send(bytes.fromhex("04 01 01 00"))
         self.radio.send(complete(cmd))
         self.hci(bytes.fromhex("01 24 0c 03 04 02 40"))
 
@@ -115,7 +114,7 @@ class RadioTest(unittest.TestCase):
 
     def test_legacy_profile_and_core_change(self):
         self.uart()
-        self.radio.send(bytes.fromhex("04 01 01 00"))  # before the first QD reset
+        self.radio.send(bytes.fromhex("04 01 01 00"))
         os.write(self.master, RESET)
         self.init()
         self.expect(RESET)

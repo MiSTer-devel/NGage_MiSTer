@@ -35,8 +35,8 @@ chmod +x /tmp/uartmode-ngage
 mount -o bind /tmp/uartmode-ngage /sbin/uartmode
 ```
 
-If you used the earlier installer, remove its line ending in
-`# NGage Bluetooth` from `/media/fat/linux/user-startup.sh` and reboot
+If you used the earlier installer, remove its line containing
+`ngage-bt start` from `/media/fat/linux/user-startup.sh` and reboot
 **before** the temporary mount. This version needs no boot hook.
 
 Load N-Gage, open **System → UART mode → Connection**, select **NGage BT**

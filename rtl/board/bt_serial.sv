@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//
-// QD CBUS packets over MiSTer's HPS UART, 230400 8N1, active-low RTS/CTS.
-// The length on the wire is big endian. Zero resets the controller, and
-// the bridge echoes it after the last packet from the previous session.
-// Keep the UART running across a CBUS reset so neither end loses framing.
 module bt_serial #(
 	parameter int CLK_HZ = 104_000_000,
 	parameter int BAUD = 230400
@@ -28,8 +23,6 @@ module bt_serial #(
 	output logic [9:0]  length,
 	output logic        arrived
 );
-	// The driver waits for the commit acknowledgement before reusing
-	// the buffer. Defer it until the UART has taken the last byte.
 	logic [9:0] tx_len, pos;
 	logic       sending, restart_pending;
 	logic [15:0] tx_word;
@@ -84,8 +77,6 @@ module bt_serial #(
 	);
 	assign rts_n = reset || fault || room < 10'd256;
 
-	// Assemble one whole packet before signalling the phone. The next
-	// packet waits in the FIFO until the last CBUS word has been read.
 	logic [9:0] count, left;
 	logic [7:0] high_byte;
 	logic [8:0] index;
@@ -112,8 +103,6 @@ module bt_serial #(
 			length <= 0;
 		end
 		if (restart) syncing <= 1'b1;
-		// A byte lost to overrun or bad framing would shift all subsequent
-		// lengths. Stop accepting packets until a clean transport reset.
 		if (rx_error || (rx_valid && full)) fault <= 1'b1;
 		if (take) begin
 			count <= count + 1'd1;

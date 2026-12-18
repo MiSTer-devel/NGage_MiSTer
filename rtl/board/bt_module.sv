@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // The N-Gage QD's Bluetooth module as its driver sees it: CBUS device 5, a
-// Bluetooth 1.1 controller with an optional serial link. The reference is
+// Bluetooth 1.1 controller with nobody in range. The reference is
 // model/hw/ngage_bt_chip.h, which keeps the same state register for
 // register (sim/harness/bt_main.cpp compares the two access by access);
 // docs/BLUETOOTH.md has the evidence, read out of btldd.ldd and hci.dll.
@@ -19,7 +19,7 @@
 //   0x0A  write 0x8000: answer through 0x08 with the buffer size, 520
 // The interrupt line pulses for a clock when a status bit is set.
 //
-// Offline, nothing is buffered. Of the phone's packet the module keeps what a
+// Nothing is buffered. Of the phone's packet the module keeps what a
 // command is decoded from (its type byte, opcode, parameter length and the
 // first four parameter bytes) and, for Change_Local_Name, the words as
 // they come, in a small RAM. Its own packet is made a word at a time from
@@ -36,7 +36,7 @@ module bt_module #(
 ) (
 	input  logic        clk,
 	input  logic        reset,        // the phone's power-on reset
-	input  logic        bridge,       // held constant until the next power-on
+	input  logic        bridge,
 	input  logic        uart_rxd,
 	input  logic        uart_cts_n,
 	output logic        uart_txd,
@@ -146,7 +146,7 @@ module bt_module #(
 
 	// the phone's packet
 	logic [9:0]  tx_cnt;                // bytes written since room was asked for
-	logic        offline_cmd;           // a command for the built-in controller
+	logic        offline_cmd;
 	logic [15:0] op;                    // bytes 2, 3
 	logic [7:0]  plen;                  // byte 4
 	logic [31:0] hold;                  // bytes 5-8, first lowest
@@ -345,8 +345,6 @@ module bt_module #(
 	                          par_set[rep_idx], par_q, name_len, name_q[15:8]);
 
 	// ------------------------------------------------------------------
-	// External controller. Keep the CBUS registers, interrupt and reset
-	// timing here. Only one of the two controllers may answer a command.
 	// ------------------------------------------------------------------
 	wire w_reset = wr && rn == R_STATUS && wdata[0];
 	wire send_packet = bridge && w_done && c_filled && wdata[13:0] >= 14'd5 &&
@@ -403,7 +401,6 @@ module bt_module #(
 		// RAM's address is rep_idx all along)
 		case (fst)
 			3'd1: begin
-				// CBUS waits for the word, so prepare its end flag here too.
 				last_word <= rx_idx + 9'd2 >= rx_len;
 				name_ra   <= na;
 				fst       <= 3'd2;
@@ -440,7 +437,6 @@ module bt_module #(
 			if (w_data) begin
 				tx_cnt <= tx_cnt + 10'd2;
 				case (tx_w)
-					// The controller selection is fixed from reset through commit.
 					9'd0: offline_cmd <= !bridge && wdata[15:8] == 8'h01;
 					9'd1: op     <= {wdata[7:0], wdata[15:8]};
 					9'd2: begin plen <= wdata[15:8]; hold[7:0] <= wdata[7:0]; end
