@@ -49,7 +49,9 @@ module pmm_date #(
 	input  logic        nem4,           // selects the sector geometry at start
 	input  logic [31:0] date,           // year << 16 | month << 8 | day, 2000-2099 (rtc_wall)
 	output logic        busy,
+`ifdef NGAGE_DEBUG
 	output logic [3:0]  patched,        // records written in the last walk
+`endif
 
 	output logic        ld_rd = 1'b0,
 	output logic        ld_we = 1'b0,
@@ -134,7 +136,9 @@ module pmm_date #(
 			S_IDLE: if (start) begin
 				date_q  <= date;
 				nem4_q  <= nem4;
+`ifdef NGAGE_DEBUG
 				patched <= '0;
+`endif
 				st      <= S_DAY;
 			end
 
@@ -217,7 +221,9 @@ module pmm_date #(
 				ld_we <= 1'b0;
 				have  <= 1'b0;
 				if (idx == 4'd7) begin
+`ifdef NGAGE_DEBUG
 					patched <= patched + 4'd1;
+`endif
 					idx     <= '0;
 					st      <= S_FETCH;
 					if (goes_on) p <= r_next[13:0];

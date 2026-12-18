@@ -17,8 +17,7 @@ module upp_mdi_peer #(
     output wire       tx_valid,
     input  wire       tx_ready,
     output reg  [7:0] tx_data,
-    output wire       tx_last,
-    output reg        unsupported
+    output wire       tx_last
 );
     reg [7:0] header   [0:10];
     reg [4:0] received;
@@ -55,9 +54,7 @@ module upp_mdi_peer #(
             active      <= 0;
             rf_reply    <= 0;
             sent        <= 0;
-            unsupported <= 0;
         end else begin
-            unsupported <= 0;
             if (rx_valid && rx_ready) begin
                 if (received < 11) header[received[3:0]] <= rx_data;
                 if (rx_last) begin
@@ -72,7 +69,7 @@ module upp_mdi_peer #(
                         active   <= 1;
                         rf_reply <= header[8] == 8'h20;
                         sent     <= 0;
-                    end else unsupported <= 1;
+                    end
                 end else if (received != 31) received <= received + 1'b1;
             end
             if (tx_valid && tx_ready) begin

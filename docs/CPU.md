@@ -81,7 +81,8 @@ coherency.
 
 - The D-cache uses VA[13:4] and stores the physical address for writeback.
   The I-cache XORs VA[17:14] into the low four index bits to spread out
-  code spaced 16 KiB apart.
+  code spaced 16 KiB apart. The I-cache only issues reads. CP15 can
+  invalidate it, and only the D-cache needs dirty lines and writeback.
 - CP15 reports the phone's 16 KiB instruction and 8 KiB data caches.
   One firmware index selects all four D-cache sets sharing VA[11:4].
   TI configuration bit C selects whether bit 31 names one way or the
