@@ -27,7 +27,9 @@
 // clk_sys is 104 MHz, 4 x 26 MHz, the phone's reference: the MCU, flash,
 // timer and MMC clocks divide from it exactly.
 
-module emu (
+module emu #(
+	parameter int RTC_WAIT_CLKS = 312_000_000  // three seconds at 104 MHz
+) (
 	`include "sys/emu_ports.vh"
 );
 
@@ -714,7 +716,6 @@ dbg_sti dbg_sti
 // Out of reset once the board and both raw flash chips are ready.
 // The start also waits for MiSTer's clock, up to RTC_WAIT_CLKS.
 // Main sends it once, after the launcher's files.
-localparam int RTC_WAIT_CLKS = 312_000_000;
 wire        images_in /* verilator public_flat_rd */ = (&dl_loaded) && profile_match;
 reg         images_ready = 0;
 always @(posedge clk_sys) images_ready <= images_in;
