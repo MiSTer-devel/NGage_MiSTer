@@ -25,15 +25,16 @@ module upp_pcm #(
     input  wire        m_err,
     input  wire [31:0] m_dat_i,
 
+`ifdef NGAGE_DEBUG
+    // Observe the input frames and output sample timing.
+    output reg         out_valid,
+    output wire        frame_we,
+    output wire [15:0] frame_l,
+    output wire [15:0] frame_r,
+`endif
     // the output, signed, at OUT_HZ
     output reg [15:0] out_l,
-    output reg [15:0] out_r,
-    output reg        out_valid,
-
-    // for the bench: each frame as its samples arrive
-    output reg         frame_we,
-    output wire [15:0] frame_l,
-    output wire [15:0] frame_r
+    output reg [15:0] out_r
 );
 
     function integer clog2;
@@ -205,6 +206,7 @@ module upp_pcm #(
     reg w_st, w_hi, drop;
     reg [29:0] w_nxt;  // the word after the first
     reg [15:0] r_l, r_r;
+    reg frame_ready;
 
     assign m_stb   = m_cyc;
     assign m_we    = 1'b0;
@@ -217,11 +219,8 @@ module upp_pcm #(
     // the last read of a frame ends
     wire        fin = bus_end && ((fst == F_L && !(w_st && w_hi)) || fst == F_R);
 
-    assign frame_l = r_l;
-    assign frame_r = r_r;
-
     always @(posedge clk) begin
-        frame_we <= 1'b0;
+        frame_ready <= 1'b0;
         case (fst)
             F_IDLE:
             if (f_take) begin
@@ -233,7 +232,7 @@ module upp_pcm #(
                     m_adr <= {rq_adr[31:2], 2'b00};
                     fst   <= F_L;
                 end else begin
-                    frame_we <= 1'b1;
+                    frame_ready <= 1'b1;
                     r_l      <= 16'd0;
                     r_r      <= 16'd0;
                 end
@@ -247,7 +246,7 @@ module upp_pcm #(
                 end else begin
                     m_cyc    <= 1'b0;
                     fst      <= F_IDLE;
-                    frame_we <= !drop && !start && enabled;
+                    frame_ready <= !drop && !start && enabled;
                     r_r      <= w_st ? hi : (w_hi ? hi : lo);
                 end
             end
@@ -255,7 +254,7 @@ module upp_pcm #(
             if (bus_end) begin
                 m_cyc    <= 1'b0;
                 fst      <= F_IDLE;
-                frame_we <= !drop && !start && enabled;
+                frame_ready <= !drop && !start && enabled;
                 r_r      <= lo;
             end
             default: fst <= F_IDLE;
@@ -267,7 +266,7 @@ module upp_pcm #(
             fst      <= F_IDLE;
             m_cyc    <= 1'b0;
             drop     <= 1'b0;
-            frame_we <= 1'b0;
+            frame_ready <= 1'b0;
         end
     end
 
@@ -300,17 +299,16 @@ module upp_pcm #(
         oacc      <= otick ? osum - OUTPUT_CLOCK : osum;
         ot1       <= otick;
         ot2       <= ot1;
-        out_valid <= ot2;
 
-        if (frame_we) begin
-            fr_l <= frame_l;
-            fr_r <= frame_r;
+        if (frame_ready) begin
+            fr_l <= r_l;
+            fr_r <= r_r;
         end
         if (tick) begin
             o0_l <= o1_l;
             o0_r <= o1_r;
-            o1_l <= frame_we ? frame_l : fr_l;
-            o1_r <= frame_we ? frame_r : fr_r;
+            o1_l <= frame_ready ? r_l : fr_l;
+            o1_r <= frame_ready ? r_r : fr_r;
         end
         // a run starts from silence: the frames at the RUN write, and a frame
         // that comes in just after it (from the run before)
@@ -356,8 +354,14 @@ module upp_pcm #(
             o1_r      <= 16'd0;
             out_l     <= 16'd0;
             out_r     <= 16'd0;
-            out_valid <= 1'b0;
         end
     end
+
+`ifdef NGAGE_DEBUG
+    assign frame_we = frame_ready;
+    assign frame_l = r_l;
+    assign frame_r = r_r;
+    always @(posedge clk) out_valid <= !reset && enabled && ot2;
+`endif
 
 endmodule

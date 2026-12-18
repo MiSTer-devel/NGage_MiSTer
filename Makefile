@@ -31,6 +31,10 @@ lint:
 		echo "lint $$t"; \
 		$(VERILATOR) --lint-only -Wall --top-module $$t -f lint/rtl.f || exit 1; \
 	done
+	@echo "lint emu (debug)"
+	@$(VERILATOR) --lint-only -Wall -DNGAGE_DEBUG=1 --top-module emu -f lint/rtl.f
+	@echo "lint emu (DDR runtime debugger)"
+	@$(VERILATOR) --lint-only -Wall -DNGAGE_DDR_DEBUGGER=1 --top-module emu -f lint/rtl.f
 	@echo "lint arm925t (sources)"
 	@$(VERILATOR) --lint-only -Wall --top-module arm925t -Irtl/cpu lint/exclusions.vlt \
 		sim/stubs/altsyncram.sv sim/stubs/altdpram.sv $(CPU_LINT_SRCS)

@@ -10,21 +10,10 @@
 //  * mounting either file copies only C: into DDR3 at 0x32400000 in 4 KB
 //    requests while the memory system is held, byte for byte, and the CPU
 //    reads it through the flash;
-//  * nothing is written back while nothing changes;
-//  * word programs (two in one block) and a parameter-sector erase in the C:
-//    area: once the quiet time has passed, exactly the blocks they touched are
-//    written back, each once, and the file equals the chip;
-//  * a block written again while its write-back is on its way to the file is
-//    written back a second time, with the new data;
-//  * a program committed just as the last queued write completes also reaches the file;
-//  * filling the PMM queue and changing a block as the bitmap scan finishes
-//    saves the new contents, including on the next cold boot;
-//  * "Save C: now" writes back at once and reports it; with nothing to save it
-//    reports at once;
-//  * a stream of changes is written back at the latest MAX_CLKS after the
-//    first;
-//  * blocks reach the file in the order they were first changed, not by
-//    address;
+//  * writes stay in DDR3 until an OSD opening or a manual save, then each
+//    changed 4 KiB page reaches the file once in first-change order;
+//  * writes during the DDR3 reads, during a delayed HPS transfer, and at
+//    completion are saved too, even when the page queue overflows;
 //  * unsaved changes survive a core reset;
 //  * after a detach (an ioctl load of CS1) nothing is written back;
 //  * a read-only mount loads but never writes back (note 3).
@@ -44,8 +33,8 @@ namespace {
 constexpr uint32_t CS1_BYTES = 8u << 20;
 constexpr uint32_t CS1_DDR = 0x32000000u;
 constexpr uint32_t PMM_DDR = 0x33200000u;
-constexpr int QUIET = 80000, MAXC = 300000;     // save_tb's QUIET_CLKS / MAX_CLKS
-constexpr int SCAN = 2 * 16384 + 5000;          // a bitmap pass, a block read and an HPS delay
+constexpr int IDLE_CLOCKS = 1000000;
+constexpr int PAGE_BLOCKS = 8;
 
 struct Hps {
 	std::vector<uint8_t> img;
@@ -54,8 +43,7 @@ struct Hps {
 	uint32_t lba = 0;
 	int blocks = 0, delay = 0, word = 0, gap = 0, phase = 0;
 	uint64_t reads = 0, writes = 0;
-	std::vector<uint32_t> written;   // block numbers, in order
-	std::vector<int> read_sizes;
+	std::vector<uint32_t> written;   // starting LBAs, in order
 	uint32_t hold_lba = ~0u;         // a write of this block waits hold_clks before its ack
 	int hold_clks = 0;
 	bool held = false;
@@ -72,7 +60,6 @@ struct Bench {
 	uint64_t cyc = 0;
 	uint64_t last_mark = 0, marks = 0;
 	int notes[4] = {0, 0, 0, 0};
-	int saved_pulses = 0;
 	uint64_t first_wr_req = 0;       // the clock of the first write request seen since cleared
 
 	const bool pmm;
@@ -93,12 +80,12 @@ struct Bench {
 		t->reset = 0;
 		for (int i = 0; i < 40000 && !t->sdram_ready; i++) tick();
 		CHECK(t->sdram_ready, "SDRAM not ready");
-		run(20000);                  // the bitmap clears after power-on
 	}
 	~Bench() { t->final(); delete t; }
 
 	void hps_step() {
 		Hps &h = hps;
+		t->save_now = 0;
 		t->sd_buff_wr = 0;
 		switch (h.st) {
 		case Hps::IDLE:
@@ -116,7 +103,8 @@ struct Bench {
 				h.delay = rng.chance(10) ? rng.range(300, 1500) : rng.range(20, 150);
 				if (h.wr && h.lba == h.hold_lba) { h.delay = h.hold_clks; h.held = true; }
 				if (h.wr && !first_wr_req) first_wr_req = cyc;
-				if (!h.wr) h.read_sizes.push_back(h.blocks);
+				CHECK_EQ(h.blocks, PAGE_BLOCKS, "4 KiB HPS request");
+				CHECK_EQ(h.lba % PAGE_BLOCKS, 0, "aligned HPS request");
 				h.st = Hps::DELAY;
 			}
 			break;
@@ -174,7 +162,6 @@ struct Bench {
 		if (t->mark && t->bk_taken) sim::fail("a mark and a block read in the same clock");
 		if (t->mark) { last_mark = cyc; marks++; }
 		if (t->note) notes[t->note]++;
-		if (t->saved) saved_pulses++;
 		ddr.step(t->ddram_rd, t->ddram_we, t->ddram_addr, t->ddram_burstcnt, t->ddram_din, t->ddram_be);
 		t->clk = 1;
 		t->eval();
@@ -189,6 +176,7 @@ struct Bench {
 		t->eval();
 	}
 	void run(uint64_t n) { while (n--) tick(); }
+	void request_save() { t->save_now = 1; tick(); }
 
 	uint32_t access(bool we, uint32_t a, uint32_t d, uint8_t sel) {
 		t->wb_cyc = 1; t->wb_stb = 1; t->wb_we = we; t->wb_adr = a & ~3u; t->wb_dat_i = d; t->wb_sel = sel; t->wb_cti = 7;
@@ -229,7 +217,7 @@ struct Bench {
 	void program_at_completion(uint32_t lba, uint32_t word, uint16_t value) {
 		hps.finish_lba = lba;
 		uint64_t end = cyc + 1000000;
-		while (!(t->sd_ack && hps.lba == lba && hps.word == 256) && cyc < end) tick();
+		while (!(t->sd_ack && hps.lba == lba && hps.word == 256 * PAGE_BLOCKS) && cyc < end) tick();
 		CHECK(cyc < end, "last write waiting for completion");
 		const int busy_pct = ddr.prof.busy_pct;
 		ddr.prof.busy_pct = 0;
@@ -288,7 +276,7 @@ void check_written(Bench &b, const std::set<uint32_t> &want, const char *what) {
 		if (got[l] != 1) sim::fail("%s: block 0x%04x written %d times, want once", what, l, got[l]);
 	for (auto &kv : got)
 		if (!want.count(kv.first)) sim::fail("%s: block 0x%04x written but not changed", what, kv.first);
-	printf("  %s: %zu blocks written back\n", what, b.hps.written.size());
+	printf("  %s: %zu pages written back\n", what, b.hps.written.size());
 }
 
 int check_pmm(uint32_t seed, bool nem4) {
@@ -340,24 +328,22 @@ int check_pmm(uint32_t seed, bool nem4) {
 	b.t->reset = 1;
 	b.run(2000);
 	b.t->reset = 0;
-	b.t->save_now = 1;
-	b.run(10);
-	b.t->save_now = 0;
+	b.request_save();
 	b.settle(1000000);
-	std::set<uint32_t> dirty = {0, 127};
-	for (uint32_t lba = nem4 ? 32 : 16; lba < (nem4 ? 64 : 32); ++lba) dirty.insert(lba);
+	std::set<uint32_t> dirty = {0, 120};
+	for (uint32_t lba = nem4 ? 32 : 16; lba < (nem4 ? 64 : 32); lba += PAGE_BLOCKS) dirty.insert(lba);
 	check_written(b, dirty, "PMM program and sector erase");
-	CHECK_EQ(b.saved_pulses, 1, "manual PMM flush completes");
 	CHECK_EQ(b.file_mismatches(), 0, "saved PMM bytes");
 
-	// The PMM queue holds 127 blocks. The final block goes through the
-	// bitmap scan. Change block zero just as that scan finishes.
+	// The PMM queue holds 15 pages. Page 15 goes through the bitmap
+	// scan. Change page zero just as that scan finishes.
 	b.hps.written.clear();
 	for (uint32_t block = 0; block < 128; ++block)
 		b.program(first + block * 256 + 1, 0xA000 + block);
 	CHECK(b.hps.written.empty(), "all 128 PMM blocks dirty before write-back");
-	b.program_at_completion(127, first + 2, 0x4321);
-	CHECK_EQ(b.hps.written.size(), 129, "revisit block zero after bitmap scan");
+	b.request_save();
+	b.program_at_completion(120, first + 2, 0x4321);
+	CHECK_EQ(b.hps.written.size(), 17, "revisit page zero after bitmap scan");
 	CHECK(!b.hps.written.empty() && b.hps.written.back() == 0, "late PMM block");
 	CHECK_EQ(b.file_mismatches(), 0, "file after the last bitmap check");
 
@@ -367,7 +353,8 @@ int check_pmm(uint32_t seed, bool nem4) {
 	CHECK_EQ(reloaded.file_mismatches(), 0, "cold PMM reload restores the saved bytes");
 	CHECK_EQ(reloaded.r16(first), b.r16(first), "cold PMM reload visible to guest");
 	reloaded.program(first, 0x0100);
-	reloaded.run(2 * MAXC);
+	reloaded.request_save();
+	reloaded.run(IDLE_CLOCKS);
 	CHECK_EQ(reloaded.hps.writes, 0, "read-only PMM never writes back");
 	CHECK_EQ(b.ddr.protocol_errors + reloaded.ddr.protocol_errors, 0, "PMM DDR port protocol errors");
 	if (nem4) {
@@ -412,7 +399,7 @@ int main(int argc, char **argv) {
 	if (pmm) return check_pmm(seed, nem4);
 	Bench b(seed);
 
-	// a file that is not 8 MB is refused
+	// a file that is neither 4 nor 8 MB is refused
 	printf("mount of an invalid 2 MB file\n");
 	std::vector<uint8_t> small(2u << 20, 0);
 	b.mount(&small, small.size(), false);
@@ -434,7 +421,6 @@ int main(int argc, char **argv) {
 	CHECK(!b.t->loading, "the load finished");
 	printf("  loaded in %llu clocks, %llu requests\n", (unsigned long long)(b.cyc - t0), (unsigned long long)b.hps.reads);
 	CHECK_EQ(b.hps.reads, 1024, "4 KB requests");
-	for (int n : b.hps.read_sizes) if (n != 8) { sim::fail("a load request of %d blocks", n); break; }
 	int bad = 0;
 	for (uint32_t i = 0x400000; i < CS1_BYTES; i++)
 		if (b.ddr.byte(CS1_DDR + i) != img[i] && bad++ < 3) sim::fail("DDR3 byte 0x%06x is %02x, want %02x", i, b.ddr.byte(CS1_DDR + i), img[i]);
@@ -448,38 +434,54 @@ int main(int argc, char **argv) {
 
 	// nothing changed: nothing is written back
 	printf("idle\n");
-	b.run(3 * MAXC);
+	b.request_save();
+	b.run(IDLE_CLOCKS);
 	CHECK_EQ(b.hps.writes, 0, "no write-back while nothing changed");
 	CHECK(!b.t->unsaved, "nothing unsaved");
 
 	// programs and a parameter-sector erase in the C: area
 	printf("program and erase\n");
-	std::set<uint32_t> want;
-	for (uint32_t w : {0x200123u, 0x2FF000u, 0x3A0010u, 0x3A00FEu}) { b.program(w, 0x1234); want.insert(w >> 8); }
+	for (uint32_t w : {0x200123u, 0x2FF000u, 0x3A0010u, 0x3A00FEu, 0x3A07FFu}) b.program(w, 0x1234);
 	b.erase_sector(0x3F8000);
-	for (uint32_t blk = 0x3F80; blk < 0x3F90; blk++) want.insert(blk);
+	b.run(IDLE_CLOCKS);
 	CHECK(b.t->unsaved, "unsaved after the changes");
-	uint64_t last = b.last_mark;
-	b.first_wr_req = 0;
+	CHECK_EQ(b.first_wr_req, 0, "no background writes while the menu is closed");
+	CHECK(b.hps.img == img, "the file is unchanged until an OSD opening");
+	b.request_save();
 	b.settle(4000000);
-	CHECK(b.first_wr_req >= last + QUIET, "write-back waits for the quiet time");
-	check_written(b, want, "programs and erase");
+	check_written(b, {0x2000, 0x2FF0, 0x3A00, 0x3F80, 0x3F88}, "programs and erase");
 	CHECK_EQ(b.file_mismatches(), 0, "file bytes wrong after the write-back");
+
+	// Write to the first block after the first DDR read, before the final
+	// burst. Clearing the dirty bit on every burst would lose this change.
+	printf("change during DDR reads\n");
+	b.hps.written.clear();
+	b.program(0x310000, 0x0FFF);
+	b.request_save();
+	while (!b.t->bk_taken && b.cyc < b.last_mark + 10000) b.tick();
+	CHECK(b.t->bk_taken && b.t->bk_blk == 0x3100, "first DDR burst of page");
+	b.tick();
+	b.program(0x310000, 0);
+	CHECK(b.hps.written.empty() && !b.t->sd_wr, "changed during DDR readout");
+	b.settle(1000000);
+	CHECK(b.hps.written == std::vector<uint32_t>({0x3100, 0x3100}), "revisit the page after DDR reads");
+	CHECK_EQ(b.file_mismatches(), 0, "file after a change during DDR reads");
 
 	// a block written again while its write-back is on its way
 	printf("change during the write-back\n");
 	b.hps.written.clear();
 	b.program(0x300200, 0x00FF);
-	b.hps.hold_lba = 0x3002;
-	b.hps.hold_clks = 6000;
-	while (!b.hps.held && b.cyc < b.last_mark + 10 * MAXC) b.tick();
+	b.hps.hold_lba = 0x3000;
+	b.hps.hold_clks = 60000;
+	b.request_save();
+	while (!b.hps.held && b.cyc < b.last_mark + IDLE_CLOCKS) b.tick();
 	CHECK(b.hps.held, "the write-back reached the file");
 	b.program(0x300201, 0x0F0F);             // the same block, while the file waits
 	b.hps.hold_lba = ~0u;
 	b.settle(4000000);
 	{
 		int n = 0;
-		for (uint32_t l : b.hps.written) n += l == 0x3002;
+		for (uint32_t l : b.hps.written) n += l == 0x3000;
 		CHECK_EQ(n, 2, "the block written again goes out again");
 	}
 	CHECK_EQ(b.hps.img[2 * 0x300201] | b.hps.img[2 * 0x300201 + 1] << 8, b.chip_word(0x300201), "the later word reached the file");
@@ -490,72 +492,65 @@ int main(int argc, char **argv) {
 	printf("change at the end of write-back\n");
 	b.hps.written.clear();
 	b.program(0x3F0100, 0x1234);
-	b.program_at_completion(0x3F01, 0x3F0200, 0x5678);
-	check_written(b, {0x3F01, 0x3F02}, "change at the end of write-back");
+	b.request_save();
+	b.program_at_completion(0x3F00, 0x3F0A00, 0x5678);
+	check_written(b, {0x3F00, 0x3F08}, "change at the end of write-back");
 	CHECK_EQ(b.file_mismatches(), 0, "file after the last queue check");
 
 	// Save C: now
 	printf("save now\n");
 	b.hps.written.clear();
-	b.saved_pulses = 0;
 	b.program(0x380000, 0xAAAA);
 	uint64_t ts = b.cyc;
 	b.first_wr_req = 0;
-	b.t->save_now = 1; b.run(10); b.t->save_now = 0;
+	b.request_save();
 	b.settle(1000000);
-	CHECK(b.first_wr_req && b.first_wr_req < ts + SCAN, "save now does not wait for the quiet time");
-	CHECK_EQ(b.saved_pulses, 1, "save now reports when done");
+	CHECK(b.first_wr_req && b.first_wr_req < ts + 10000, "save now starts promptly");
 	check_written(b, {0x3800}, "save now");
-	b.t->save_now = 1; b.run(10); b.t->save_now = 0;
+	b.request_save();
 	b.run(100);
-	CHECK_EQ(b.saved_pulses, 2, "save now with nothing to save reports at once");
+	CHECK_EQ(b.hps.written.size(), 1, "manual save on a clean drive writes nothing");
 
-	// Ask for a save on the exact clock the automatic pass checks its
-	// empty queue. The request still needs a completion notification.
+	// A second request on the final queue check should not repeat a write.
 	b.hps.written.clear();
-	b.saved_pulses = 0;
 	b.program(0x380100, 0x5555);
-	while (b.hps.written.empty() && b.cyc < b.last_mark + MAXC) b.tick();
+	b.request_save();
+	while (b.hps.written.empty() && b.cyc < b.last_mark + IDLE_CLOCKS) b.tick();
 	CHECK(!b.hps.written.empty(), "automatic write reached the file");
 	b.tick();  // sd_ack fell, the controller advances to the queue check
-	b.t->save_now = 1; b.run(10); b.t->save_now = 0;
+	b.request_save();
 	b.settle(1000000);
-	check_written(b, {0x3801}, "save now as write-back ends");
-	CHECK_EQ(b.saved_pulses, 1, "manual save at the end of automatic write-back");
+	check_written(b, {0x3800}, "save now as write-back ends");
 
-	// The first program can coincide with the acknowledgement of
-	// a manual save on an idle drive. Wait for that program too.
-	b.saved_pulses = 0;
+	// A save requested as the first program commits must include it.
 	b.hps.manual_on_program = true;
 	const int busy_pct = b.ddr.prof.busy_pct;
 	b.ddr.prof.busy_pct = 0;
 	b.program(0x380200, 0x4444);
 	b.ddr.prof.busy_pct = busy_pct;
-	CHECK(b.t->save_now, "new program triggered the manual save");
-	b.t->save_now = 0;
-	CHECK_EQ(b.saved_pulses, 0, "no confirmation before the file write");
+	CHECK(!b.hps.manual_on_program && b.t->unsaved, "first program starts a save");
 	b.settle(1000000);
-	CHECK_EQ(b.saved_pulses, 1, "manual save on the first change");
 	CHECK_EQ(b.file_mismatches(), 0, "file after a save coincident with the first change");
 
-	// a stream of changes: written back MAX_CLKS after the first at the latest
+	// The phone can keep writing for as long as the OSD stays closed.
 	printf("stream of changes\n");
 	b.hps.written.clear();
 	b.first_wr_req = 0;
-	uint64_t tf = b.cyc;
-	for (int i = 0; i < 20 && !b.first_wr_req; i++) {
+	for (int i = 0; i < 20; i++) {
 		b.program(0x390000 + 0x100 * i, 0x5555);
-		b.run(QUIET / 2);
+		b.run(40000);
 	}
-	CHECK(b.first_wr_req && b.first_wr_req < tf + MAXC + SCAN, "write-back within MAX_CLKS of the first change");
+	CHECK_EQ(b.first_wr_req, 0, "no timed flush during a stream of changes");
+	b.request_save();
 	b.settle(4000000);
+	check_written(b, {0x3900, 0x3908, 0x3910}, "twenty sectors coalesced");
 	CHECK_EQ(b.file_mismatches(), 0, "file bytes wrong after the stream");
 
-	// blocks go to the file in the order they were first changed, not by
-	// address, so an interruption leaves a prefix of the firmware's writes
+	// Preserve first-change order across pages, including duplicate marks.
 	printf("write-back order\n");
 	b.hps.written.clear();
 	for (uint32_t w : {0x3C0000u, 0x390000u, 0x3B0000u, 0x390001u, 0x380000u}) b.program(w, 0x00FF);
+	b.request_save();
 	b.settle(4000000);
 	{
 		std::vector<uint32_t> want = {0x3C00, 0x3900, 0x3B00, 0x3800};
@@ -569,6 +564,8 @@ int main(int argc, char **argv) {
 	b.hps.written.clear();
 	b.program(0x3B0000, 0x0001);
 	b.t->reset = 1; b.run(2000); b.t->reset = 0;
+	CHECK(b.t->unsaved && b.hps.written.empty(), "phone reset preserves pending writes");
+	b.request_save();
 	b.settle(4000000);
 	check_written(b, {0x3B00}, "after a core reset");
 
@@ -578,7 +575,8 @@ int main(int argc, char **argv) {
 	b.t->detach = 1; b.tick(); b.t->detach = 0;
 	CHECK(!b.t->saving_on, "saving off after a detach");
 	b.program(0x3C0000, 0x0002);
-	b.run(2 * MAXC);
+	b.request_save();
+	b.run(IDLE_CLOCKS);
 	CHECK_EQ(b.hps.written.size(), 0, "no write-back after a detach");
 
 	// read-only: loads, never writes back
@@ -591,8 +589,8 @@ int main(int argc, char **argv) {
 	CHECK_EQ(b.hps.reads, 1024, "the read-only image loads");
 	CHECK_EQ(b.ddr.byte(CS1_DDR + 0x523456), img2[0x523456], "the read-only image is in DDR3");
 	b.program(0x3D0000, 0x0003);
-	b.t->save_now = 1; b.run(10); b.t->save_now = 0;
-	b.run(2 * MAXC);
+	b.request_save();
+	b.run(IDLE_CLOCKS);
 	CHECK_EQ(b.hps.written.size(), 0, "no write-back from a read-only mount");
 
 	// C:-only file: LBA zero maps to chip offset 0x400000. Firmware writes
@@ -608,8 +606,9 @@ int main(int argc, char **argv) {
 	CHECK_EQ(b.file_mismatches(), 0, "4 MB mapping");
 	b.program(0x200000, 0x1234); b.program(0x3FFFFF, 0x5678);
 	b.program(0x1000, 0); // firmware half: no save mark may reach the file
+	b.request_save();
 	b.settle(4000000);
-	check_written(b, {0, 8191}, "4 MB first/last block offsets");
+	check_written(b, {0, 8184}, "4 MB first/last page offsets");
 	CHECK_EQ(b.file_mismatches(), 0, "4 MB saved C:");
 	for (uint32_t i=0;i<firmware.size();i++)
 		if (i < 0x2000 || i >= 0x2002) CHECK_EQ(b.ddr.byte(CS1_DDR+i),firmware[i],"firmware preserved across mounts");

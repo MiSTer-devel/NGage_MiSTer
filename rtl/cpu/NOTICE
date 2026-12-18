@@ -89,6 +89,9 @@ in docs/CPU.md. In outline:
     while i_small is high (SMALL_SIZE and set_mask in
     arm925t_cache_tag_ram.sv, the tag macros in arm925t_defines.svh, the
     same-set compare in arm925t_dcache.sv).
+  * On 2026-12-17 the instruction cache was specialized for reads.
+    Its controller and bus arbiter handle fetches and page-table walks.
+    CP15 can invalidate it. Cleaning and writeback apply only to data.
 
 rtl/cpu/arm925t_gen.v is generated from the files in this directory by
 tools/gen_cpu.sh (sv2v, and the fix Quartus 17 needs). It is a derived work

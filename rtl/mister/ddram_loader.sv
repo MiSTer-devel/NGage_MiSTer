@@ -19,12 +19,10 @@ module ddram_loader #(
 	output logic        size_error = 1'b0,
 
 	input  logic        ddram_busy,
-	output logic  [7:0] ddram_burstcnt,
 	output logic [28:0] ddram_addr,
 	output logic [63:0] ddram_din,
 	output logic  [7:0] ddram_be,
 	output logic        ddram_we,
-	output logic        ddram_rd,
 
 	output logic  [1:0] loaded,
 	output logic        profile_match,
@@ -46,8 +44,6 @@ module ddram_loader #(
 	wire two_chips = last_addr == (CHIP_BYTES << 1) - 27'd2;
 	assign profile_match = nem4 == second_pair;
 
-	assign ddram_burstcnt = 8'd1;
-	assign ddram_rd = 1'b0;
 	assign ioctl_wait = ddram_we;
 
 	always_ff @(posedge clk) begin

@@ -46,7 +46,9 @@ module video_out #(
 	output logic        vsync,
 	output logic        hblank,
 	output logic        vblank,
+`ifdef NGAGE_DEBUG
 	output logic        de,
+`endif
 	output logic  [7:0] red,
 	output logic  [7:0] green,
 	output logic  [7:0] blue,
@@ -95,7 +97,9 @@ module video_out #(
 			vsync   <= 1'b0;
 			hblank  <= 1'b1;
 			vblank  <= 1'b1;
+`ifdef NGAGE_DEBUG
 			de      <= 1'b0;
+`endif
 			red     <= 8'd0;
 			green   <= 8'd0;
 			blue    <= 8'd0;
@@ -107,7 +111,9 @@ module video_out #(
 				vsync  <= vc < 10'(V_SYNC);
 				hblank <= ~h_act;
 				vblank <= ~v_act;
+`ifdef NGAGE_DEBUG
 				de     <= h_act & v_act;
+`endif
 				if (h_act && v_act) begin
 					red   <= {scan_rgb[15:11], scan_rgb[15:13]};
 					green <= {scan_rgb[10:5], scan_rgb[10:9]};

@@ -13,7 +13,8 @@ SEED      ?= 1
 
 # Benches check behaviour, `make lint` checks style: warnings are not fatal
 # here. X values start random, so nothing may rely on power-up contents.
-VFLAGS := --cc --exe --build -j 4 -O3 --x-assign unique --x-initial unique \
+BOARD_DEBUG ?= -DNGAGE_DEBUG=1
+VFLAGS := $(BOARD_DEBUG) --cc --exe --build -j 4 -O3 --x-assign unique --x-initial unique \
           -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
           -CFLAGS "-O2 -std=c++17 -I$(ROOT)/sim/harness"
 # Whole-core compile options (Verilator defines or parameters).
@@ -37,7 +38,7 @@ $(OUT):
 LCD_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/lcd_panel.sv $(ROOT)/rtl/board/ngage_nem4_lcd.v
 $(BUILD)/lcd/Vlcd_panel: $(LCD_RTL) $(ROOT)/sim/harness/lcd_main.cpp $(ROOT)/sim/harness/common.h
 	mkdir -p $(BUILD)/lcd && $(VERILATOR) $(VFLAGS) --top-module lcd_panel --Mdir $(BUILD)/lcd -o Vlcd_panel \
-		-GCLK_HZ=2000000 -GTE_HPULSE_CLKS=4 -GID1=69 -GID2=131 -GID3=90 \
+		-GID1=69 -GID2=131 -GID3=90 \
 		$(LCD_RTL) $(ROOT)/sim/harness/lcd_main.cpp
 lcd: $(BUILD)/lcd/Vlcd_panel | $(OUT)
 	$< $(RUNFLAGS) --seed $(SEED) --out $(OUT)
@@ -202,20 +203,15 @@ MMC_CARD ?= $(ROOT)/model/.out/cards/sonicn.mmc
 periph: $(BUILD)/periph/Vperiph_tb | $(OUT)
 	$< $(RUNFLAGS) --seed $(SEED) --out $(OUT) --model-out $(ROOT)/model/.out --card $(MMC_CARD)
 
-# upp_mdi against its form before its running flag was a register, read from
-# git (sim/harness/mdi_miter.py): the two alone under random stimulus. Not in
-# `make test`; `mdi_miter.py --bench periph` and `--bench top` run those
-# benches with the same comparison inside them.
+# Compare upp_mdi with the imported version under random stimulus.
+# Use mdi_miter.py --bench periph or --bench top for the board benches.
 mdi-miter:
 	python3 -I $(ROOT)/sim/harness/mdi_miter.py
 
-# upp_periph with upp_simif and upp_euart against their forms before `done` and
-# the strobes it gates read held decodes, read from git
-# (sim/harness/periph_miter.py): the block alone under a random driver that
-# keeps the bus's protocol, every output, the access's own registers and every
-# sub-block's strobe in every clock. Not in `make test`; `periph_miter.py
-# --bench periph` and `--bench top` run those benches with the same comparison
-# inside them, `--violate` shows that it sees a broken protocol.
+# Compare upp_periph, upp_simif and upp_euart with the imported versions.
+# The driver follows the bus protocol and checks outputs, access registers
+# and sub-block strobes on every clock. Use periph_miter.py --bench periph
+# or --bench top for the board benches, or --violate to break the protocol.
 periph-miter:
 	python3 -I $(ROOT)/sim/harness/periph_miter.py
 
@@ -249,8 +245,8 @@ TOP_RTL := $(ROOT)/sim/stubs/hps_io.sv $(ROOT)/sim/stubs/pll.sv $(ROOT)/sim/stub
 
 $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp $(ROOT)/sim/harness/common.h \
                    $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
-	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) --timescale 1ns/1ps --pins-inout-enables \
-		--top-module emu -DNGAGE_DEBUG=1 --Mdir $(BUILD)/top -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
+	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) $(if $(BOARD_DEBUG),-CFLAGS "$(BOARD_DEBUG)") --timescale 1ns/1ps --pins-inout-enables \
+		--top-module emu --Mdir $(BUILD)/top -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
 		$(TOP_RTL) $(VBIND) $(ROOT)/sim/harness/top_main.cpp
 top: $(BUILD)/top/Vemu | $(OUT)
 	cd $(ROOT) && $< $(RUNFLAGS) --out $(OUT)
@@ -266,7 +262,7 @@ runtime: $(BUILD)/runtime/Vdbg_runtime
 # Separate build directory so an enabled recorder cannot leak into top.
 .PHONY: top-debugger
 top-debugger:
-	$(MAKE) BUILD=$(BUILD)/debugger VEXTRA=-DNGAGE_DDR_DEBUGGER=1 $(BUILD)/debugger/top/Vemu
+	$(MAKE) BUILD=$(BUILD)/debugger BOARD_DEBUG= VEXTRA=-DNGAGE_DDR_DEBUGGER=1 $(BUILD)/debugger/top/Vemu
 	cd $(ROOT) && $(BUILD)/debugger/top/Vemu $(RUNFLAGS) --firmware-only --debugger
 
 # The firmware on the whole core (sim/harness/coreboot_main.cpp): not in
@@ -288,7 +284,7 @@ $(BUILD)/coreboot/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/coreboo
                         $(ROOT)/sim/harness/common.h $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h $(ROOT)/sim/harness/snapshot.h
 	mkdir -p $(BUILD)/coreboot && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) --timescale 1ns/1ps --pins-inout-enables --savable \
 		$(if $(filter-out 1,$(CORE_THREADS)),--threads $(CORE_THREADS)) \
-		--top-module emu -DNGAGE_DEBUG=1 --Mdir $(BUILD)/coreboot -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
+		--top-module emu --Mdir $(BUILD)/coreboot -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
 		$(ROOT)/sim/harness/coreboot.vlt $(TOP_RTL) $(ROOT)/sim/harness/core_regs_tap.sv $(ROOT)/sim/harness/coreboot_main.cpp
 # The LFFS sector copy on the whole core (sim/harness/flashcopy.S, no
 # firmware needed): the CPU copies C: sectors out of the flash window with

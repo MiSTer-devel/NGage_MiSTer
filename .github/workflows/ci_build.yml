@@ -15,9 +15,7 @@ on:
         description: Comma-separated Quartus fitter seeds (1 to 2147483647, blank uses NGage.qsf)
         type: string
         required: false
-  # A pull request that changes what a build reads is built with ten seeds,
-  # and the run's summary page shows their figures in one table. Ten jobs a
-  # pull request: two pull requests fill the account's twenty at a time.
+  # Start with seeds 1–20. Same-repo PRs can opt into three more batches.
   pull_request:
     paths:
       - 'rtl/**'
@@ -27,6 +25,9 @@ on:
       - 'tools/*.tcl'
       - 'tools/ci_summary.py'
       - '.github/workflows/ci_build.yml'
+
+env:
+  DDR_DEBUGGER: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_debugger && 'on' || 'off' }}
 
 permissions:
   contents: read
@@ -42,12 +43,16 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.seeds.outputs.matrix }}
+      second: ${{ steps.seeds.outputs.second }}
+      third: ${{ steps.seeds.outputs.third }}
+      fourth: ${{ steps.seeds.outputs.fourth }}
     steps:
       - name: Validate fitter seeds
         id: seeds
         env:
           EVENT_NAME: ${{ github.event_name }}
           FITTER_SEEDS: ${{ inputs.seed }}
+          RETRY_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20x4 -->') }}
         run: |
           python3 - <<'PY'
           import json
@@ -56,7 +61,8 @@ jobs:
 
           raw = os.environ['FITTER_SEEDS'].strip()
           if os.environ['EVENT_NAME'] == 'pull_request':
-              seeds = ['5', '6', '7', '9', '13', '20', '30', '40', '50', '80']
+              count = 80 if os.environ['RETRY_SWEEP'] == 'true' else 20
+              seeds = [str(n) for n in range(1, count + 1)]
           elif not raw:
               seeds = ['']
           else:
@@ -71,21 +77,25 @@ jobs:
                   raise SystemExit('Each fitter seed must appear only once.')
 
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write(f'matrix={json.dumps(seeds)}\n')
+              if os.environ['EVENT_NAME'] == 'pull_request':
+                  for i, name in enumerate(('matrix', 'second', 'third', 'fourth')):
+                      batch = seeds[i * 20 : (i + 1) * 20]
+                      if batch:
+                          out.write(f'{name}={json.dumps(batch)}\n')
+              else:
+                  out.write(f'matrix={json.dumps(seeds)}\n')
           PY
 
   build:
-    name: ${{ matrix.seed && format('build (seed {0})', matrix.seed) || 'build' }}
+    name: &build_name ${{ matrix.seed && format('build (seed {0})', matrix.seed) || 'build' }}
     needs: seeds
-    env:
-      DDR_DEBUGGER: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_debugger && 'on' || 'off' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         seed: ${{ fromJSON(needs.seeds.outputs.matrix) }}
 
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@v7
 
       - name: Select fitter seed
@@ -212,9 +222,9 @@ jobs:
               for line in corners.read_text().splitlines()[1:]:
                   _, check, slack = line.split('\t')
                   worst[check] = min(float(slack), worst.get(check, float('inf')))
-          met = timing == 'success' and bool(worst) and min(worst.values()) >= 0
+          met = timing == 'success' and 'setup' in worst and min(worst.values()) >= 0
           # what is short of zero besides setup fails the job, as the timing step did
-          sound = timing == 'success' and bool(worst) and all(
+          sound = timing == 'success' and 'setup' in worst and all(
               v >= 0 for c, v in worst.items() if c != 'setup')
           text = (f'Commit: {sha}\nQuartus: 17.0.2\nProject: NGage\n'
                   f'Fitter seed: {seed}\n'
@@ -289,6 +299,79 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # A negative setup slack is only a warning. Wait for all 20 builds and
+  # check the uploaded cores, including pages beyond the first 30 artifacts.
+  check_first:
+    name: Check first 20 seeds
+    needs: [seeds, build]
+    if: ${{ !cancelled() && needs.seeds.outputs.second != '' }}
+    runs-on: ubuntu-latest
+    permissions: &read_artifacts
+      actions: read
+    outputs: &timing_outputs
+      retry: ${{ steps.check.outputs.retry }}
+    steps: &check_timing
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[].name' > names.txt
+          if ! grep -E '^NGage-rbf-timing-met-seed[0-9]+$' names.txt; then
+            echo 'retry=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  build_second:
+    name: *build_name
+    needs: [seeds, check_first]
+    if: ${{ !cancelled() && needs.check_first.outputs.retry == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(needs.seeds.outputs.second) }}
+    steps: *build_steps
+
+  check_second:
+    name: Check first 40 seeds
+    needs: build_second
+    if: ${{ !cancelled() && needs.build_second.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions: *read_artifacts
+    outputs: *timing_outputs
+    steps: *check_timing
+
+  build_third:
+    name: *build_name
+    needs: [seeds, check_second]
+    if: ${{ !cancelled() && needs.check_second.outputs.retry == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(needs.seeds.outputs.third) }}
+    steps: *build_steps
+
+  check_third:
+    name: Check first 60 seeds
+    needs: build_third
+    if: ${{ !cancelled() && needs.build_third.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions: *read_artifacts
+    outputs: *timing_outputs
+    steps: *check_timing
+
+  build_fourth:
+    name: *build_name
+    needs: [seeds, check_third]
+    if: ${{ !cancelled() && needs.check_third.outputs.retry == 'true' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(needs.seeds.outputs.fourth) }}
+    steps: *build_steps
+
   # One table for a pull request's builds: on the run's summary page and as
   # a comment in the pull request, each row with links to its build's timing
   # reports and core. It is the check that fails when a build has no figures
@@ -297,7 +380,7 @@ jobs:
   results:
     name: timing results
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: build
+    needs: [build, build_second, build_third, build_fourth]
     runs-on: ubuntu-latest
     permissions:
       contents: read

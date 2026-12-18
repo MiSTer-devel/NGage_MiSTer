@@ -16,14 +16,20 @@ quartus_sta -t tools/report_timing.tcl
 Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
-The [release RBF](../releases/NGage_20261214.rbf?raw=true) met 104 MHz
-with fitter seed 152, the default in [NGage.qsf](../NGage.qsf).
+The [release RBF](../releases/NGage_20261216.rbf?raw=true) met 104 MHz
+with fitter seed 25, the default in [NGage.qsf](../NGage.qsf).
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
 
 ### Other ways to build
 
+- Pull requests that change build inputs use seeds 1–20. For branches in
+  this repository, add `<!-- quartus-seeds=20x4 -->` to the PR description
+  for automatic retries. If no build meets timing, CI tries seeds 21–40,
+  then 41–60, then 61–80. It stops after the first batch with a
+  `timing-met` RBF. One table links all attempted seeds to their reports
+  and cores. Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the
   project default or enter a list such as `7,13,50`. Download the
   `timing-met` artifact and check `build-info.txt`. A setup violation
@@ -36,7 +42,10 @@ menu can change placement.
   `rsync --delete` there and fetches the RBF and reports over SSH.
 - For hardware debugging, enable `NGAGE_DEBUG=1` in `NGage.qsf` before
   compiling. Turn on **Debug overlay** in the OSD and decode a capture
-  with [mister_dbg.py](../tools/mister_dbg.py).
+  with [mister_dbg.py](../tools/mister_dbg.py). The same flag enables
+  CPU and bus traces and the firmware STI log in DDR3. Read them with
+  [mister_trace.py](../tools/mister_trace.py). The board benches also
+  set this flag to expose the signals they check.
 
 ### DDR runtime debugger
 
@@ -50,10 +59,11 @@ set_global_assignment -name VERILOG_MACRO "NGAGE_DDR_DEBUGGER=1"
 ```
 
 The artifact name starts with `NGage-rbf-debugger-`. Its
-`build-info.txt` shows `DDR debugger: on`. Check the timing report for that fit. The recorder adds
-fanout and shares DDR bandwidth with flash and saves. It has no OSD
-switch and works independently of `NGAGE_DEBUG`. The large exception
-dump buffers and the legacy STI ring used by `mister_trace.py` stay off.
+`build-info.txt` shows `DDR debugger: on`. Check the timing report for
+that fit. The recorder adds fanout and shares DDR bandwidth with flash
+and saves. It has no OSD switch. The workflow leaves `NGAGE_DEBUG`
+off. If both flags are set locally, the runtime recorder and the legacy
+trace buffers share the STI tap and write to separate DDR areas.
 
 With a debugger build running, replace `MISTER` with the host name.
 The reader needs Python 3 on MiSTer and maps only the diagnostic area
@@ -94,7 +104,8 @@ before reuse. The reader checks it before and after the copy.
 
 Run `make -C sim runtime top-debugger` to test the recorder and reader
 under stalls, overflow, wrap and reset, then boot the whole-core test
-programs with the recorder. For offline decoding use
+programs with only the runtime recorder. The normal `top` bench enables
+the overlay and legacy traces. For offline decoding use
 `python3 tools/ngage_runtime_diag.py --file sim/build/runtime/sample.bin`.
 
 ## Tests

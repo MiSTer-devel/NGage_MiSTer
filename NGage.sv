@@ -93,7 +93,7 @@ localparam CONF_STR = {
 	"R[0],Reset and close OSD;",
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
-	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README;",
+	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,PMM save must be 64 KiB,PMM read-only,Firmware files not valid: see the README;",
 	"V,v",`NGAGE_VERSION
 };
 
@@ -270,9 +270,13 @@ wire reset = reset_slow;
 ///////////////////////   MEMORY   ///////////////////////////////
 
 // DDR3 loader clients retain ownership until their command is accepted.
-// The date block reads. The optional recorder reads its header once at
-// power-on. Only one loader read can be outstanding (ddram_flash).
-wire        ld_busy, ld_we, ld_rd, ld_valid, dl_we, fs_we, tr_we, kt_we, pm_we, pd_we, pd_rd;
+// The date block and optional runtime recorder read. Only one loader
+// read can be outstanding, and each reader waits for its own acceptance.
+wire        ld_busy, ld_rd, ld_valid, dl_we, fs_we, pm_we, pd_we, pd_rd;
+logic       ld_we;
+logic [7:0] ld_be;
+logic [28:0] ld_addr;
+logic [63:0] ld_din;
 wire  [1:0] dl_loaded;
 // The CS0 image size selects the model on the last download clock.
 // The flash download keeps memory in reset through the following
@@ -281,19 +285,25 @@ wire        loaded_nem4;
 (* maxfan = 24 *) reg nem4 /* verilator public_flat_rd */ = 1'b0;
 always @(posedge clk_sys) nem4 <= loaded_nem4;
 wire        profile_match;
-wire  [7:0] ld_be, dl_be, fs_be, tr_be, kt_be, pm_be, pd_be;
-wire [28:0] ld_addr, dl_addr, fs_addr, tr_addr, kt_addr, pm_addr, pd_addr;
-wire [63:0] ld_din, dl_din, fs_din, tr_din, kt_din, pm_din, pd_din, ld_data;
-localparam logic [2:0] LD_FLASH = 0, LD_C = 1, LD_TRACE = 2, LD_TEXT = 3, LD_PMM = 4, LD_DATE = 5;
+wire  [7:0] dl_be, fs_be, pm_be, pd_be;
+wire [28:0] dl_addr, fs_addr, pm_addr, pd_addr;
+wire [63:0] dl_din, fs_din, pm_din, pd_din, ld_data;
+localparam logic [2:0] LD_FLASH = 0, LD_C = 1, LD_PMM = 4, LD_DATE = 5;
+`ifdef NGAGE_DEBUG
+localparam logic [2:0] LD_TRACE = 2, LD_TEXT = 3;
+wire        tr_we, kt_we;
+wire  [7:0] tr_be, kt_be;
+wire [28:0] tr_addr, kt_addr;
+wire [63:0] tr_din, kt_din;
+`endif
+`ifdef NGAGE_DDR_DEBUGGER
+localparam logic [2:0] LD_RUNTIME = 6;
+wire        rt_we, rt_rd;
+wire [28:0] rt_addr;
+wire [63:0] rt_din;
+`endif
 reg   [2:0] ld_own = LD_FLASH;
 wire flash_size_error;
-`ifdef NGAGE_DDR_DEBUGGER
-localparam DDR_DEBUGGER = `NGAGE_DDR_DEBUGGER;
-`else
-localparam DDR_DEBUGGER = 0;
-`endif
-wire kt_rd;
-localparam DBG_TRACE = 0;              // debug rings off for a release build
 
 always @(posedge clk_sys) begin
 	if (!ld_we && !ld_rd) begin
@@ -301,15 +311,35 @@ always @(posedge clk_sys) begin
 		else if (fs_we) ld_own <= LD_C;
 		else if (pm_we) ld_own <= LD_PMM;
 		else if (pd_we || pd_rd) ld_own <= LD_DATE;
+`ifdef NGAGE_DEBUG
 		else if (tr_we) ld_own <= LD_TRACE;
-		else if (kt_we || kt_rd) ld_own <= LD_TEXT;
+		else if (kt_we) ld_own <= LD_TEXT;
+`endif
+`ifdef NGAGE_DDR_DEBUGGER
+		else if (rt_we || rt_rd) ld_own <= LD_RUNTIME;
+`endif
 	end
 end
-assign ld_we   = (ld_own == LD_C) ? fs_we : (ld_own == LD_PMM) ? pm_we : (ld_own == LD_DATE) ? pd_we : (ld_own == LD_TRACE) ? tr_we   : (ld_own == LD_TEXT) ? kt_we   : dl_we;
-assign ld_rd   = (ld_own == LD_DATE && pd_rd) || (ld_own == LD_TEXT && kt_rd);
-assign ld_addr = (ld_own == LD_C) ? fs_addr : (ld_own == LD_PMM) ? pm_addr : (ld_own == LD_DATE) ? pd_addr : (ld_own == LD_TRACE) ? tr_addr : (ld_own == LD_TEXT) ? kt_addr : dl_addr;
-assign ld_din  = (ld_own == LD_C) ? fs_din : (ld_own == LD_PMM) ? pm_din : (ld_own == LD_DATE) ? pd_din : (ld_own == LD_TRACE) ? tr_din  : (ld_own == LD_TEXT) ? kt_din  : dl_din;
-assign ld_be   = (ld_own == LD_C) ? fs_be : (ld_own == LD_PMM) ? pm_be : (ld_own == LD_DATE) ? pd_be : (ld_own == LD_TRACE) ? tr_be   : (ld_own == LD_TEXT) ? kt_be   : dl_be;
+`ifdef NGAGE_DDR_DEBUGGER
+assign ld_rd = (ld_own == LD_DATE && pd_rd) || (ld_own == LD_RUNTIME && rt_rd);
+`else
+assign ld_rd = ld_own == LD_DATE && pd_rd;
+`endif
+always_comb begin
+	case (ld_own)
+		LD_C:     {ld_we, ld_addr, ld_din, ld_be} = {fs_we, fs_addr, fs_din, fs_be};
+		LD_PMM:   {ld_we, ld_addr, ld_din, ld_be} = {pm_we, pm_addr, pm_din, pm_be};
+		LD_DATE:  {ld_we, ld_addr, ld_din, ld_be} = {pd_we, pd_addr, pd_din, pd_be};
+`ifdef NGAGE_DEBUG
+		LD_TRACE: {ld_we, ld_addr, ld_din, ld_be} = {tr_we, tr_addr, tr_din, tr_be};
+		LD_TEXT:  {ld_we, ld_addr, ld_din, ld_be} = {kt_we, kt_addr, kt_din, kt_be};
+`endif
+`ifdef NGAGE_DDR_DEBUGGER
+		LD_RUNTIME: {ld_we, ld_addr, ld_din, ld_be} = {rt_we, rt_addr, rt_din, 8'hFF};
+`endif
+		default:  {ld_we, ld_addr, ld_din, ld_be} = {dl_we, dl_addr, dl_din, dl_be};
+	endcase
+end
 
 ddram_loader ddram_loader
 (
@@ -324,12 +354,10 @@ ddram_loader ddram_loader
 	.preserve_c(fs_loading || fs_present),
 	.size_error(flash_size_error),
 	.ddram_busy(ld_busy || ld_own != LD_FLASH),
-	.ddram_burstcnt(),           // single writes
 	.ddram_addr(dl_addr),
 	.ddram_din(dl_din),
 	.ddram_be(dl_be),
 	.ddram_we(dl_we),
-	.ddram_rd(),
 	.loaded(dl_loaded),
 	.profile_match(profile_match),
 	.nem4(loaded_nem4)
@@ -420,8 +448,9 @@ ngage_mem ngage_mem
 	.p_rdata(p_rdata),
 	.p_wait(p_wait),
 
-	.flash_busy(),
+`ifdef NGAGE_DEBUG
 	.unmapped(),
+`endif
 
 	.ld_rd(ld_rd), .ld_valid(ld_valid), .ld_data(ld_data),
 	.ld_we(ld_we),
@@ -480,8 +509,8 @@ wire [13:0] save_mark_blk, save_blk;
 wire [6:0]  pmm_mark_blk, pm_blk;
 wire [12:0] fs_blk;
 wire [63:0] save_data;
-wire        fs_active, fs_saved, fs_present, fs_bk_req;
-wire        pm_active, pm_saved, pm_present, pm_bk_req;
+wire        fs_active, fs_present, fs_bk_req;
+wire        pm_active, pm_present, pm_bk_req;
 wire  [1:0] fs_note, pm_note;
 
 // The DDR read port accepts one block and returns the whole burst to its owner.
@@ -494,6 +523,16 @@ always @(posedge clk_sys) begin
 	if (sys_reset) save_owner_pmm <= 1'b0;
 end
 
+// A single request for both drives when the MiSTer menu opens or the
+// user selects Save. Holding the menu open must not keep saving.
+reg [2:0] osd_sync = 3'b000;
+reg save_prev = 1'b0;
+always @(posedge clk_sys) begin
+	osd_sync  <= {osd_sync[1:0], OSD_STATUS};
+	save_prev <= status[7];
+end
+wire save_now = (osd_sync[1] && !osd_sync[2]) || (status[7] && !save_prev);
+
 flash_save flash_save (
 	.clk(clk_sys), .reset(sys_reset),
 	.img_mounted(img_mounted[0]), .img_readonly(img_readonly), .img_size(img_size),
@@ -503,8 +542,11 @@ flash_save flash_save (
 	.mark(save_mark && save_mark_blk[13]), .mark_blk(save_mark_blk[12:0]),
 	.bk_req(fs_bk_req), .bk_blk(fs_blk), .bk_taken(save_taken && !save_pmm),
 	.bk_valid(save_valid && !save_owner_pmm), .bk_data(save_data),
-	.detach(1'b0), .save_now(status[7]), .loading(fs_loading),
-	.saving_on(), .unsaved(), .present(fs_present), .active(fs_active), .note(fs_note), .saved(fs_saved)
+	.detach(1'b0), .save_now(save_now), .loading(fs_loading),
+`ifdef NGAGE_DEBUG
+	.saving_on(), .unsaved(),
+`endif
+	.present(fs_present), .active(fs_active), .note(fs_note)
 );
 
 flash_save #(.BASE_ADDR(29'h0664_0000), .BLOCK_BITS(7), .LEGACY_FULL_IMAGE(0)) pmm_save (
@@ -515,8 +557,11 @@ flash_save #(.BASE_ADDR(29'h0664_0000), .BLOCK_BITS(7), .LEGACY_FULL_IMAGE(0)) p
 	.ld_we(pm_we), .ld_addr(pm_addr), .ld_din(pm_din), .ld_be(pm_be), .ld_busy(ld_busy || ld_own != LD_PMM),
 	.mark(pmm_mark), .mark_blk(pmm_mark_blk), .bk_req(pm_bk_req), .bk_blk(pm_blk), .bk_taken(save_taken && save_pmm),
 	.bk_valid(save_valid && save_owner_pmm), .bk_data(save_data),
-	.detach(1'b0), .save_now(status[7]), .loading(pm_loading),
-	.saving_on(), .unsaved(), .present(pm_present), .active(pm_active), .note(pm_note), .saved(pm_saved)
+	.detach(1'b0), .save_now(save_now), .loading(pm_loading),
+`ifdef NGAGE_DEBUG
+	.saving_on(), .unsaved(),
+`endif
+	.present(pm_present), .active(pm_active), .note(pm_note)
 );
 
 sdram_clkout sdram_clkout
@@ -569,6 +614,18 @@ ngage_d550_boot audio_boot (
 	.rx_data(adsp_rx_data)
 );
 
+// Either debugger can use the same registered STI write tap.
+`ifdef NGAGE_DEBUG
+`define NGAGE_STI_TAP
+`elsif NGAGE_DDR_DEBUGGER
+`define NGAGE_STI_TAP
+`endif
+`ifdef NGAGE_STI_TAP
+wire        sti_we;
+wire  [3:0] sti_be;
+wire [31:0] sti_data;
+`endif
+
 upp_periph upp_periph
 (
 	.clk(clk_sys),
@@ -613,7 +670,6 @@ upp_periph upp_periph
 	.lcd_d_o(upp_lcd_d),
 	.lcd_d_oe(upp_lcd_d_oe),
 	.lcd_d_i(panel_d),
-	.lcd_active(),
 	.nem4_lcd_valid(nem4_lcd_valid),
 	.nem4_lcd_header(nem4_lcd_header),
 	.nem4_lcd_data(nem4_lcd_data),
@@ -647,45 +703,22 @@ upp_periph upp_periph
 	.rtc_days(rtc_days),
 	.rtc_date(rtc_date),
 	.c_blank(c_blank),
-	.audio_l(AUDIO_L),
-	.audio_r(AUDIO_R),
+`ifdef NGAGE_STI_TAP
 	.sti_we(sti_we),
-	.sti_addr(),
 	.sti_be(sti_be),
-	.sti_data(sti_data)
+	.sti_data(sti_data),
+`undef NGAGE_STI_TAP
+`endif
+	.audio_l(AUDIO_L),
+	.audio_r(AUDIO_R)
 );
 
-// The runtime debugger and the legacy trace use the same STI loader slot.
-// tools/ngage_runtime_diag.py reads the former, mister_trace.py the latter.
-wire        sti_we;
-wire  [3:0] sti_be;
-wire [31:0] sti_data;
+`ifdef NGAGE_DEBUG
+// the firmware's debug text (STI) to a ring in DDR3 (rtl/mister/dbg_sti.sv),
+// read by tools/mister_trace.py fetch-sti
 wire [15:0] kt_count;
 wire  [7:0] kt_dropped;
 
-// Both readers wait for ld_valid only after their own command is accepted.
-// A change of ld_own while the read is pending cannot redirect its response.
-generate if (DDR_DEBUGGER == 1) begin : g_runtime
-dbg_runtime dbg_runtime (
-	.clk(clk_sys), .reset(sys_reset), .cpu_reset(cpu_reset),
-	.sti_we(sti_we), .sti_be(sti_be), .sti_data(sti_data),
-	.fetch_pc(cpu_dbg_pc), .wb_pc(tr_wb_pc), .cpsr(tr_wb_cpsr),
-	.retire((tr_wb_valid || tr_wb_dvalid) && tr_wb_uop_last && !tr_wb_dabt[1]),
-	.fault({tr_wb_und, tr_wb_pabt, tr_wb_dabt[0]}),
-	.bus_req(cpu_req), .bus_ack(wb_ack), .bus_err(wb_err),
-	.bus_we(wb_we), .bus_addr(wb_adr), .bus_sel(wb_sel),
-	.bus_wdata(wb_dat_w), .bus_rdata(wb_dat_r),
-	.irq_src(dbg_src0), .irq_mask(dbg_en0_irq), .fiq_mask(dbg_en0_fiq),
-	.keys(32'(keys)), .status({cpu_dbg_stall, fs_note, pm_note, fs_active, pm_active,
-	                           fs_present, pm_present, mmc_active, nem4, cpu_dbg_wfi,
-	                           cpu_fiq, cpu_irq, cpu_reset, dl_loaded}),
-	.ld_rd(kt_rd), .ld_we(kt_we), .ld_addr(kt_addr), .ld_din(kt_din),
-	.ld_busy(ld_busy || ld_own != LD_TEXT), .ld_valid(ld_valid), .ld_data(ld_data),
-	.count(kt_count), .dropped(kt_dropped)
-);
-assign kt_be = 8'hFF;
-end else if (DBG_TRACE) begin : g_sti
-assign kt_rd = 1'b0;
 dbg_sti dbg_sti
 (
 	.clk(clk_sys),
@@ -701,16 +734,7 @@ dbg_sti dbg_sti
 	.count(kt_count),
 	.dropped(kt_dropped)
 );
-end else begin : g_nosti
-assign kt_rd = 1'b0;
-assign kt_we = 1'b0;
-assign kt_addr = 29'd0;
-assign kt_din = 64'd0;
-assign kt_be = 8'd0;
-assign kt_count = 16'd0;
-assign kt_dropped = 8'd0;
-wire unused_sti = &{1'b0, sti_we, sti_be, sti_data};
-end endgenerate
+`endif
 
 ///////////////////////   CPU   ////////////////////////////////
 
@@ -743,7 +767,9 @@ end
 // crossed the device to the whole CPU, 3.2 ns of routing at 104 MHz).
 (* maxfan = 32 *) reg cpu_reset /* verilator public_flat_rd */ = 1'b1;
 wire        pd_busy;
+`ifdef NGAGE_DEBUG
 wire  [3:0] pd_patched /* verilator public_flat_rd */;
+`endif
 reg         pd_start = 1'b0, pd_busy_q = 1'b0;
 reg         pd_done /* verilator public_flat_rd */ = 1'b0;
 wire        pd_wanted = pm_present && rtc_valid;
@@ -757,14 +783,19 @@ end
 
 pmm_date pmm_date (
 	.clk(clk_sys), .reset(sys_reset),
-	.start(pd_start), .nem4(nem4), .date(rtc_date), .busy(pd_busy), .patched(pd_patched),
+	.start(pd_start), .nem4(nem4), .date(rtc_date), .busy(pd_busy),
+`ifdef NGAGE_DEBUG
+	.patched(pd_patched),
+`endif
 	.ld_rd(pd_rd), .ld_we(pd_we), .ld_addr(pd_addr), .ld_din(pd_din), .ld_be(pd_be),
 	.ld_busy(ld_busy || ld_own != LD_DATE), .ld_valid(ld_valid), .ld_data(ld_data)
 );
 
 always @(posedge clk_sys) cpu_reset <= mem_reset | ~images_ready | rtc_wait |
 	(cpu_reset && pd_wanted && !pd_done) | pd_start | pd_busy;
+`ifdef NGAGE_DEBUG
 wire unused_pd = &{1'b0, pd_patched};
+`endif
 
 wire        cpu_req, cpu_we, cpu_burst;
 wire  [1:0] cpu_bte;
@@ -827,7 +858,8 @@ arm925t arm925t
 	.dbg_d_rdata(tr_d_rdata)
 );
 
-// the hardware trace (rtl/mister/dbg_trace.sv, DBG_TRACE): rings dumped to
+`ifdef NGAGE_DEBUG
+// the hardware trace (rtl/mister/dbg_trace.sv): rings dumped to
 // DDR3 on an abort, an undefined instruction or a trigger (dbg_trig below);
 // tools/mister_trace.py reads them
 wire        dbg_trig;
@@ -835,7 +867,6 @@ wire  [7:0] tr_dumps, tr_triggers;
 wire        tr_dumping;
 wire [31:0] tr_trig_pc;
 
-generate if (DBG_TRACE) begin : g_trace
 dbg_trace dbg_trace
 (
 	.clk(clk_sys),
@@ -878,19 +909,7 @@ dbg_trace dbg_trace
 	.dumping(tr_dumping),
 	.trig_pc(tr_trig_pc)
 );
-end else begin : g_notrace
-assign tr_we = 1'b0;
-assign tr_addr = 29'd0;
-assign tr_din = 64'd0;
-assign tr_be = 8'd0;
-assign tr_dumps = 8'd0;
-assign tr_triggers = 8'd0;
-assign tr_dumping = 1'b0;
-assign tr_trig_pc = 32'd0;
-wire unused_trace = &{1'b0, tr_wb_valid, tr_wb_dvalid, tr_wb_uop_last, tr_wb_dabt, tr_wb_pabt, tr_wb_und,
-                      tr_wb_swi, tr_wb_irq, tr_wb_fiq, tr_wb_pc, tr_wb_cpsr, tr_wb_cpsr_nxt, tr_d_done, tr_d_we,
-                      tr_d_va, tr_d_sel, tr_d_wdata, tr_d_rdata, dbg_trig};
-end endgenerate
+`endif
 
 // the Wishbone port is the CPU's
 assign wb_cyc   = cpu_req;
@@ -902,24 +921,21 @@ assign wb_sel   = cpu_be;
 assign wb_cti   = cpu_burst ? 3'b010 : 3'b111;
 assign wb_bte   = cpu_bte;
 
-// On-screen messages: only for a file the core cannot use and for the
-// answer to "Save C: and PMM now". A start that goes well shows none.
-// Queued, with a low cycle between pulses, so that two events on the same
-// clock both get shown.
-wire  [6:0] info_events = {flash_size_error, pm_saved, pm_note == 2'd3, pm_note == 2'd2,
-                           fs_saved, fs_note == 2'd3, fs_note == 2'd2};
-reg   [6:0] info_pending = 0;
+// Only report files that cannot be used or written.
+wire  [4:0] info_events = {flash_size_error, pm_note == 2'd3, pm_note == 2'd2,
+                           fs_note == 2'd3, fs_note == 2'd2};
+reg   [4:0] info_pending = 0;
 reg   [7:0] info_q = 0;
 reg         info_req_q = 0;
 reg   [7:0] info_next;
-reg   [6:0] info_mask;
+reg   [4:0] info_mask;
 always @* begin
 	info_next = 0;
 	info_mask = 0;
-	for (int i = 6; i >= 0; i--) begin
+	for (int i = 4; i >= 0; i--) begin
 		if (info_pending[i]) begin
 			info_next = 8'(i + 1);
-			info_mask = 7'(1 << i);
+			info_mask = 5'(1 << i);
 		end
 	end
 end
@@ -959,8 +975,10 @@ mmc_card mmc_card
 	.dat_o(card_dat_o),
 	.dat_oe(card_dat_oe),
 	.stop_queued(!dbg_src0[23]),
+`ifdef NGAGE_DEBUG
 	.present(),
 	.write_protected(),
+`endif
 	.active(mmc_active),
 	.img_mounted(img_mounted[4]),
 	.img_readonly(img_readonly),
@@ -1035,8 +1053,10 @@ wire [15:0] scan_rgb;
 wire [15:0] panel_rgb;
 wire        lcd_on;
 
+`ifdef NGAGE_DEBUG
 wire       lcd_frame_ev, lcd_pix_ev;
 wire [7:0] lcd_pix_y;
+`endif
 
 lcd_panel lcd_panel
 (
@@ -1055,18 +1075,47 @@ lcd_panel lcd_panel
 	.d_i(lcd_d),
 	.d_o(panel_d),
 	.d_oe(panel_d_oe),
-	.te(),
-	.te_ext_sel(1'b0),
-	.te_ext(1'b0),
 	.scan_en(scan_en),
 	.scan_x(scan_x),
 	.scan_y(scan_y),
 	.scan_rgb(panel_rgb),
-	.display_on(lcd_on),
+`ifdef NGAGE_DEBUG
 	.frame_ev(lcd_frame_ev),
 	.pix_ev(lcd_pix_ev),
-	.pix_y(lcd_pix_y)
+	.pix_y(lcd_pix_y),
+`endif
+	.display_on(lcd_on)
 );
+
+`ifdef NGAGE_DDR_DEBUGGER
+// The runtime recorder has its own loader slot so both debuggers can
+// observe the same writes without enabling or displacing one another.
+generate if (`NGAGE_DDR_DEBUGGER == 1) begin : g_runtime
+dbg_runtime dbg_runtime (
+	.clk(clk_sys), .reset(sys_reset), .cpu_reset(cpu_reset),
+	.sti_we(sti_we), .sti_be(sti_be), .sti_data(sti_data),
+	.fetch_pc(cpu_dbg_pc), .wb_pc(tr_wb_pc), .cpsr(tr_wb_cpsr),
+	.retire((tr_wb_valid || tr_wb_dvalid) && tr_wb_uop_last && !tr_wb_dabt[1]),
+	.fault({tr_wb_und, tr_wb_pabt, tr_wb_dabt[0]}),
+	.bus_req(cpu_req), .bus_ack(wb_ack), .bus_err(wb_err),
+	.bus_we(wb_we), .bus_addr(wb_adr), .bus_sel(wb_sel),
+	.bus_wdata(wb_dat_w), .bus_rdata(wb_dat_r),
+	.irq_src(dbg_src0), .irq_mask(dbg_en0_irq), .fiq_mask(dbg_en0_fiq),
+	.keys(32'(keys)), .status({cpu_dbg_stall, fs_note, pm_note, fs_active, pm_active,
+	                           fs_present, pm_present, mmc_active, nem4, cpu_dbg_wfi,
+	                           cpu_fiq, cpu_irq, cpu_reset, dl_loaded}),
+	.ld_rd(rt_rd), .ld_we(rt_we), .ld_addr(rt_addr), .ld_din(rt_din),
+	.ld_busy(ld_busy || ld_own != LD_RUNTIME), .ld_valid(ld_valid), .ld_data(ld_data),
+	.count(), .dropped()
+);
+end else begin : g_no_runtime
+wire unused_sti = &{1'b0, sti_we, sti_be, sti_data};
+assign rt_rd = 1'b0;
+assign rt_we = 1'b0;
+assign rt_addr = 29'd0;
+assign rt_din = 64'd0;
+end endgenerate
+`endif
 
 // The debug overlay (OSD "Debug overlay"): the CPU's PC, status bits and
 // 32-bit words as white pixels; tools/mister_dbg.py has the row layout and
@@ -1407,15 +1456,15 @@ wire        dbg_bit   = dbg_pcrow_q ? dbg_pc_q[5'd31 - dbg_col_q] :
                         dbg_strow_q ? dbg_bits_q[3'd7 - 3'(dbg_col_q)] :
                                       dbg_word_q[5'd31 - dbg_col_q];
 wire [15:0] dbg_rgb   = dbg_bit ? 16'hFFFF : 16'h0000;
-`else
-wire        dbg_on = 1'b0, dbg_pcrow_q = 1'b0, dbg_strow_q = 1'b0, dbg_wrow_q = 1'b0;
-wire [15:0] dbg_rgb = 16'h0000;
-assign dbg_trig = 1'b0;
-wire unused_dbg = &{1'b0, cpu_dbg_pc, cpu_dbg_stall, cpu_dbg_dcache, cpu_dbg_icache, dbg_dma_owner, cpu_dbg_wfi, dbg_src0, dbg_en0_irq,
-                    dbg_en0_fiq, tr_trig_pc, tr_dumps, tr_triggers, tr_dumping, kt_count, kt_dropped,
-                    lcd_frame_ev, lcd_pix_ev, lcd_pix_y, status[8], fs_present};
-`endif
 assign scan_rgb = (dbg_on && (dbg_pcrow_q || dbg_strow_q || dbg_wrow_q)) ? dbg_rgb : panel_rgb;
+`else
+assign scan_rgb = panel_rgb;
+wire unused_dbg = &{1'b0, cpu_dbg_pc, cpu_dbg_stall, cpu_dbg_dcache, cpu_dbg_icache, dbg_dma_owner, cpu_dbg_wfi,
+                    dbg_src0, dbg_en0_irq, dbg_en0_fiq, status[8], fs_present,
+                    tr_wb_valid, tr_wb_dvalid, tr_wb_uop_last, tr_wb_dabt, tr_wb_pabt, tr_wb_und,
+                    tr_wb_swi, tr_wb_irq, tr_wb_fiq, tr_wb_pc, tr_wb_cpsr, tr_wb_cpsr_nxt,
+                    tr_d_done, tr_d_we, tr_d_va, tr_d_sel, tr_d_wdata, tr_d_rdata};
+`endif
 
 wire       ce_pix;
 wire       hs, vs, hblank, vblank;
@@ -1435,7 +1484,9 @@ video_out video_out
 	.vsync(vs),
 	.hblank(hblank),
 	.vblank(vblank),
+`ifdef NGAGE_DEBUG
 	.de(),
+`endif
 	.red(r),
 	.green(g),
 	.blue(b),

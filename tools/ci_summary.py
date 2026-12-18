@@ -105,7 +105,12 @@ def table(folder, artifacts=None, run_url=''):
     if timed:
         worse = {r['seed']: min(r['setup_s100'], r['setup_sm40']) for r in timed}
         best = max(worse, key=worse.get)
-        met = sum(worse[r['seed']] >= 0 and r.get('hold', 0) >= 0 for r in timed)
+        if artifacts:
+            # Match the retry decision, including checks other than setup and hold.
+            names = {name for name, _ in artifacts}
+            met = sum(f"NGage-rbf-timing-met-seed{r['seed']}" in names for r in rows)
+        else:
+            met = sum(worse[r['seed']] >= 0 and r.get('hold', 0) >= 0 for r in timed)
         print(f'Worse slow corner: {statistics.mean(worse.values()):.3f} ns on average, '
               f'best {worse[best]:.3f} ns (seed {best}). '
               f'104 MHz met by {met} of {len(rows)} builds.')
