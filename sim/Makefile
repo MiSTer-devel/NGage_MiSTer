@@ -259,11 +259,10 @@ $(BUILD)/runtime/Vdbg_runtime: $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/mister/d
 runtime: $(BUILD)/runtime/Vdbg_runtime
 	cd $(BUILD)/runtime && $< $(RUNFLAGS) && python3 $(ROOT)/sim/harness/runtime_test.py
 
-# Separate build directory so an enabled recorder cannot leak into top.
+# The normal board build already includes the whole debugger.
 .PHONY: top-debugger
-top-debugger:
-	$(MAKE) BUILD=$(BUILD)/debugger BOARD_DEBUG= VEXTRA=-DNGAGE_DDR_DEBUGGER=1 $(BUILD)/debugger/top/Vemu
-	cd $(ROOT) && $(BUILD)/debugger/top/Vemu $(RUNFLAGS) --firmware-only --debugger
+top-debugger: $(BUILD)/top/Vemu
+	cd $(ROOT) && $< $(RUNFLAGS) --firmware-only
 
 # The firmware on the whole core (sim/harness/coreboot_main.cpp): not in
 # `make test`, it needs the flash images (tools/mkimage.py; firmware, never

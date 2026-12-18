@@ -3,20 +3,23 @@
 
     tools/mister_trace.py fetch OUT.bin [--dumps N]
     tools/mister_trace.py fetch-devmem OUT.bin [--dump N] [--pc N] [--data N] [--bus N]
-    tools/mister_trace.py fetch-sti OUT.txt
+    tools/mister_trace.py fetch-sti OUT.txt [--legacy]
     tools/mister_trace.py show DUMP.bin [--dump N] [--pc N] [--data N] [--bus N] [--rom CS0 CS1]
 
 Set MISTER_HOST to the SSH host (default mister). dbg_trace.sv stores
 abort dumps at 0x33000000 + n * 0x40000 in DDR3. Fetch reads four dumps
 by default. If the kernel rejects bulk reads, fetch-devmem reads the
 header and latest PC, data and bus entries individually (200, 200, 100).
-Fetch-sti reads the 64 KiB kernel log at 0x33100000.
+Fetch-sti uses the runtime reader over SSH (Python 3 on MiSTer). Use
+--legacy for the earlier raw 64 KiB log at 0x33100000.
 
 Show selects the most recent dump and prints up to 400 PC entries, 200
 data entries and 100 bus beats. Supply both ROMs to disassemble code with
 arm-none-eabi-objdump.
 """
+import json
 import os
+from pathlib import Path
 import struct
 import subprocess
 import sys
@@ -88,7 +91,7 @@ def fetch_devmem(out, which, npc, nd, nb, host):
     print("dump %d: header and the newest %d pc, %d data, %d bus entries (%d words)" % (which, npc, nd, nb, len(words)))
 
 
-def fetch_sti(out, host):
+def legacy_sti(host):
     base = 0x33100000
     count = devmem_words(host, [base + 0x10000])[0]
     n = count & 0xFFFF
@@ -103,6 +106,31 @@ def fetch_sti(out, host):
     text = bytearray()
     for o in order:
         text.append((byaddr[o & ~3] >> (8 * (o & 3))) & 0xFF)
+    return text, wrapped
+
+
+def runtime_sti(host):
+    # Run the same sealed-record reader used for live capture. A missing
+    # header must not silently fall back to stale bytes from an older core.
+    reader = Path(__file__).with_name("ngage_runtime_diag.py")
+    result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR",
+                             "root@" + host, "python3 -"],
+                            input=reader.read_bytes(), stdout=subprocess.PIPE, check=True)
+    text = bytearray()
+    wrapped = False
+    for line in result.stdout.splitlines():
+        event = json.loads(line)
+        if event["type"] == "text":
+            text.extend(bytes.fromhex(event["raw_hex"]))
+        elif event["type"] == "reader_gap":
+            wrapped = True
+        elif event["type"] == "producer_drops" and event["total"]:
+            print("Dropped %d STI writes" % event["total"], file=sys.stderr)
+    return text, wrapped
+
+
+def fetch_sti(out, host, legacy=False):
+    text, wrapped = legacy_sti(host) if legacy else runtime_sti(host)
     with open(out, "w") as f:
         for c in text:
             if c in (0xC0, 0xE0, 0x0D):
@@ -236,7 +264,7 @@ def main():
         fetch(a[1], dumps, host)
         return
     if a[0] == "fetch-sti":
-        fetch_sti(a[1], os.environ.get("MISTER_HOST", "mister"))
+        fetch_sti(a[1], os.environ.get("MISTER_HOST", "mister"), "--legacy" in a)
         return
     if a[0] == "fetch-devmem":
         host = os.environ.get("MISTER_HOST", "mister")

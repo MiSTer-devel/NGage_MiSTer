@@ -40,30 +40,33 @@ menu can change placement.
   `BUILD_HOST=myserver BUILD_DIR=dev/mister/ngage-build ./build.sh`.
   Use a dedicated directory. [The script](../build.sh) runs
   `rsync --delete` there and fetches the RBF and reports over SSH.
-- For hardware debugging, enable `NGAGE_DEBUG=1` in `NGage.qsf` before
-  compiling. Turn on **Debug overlay** in the OSD and decode a capture
-  with [mister_dbg.py](../tools/mister_dbg.py). The same flag enables
-  CPU and bus traces and the firmware STI log in DDR3. Read them with
-  [mister_trace.py](../tools/mister_trace.py). The board benches also
-  set this flag to expose the signals they check.
 
-### DDR runtime debugger
+### Debugger
 
 Check **enable_debugger** in **Actions → CI Build → Run workflow**.
-The checkbox starts unchecked. Pull request builds and ordinary local builds
-omit the recorder. For a local diagnostic build, add this line to
-`NGage.qsf` before compiling and remove it afterwards.
+For local builds, uncomment the following line in `NGage.qsf` before
+compiling. Leave it commented for a release build.
 
 ```tcl
-set_global_assignment -name VERILOG_MACRO "NGAGE_DDR_DEBUGGER=1"
+set_global_assignment -name VERILOG_MACRO "NGAGE_DEBUG=1"
 ```
 
-The artifact name starts with `NGage-rbf-debugger-`. Its
-`build-info.txt` shows `DDR debugger: on`. Check the timing report for
-that fit. The recorder adds fanout and shares DDR bandwidth with flash
-and saves. It has no OSD switch. The workflow leaves `NGAGE_DEBUG`
-off. If both flags are set locally, the runtime recorder and the legacy
-trace buffers share the STI tap and write to separate DDR areas.
+This single compile-time flag enables the overlay, counters, exception
+trace, firmware text and periodic snapshots. The checkbox defaults to
+off and pull request builds leave it off. A diagnostic artifact starts
+with `NGage-rbf-debugger-`. Its `build-info.txt` shows `DDR debugger: on`.
+Check timing for that fit. The debugger adds fanout, uses block RAM and
+shares DDR bandwidth with flash and saves.
+
+* Turn on **Debug overlay** in the OSD and decode a screenshot with
+  [mister_dbg.py](../tools/mister_dbg.py). Hiding the overlay leaves
+  the recorders running.
+* Use [mister_trace.py](../tools/mister_trace.py) for exception-triggered
+  CPU, data and bus histories. Its `fetch-sti OUT.txt` command extracts
+  readable text from the same ring used by the live reader below.
+  Use `fetch-sti OUT.txt --legacy` only with earlier raw-ring builds.
+* The text ring retains 1,024 STI writes of one to four bytes each.
+  For longer logs, start the live reader before reproducing the issue.
 
 With a debugger build running, replace `MISTER` with the host name.
 The reader needs Python 3 on MiSTer and maps only the diagnostic area
@@ -92,7 +95,7 @@ running build. A stalled DDR path can also prevent publication.
   a snapshot copy. The counters and STI capture continue. The 32-bit cycle
   counter wraps about every 41 seconds.
 
-The NGT3 format uses 64 KiB at `0x331f0000`, after the legacy STI ring
+The NGT3 format uses 64 KiB at `0x331f0000`, after the exception dumps
 and before PMM at `0x33200000`. The earlier core's diagnostic address
 falls inside CS0 here. At startup the recorder reads the retained session
 number once and increments it. A CPU reset preserves the session.
@@ -104,8 +107,8 @@ before reuse. The reader checks it before and after the copy.
 
 Run `make -C sim runtime top-debugger` to test the recorder and reader
 under stalls, overflow, wrap and reset, then boot the whole-core test
-programs with only the runtime recorder. The normal `top` bench enables
-the overlay and legacy traces. For offline decoding use
+programs with the debugger. The normal `top` bench also checks the
+overlay. For offline decoding use
 `python3 tools/ngage_runtime_diag.py --file sim/build/runtime/sample.bin`.
 
 ## Tests

@@ -2,7 +2,7 @@
 // devices, stand-ins for hps_io and video_mixer (sim/stubs), and a model of
 // the DDRAM port.
 //
-//   Vemu [--out DIR] [--firmware-only] [--debugger]
+//   Vemu [--out DIR] [--firmware-only]
 //
 //  * with no firmware the panel sleeps and the outputs show a black 176x208
 //    frame;
@@ -234,7 +234,7 @@ struct Bench {
 					if (!(t->DDRAM_BE >> i & 1)) continue;
 					uint64_t a = byte + i;
 					if (a >= 0x331F0000u && a < 0x33200000u) continue;
-					if ((a < DDR_BASE || a >= 0x33110008u) && // flash, trace and STI
+					if ((a < DDR_BASE || a >= 0x33100000u) && // flash and exception trace
 					    (a < 0x33200000u || a >= 0x33210000u)) ddr_stray = true;
 				}
 				if (byte >= 0x331F0000u && byte < 0x33200000u) debug_writes++;
@@ -323,10 +323,14 @@ bool dark(const sim::Image &got) {
 int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
 	std::string out = "sim/build/out";
-	bool firmware_only = false, debugger = false;
+	bool firmware_only = false;
+#ifdef NGAGE_DEBUG
+	constexpr bool debugger = true;
+#else
+	constexpr bool debugger = false;
+#endif
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
-		else if (!strcmp(argv[i], "--debugger")) debugger = true;
 		else if (!strcmp(argv[i], "--firmware-only")) firmware_only = true;
 	}
 	Bench b;
@@ -629,12 +633,8 @@ int main(int argc, char **argv) {
 			CHECK_EQ(b.dm.half(0x331F0008u), 1, "first runtime STI record");
 			CHECK(!memcmp(&b.dm.byte(0x331F0130u), "TEST", 4), "runtime STI byte order");
 			CHECK_EQ(b.dm.byte(0x331F0134u), 15, "all four STI lanes");
+			CHECK(memcmp(&b.ddr[0x02000000], "NGAGETRC", 8) == 0, "hardware trace header in DDR3");
 		}
-#ifdef NGAGE_DEBUG
-		CHECK(memcmp(&b.ddr[0x02100000], "TEST", 4) == 0, "STI byte order in DDR3");
-		CHECK_EQ(b.dm.half(0x33110000), 4, "STI byte count");
-		CHECK(memcmp(&b.ddr[0x02000000], "NGAGETRC", 8) == 0, "hardware trace header in DDR3");
-#endif
 		CHECK(!b.ddr_stray, "unexpected DDR3 write during debug capture");
 	}
 

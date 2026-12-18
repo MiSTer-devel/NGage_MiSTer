@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check the read-only reader against dbg_runtime's simulated DDR writes."""
+import json
 from pathlib import Path
+from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from ngage_runtime_diag import Reader
+import mister_trace
 
 
 def select(events, kind):
@@ -17,6 +20,17 @@ events = reader.poll()
 assert not reader.poll()
 assert select(events, 'session')[0]['session'] == 42
 assert [(e['text'], e['generation']) for e in select(events, 'text')] == [('xB', 0), ('ABC\n', 1)]
+# The plain-text command consumes the same events as the live JSONL log.
+with patch('mister_trace.subprocess.run') as ssh:
+    ssh.return_value.stdout = b'\n'.join(json.dumps(e).encode() for e in events)
+    mister_trace.fetch_sti('sample.txt', 'test')
+    assert Path('sample.txt').read_bytes() == b'xBABC\n'
+    assert ssh.call_args[1]['input'] == (Path(__file__).resolve().parents[2] /
+                                         'tools/ngage_runtime_diag.py').read_bytes()
+with patch('mister_trace.devmem_words', side_effect=[[4], [0x54534554]]):
+    mister_trace.fetch_sti('legacy.txt', 'test', legacy=True)
+    assert Path('legacy.txt').read_bytes() == b'TEST'
+
 snap, = select(events, 'snapshot')
 assert snap['sequence'] == 2 and snap['reset_generation'] == 1
 assert snap['values']['retired'] == snap['values']['bus_beats'] == 24

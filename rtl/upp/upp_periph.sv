@@ -63,13 +63,6 @@
 // in its third (the storage and block read data are registered), later while
 // a block is busy (a full FIFO, a bus read from the panel, MMC data still on
 // its way, a CBUS transfer).
-// Either debugger can use the same registered STI write tap.
-`ifdef NGAGE_DEBUG
-`define NGAGE_STI_TAP
-`elsif NGAGE_DDR_DEBUGGER
-`define NGAGE_STI_TAP
-`endif
-
 module upp_periph #(
 	parameter int TIMER_DIV          = 3,              // 104 / 3 = 34.67 MHz
 	parameter int MMC_DIV            = 4,              // 104 / 4 = 26 MHz (12 is the phone's own rate, the service manual's 8.66 MHz, for an accuracy build)
@@ -186,7 +179,7 @@ module upp_periph #(
 	input  logic [31:0] rtc_date,
 	input  logic        c_blank,       // HLE 0x0C1F0104 bit 0: CS1's C: area is erased
 
-`ifdef NGAGE_STI_TAP
+`ifdef NGAGE_DEBUG
 	// writes to the STI trace window
 	output logic        sti_we,
 	output logic [3:0]  sti_be,
@@ -803,8 +796,7 @@ module upp_periph #(
 		end
 	end
 
-`ifdef NGAGE_STI_TAP
-`undef NGAGE_STI_TAP
+`ifdef NGAGE_DEBUG
 	// ------------------------------------------------------------------
 	// STI trace window
 	// ------------------------------------------------------------------

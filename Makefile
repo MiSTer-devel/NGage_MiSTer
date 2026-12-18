@@ -2,7 +2,7 @@ VERILATOR ?= verilator
 
 # Modules linted as tops of their own, so that a block is checked with its
 # default parameters even where the shell ties ports off.
-LINT_TOPS := emu lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_input ddram_loader dbg_trace dbg_sti dbg_runtime dbg_counters \
+LINT_TOPS := emu lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_input ddram_loader dbg_trace dbg_runtime dbg_counters \
              sdram ddram_flash upp_bus ngage_mem flash_save pmm_date rtc_wall \
              upp_periph upp_intc upp_timers upp_dma upp_mmc upp_lcdif upp_uif upp_cbus upp_gpio upp_dsp_pcm upp_pcm \
              upp_mdi upp_mdi_peer upp_nem4_keypad upp_simif upp_test_sim wb_arb2
@@ -33,8 +33,6 @@ lint:
 	done
 	@echo "lint emu (debug)"
 	@$(VERILATOR) --lint-only -Wall -DNGAGE_DEBUG=1 --top-module emu -f lint/rtl.f
-	@echo "lint emu (DDR runtime debugger)"
-	@$(VERILATOR) --lint-only -Wall -DNGAGE_DDR_DEBUGGER=1 --top-module emu -f lint/rtl.f
 	@echo "lint arm925t (sources)"
 	@$(VERILATOR) --lint-only -Wall --top-module arm925t -Irtl/cpu lint/exclusions.vlt \
 		sim/stubs/altsyncram.sv sim/stubs/altdpram.sv $(CPU_LINT_SRCS)
