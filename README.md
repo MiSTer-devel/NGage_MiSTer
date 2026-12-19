@@ -88,8 +88,9 @@ confirmation before powering off.
 | Clock on a black screen | Press any key to dismiss the screen saver. |
 | Sonic N shows a muted speaker | Press 0 (Y) a few times to raise the volume. |
 
-Bluetooth multiplayer is unavailable. The QD can search for devices,
-but the core has no radio.
+The QD starts offline. [Virtual Bluetooth](docs/BLUETOOTH.md) requires
+a version of MiSTer Main with N-Gage support. Use **QD Bluetooth → Host**
+or **Join** to play over a trusted network.
 
 [Known issues](docs/TODO.md) ·
 [RetroTINK 4K profile](docs/RETROTINK4K.md) ·

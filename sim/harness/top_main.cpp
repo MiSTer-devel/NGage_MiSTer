@@ -485,6 +485,38 @@ int main(int argc, char **argv) {
 	}
 	CHECK(b.infos.empty(), "a message on a start that went well");
 
+	auto bt_action = [&](int bit) {
+		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << bit;
+		b.ticks(4);
+		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
+		b.ticks(8);
+	};
+	auto bt_mask = [&]() { return R.emu__DOT__hps_io__DOT__sim_menumask & 12; };
+	CHECK(!bt_mask() && b.t->UART_DTR, "QD starts offline with Host and Join available");
+	bt_action(18);
+	CHECK(bt_mask() == 12 && !b.t->UART_DTR && !b.t->UART_RTS, "Host claims the UART");
+	bt_action(20);
+	CHECK(!bt_mask() && b.t->UART_DTR && !R.emu__DOT__cpu_reset, "cancel without reboot");
+	bt_action(19);
+	constexpr int bit_clocks = (104000000 + 115200) / 230400;
+	b.ticks(11 * bit_clocks);
+	for (int byte : {0xf1, 0xf2}) {
+		for (int i = 0; i < 10; ++i) {
+			b.t->UART_RXD = ((0x200 | byte << 1) >> i) & 1;
+			b.ticks(bit_clocks);
+		}
+	}
+	CHECK(R.emu__DOT__cpu_reset && !b.t->UART_DTR, "Join resets with DTR asserted");
+	b.ticks(160000);
+	CHECK(bt_mask() == 12 && !b.t->UART_RTS && !R.emu__DOT__cpu_reset, "only Disconnect enabled");
+	b.t->UART_DSR = 1; b.ticks(20);
+	CHECK(b.infos == std::vector<int>{7} && !R.emu__DOT__cpu_reset, "loss reports once without reboot");
+	b.infos.clear();
+	bt_action(20);
+	CHECK(R.emu__DOT__cpu_reset && b.t->UART_DTR, "Disconnect resets and releases DTR");
+	b.ticks(160000);
+	CHECK(!bt_mask() && b.t->UART_RTS && !R.emu__DOT__cpu_reset, "offline after disconnect");
+
 	// an MMC image: the card reads its sidecar block
 	b.img.assign(4096 * 512 + 512, 0x11);
 	memcpy(&b.img[4096 * 512], "NGAGEMMC", 8);
@@ -697,6 +729,8 @@ int main(int argc, char **argv) {
 		const std::vector<uint8_t> cs2_prefix = {0x78, 0x56, 0x34, 0x12};
 		b.download(4, cs2_prefix, true, 16u << 20, 8u << 20);
 		CHECK(R.emu__DOT__nem4 && R.emu__DOT__images_in, "8 + 16 MiB selects NEM-4");
+		bt_action(18);
+		CHECK(bt_mask() == 4 && b.t->UART_DTR, "Bluetooth stays disabled on NEM-4");
 		CHECK(memcmp(&b.ddr[0x01800000], cs2_prefix.data(), cs2_prefix.size()) == 0, "F4 second half lands in CS2");
 		CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "NEM-4 CS2 load preserves C:");
 		b.ticks(50000);
