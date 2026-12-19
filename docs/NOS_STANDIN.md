@@ -12,7 +12,7 @@ Each ring holds 250 halfwords. Words carry the high byte first.
 The 16-bit length at bytes 4–5 counts the bytes after it.
 
 Once NOS enables the link and sets both pointers, the
-[MDI controller](../rtl/upp/upp_mdi.v) waits 20 slow counter ticks
+[MDI controller](../rtl/upp/upp_mdi.v) waits 20 ticks at 64 Hz on both models
 and sends `0000 7CD0 0001 0400`. NOS waits for this announcement
 before Symbian starts the file server.
 The [DSP model](../rtl/upp/upp_mdi_peer.v) answers version query
