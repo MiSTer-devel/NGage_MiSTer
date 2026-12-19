@@ -87,6 +87,12 @@ On the QD, the kernel converts microseconds using `34666 / 1000`
 and a reload of 406,250. Timer 0 supplies the system tick, Timer 1
 handles high-resolution deadlines and Timer 4 runs as a one-shot.
 
+On NEM-4, Timer 5 in mode 1 counts the 32.768 kHz sleep clock.
+[Paired Timer 0 and Timer 5 readings from a phone](https://github.com/ngagesdk/ngage-emu/blob/966b33bccc65293e39d713c27e21ae2203f55368/docs/ACCURACY.md#live-hardware-findings-ngpeek)
+support 512 Timer 5 counts per Timer 0 period. Across five intervals,
+the measured Timer 0 phase differed from that ratio by less than one
+Timer 5 tick. The measurements do not establish Timer 5 expiry behavior.
+
 | Offset | Register | Behavior | Evidence | Confidence |
 | --- | --- | --- | --- | --- |
 | `+0x04` | Control | Bit 1 runs with automatic reload. Bit 0 alone selects one-shot mode. Zero stops the count. | Boot `0x31AC`, Timer 1 `0x5031CA78`, kernel `0x5031EA58` | B for bit 1, C for bit 0 |
@@ -222,13 +228,19 @@ Bluetooth events. The following NOS addresses refer to QD 4.10.
 | `+0x100` | Group 1 status | Write ones to clear keypad (2, 3), deadline (7), MDI (9, 10) and software (12, 13). Bit 15 is storage. | NOS `0x514C198A`, `ekeyb` `0x5041CD6C` | B |
 | `+0x102` | Group 2 status | Bit 4 latches Bluetooth events. Only enabled events read high and raise source 25. Write 1 to clear. | `cbus.dll` `0x5037D5BC`, `btldd` `0x503F0B68` | A for bit, C for masking |
 | `+0x112` | Calibration counter | Counts down at 32.768 kHz through zero, then reloads | NOS `0x514C2C7C` | B |
-| `+0x114` | Calibration window | 16-bit reload. Reset and a zero write select `0x0080`. | NOS waits half a window | C for default |
-| `+0x116`, `+0x118` | NOS count and compare | Advances at 64 Hz, once per 512 calibration ticks, independent of the window. A match sets status bit 7. | NOS `0x514AF288`, `0x514AF37C` | B |
+| `+0x114` | Calibration window | 16-bit reload. Reset and a zero write select `0x0080` on QD and `0x009F` on NEM-4. | NOS waits half a window | C for default |
+| `+0x116`, `+0x118` | NOS count and compare | QD counts at 64 Hz independently of the window. NEM-4 counts window wraps. A match sets status bit 7. | NOS `0x514AF288`, `0x514AF37C` | B for QD, C for NEM-4 |
 | `+0x200–0x20F` | GENIO pins | Offsets `0x202` and `0x206` set bits, `0x204` and `0x208` clear them. UEM loopback routes drive inputs 1, 3 and 17. | NOS `0x516A1D20` | B |
 | `+0x210–0x218` | GENIO configuration | Storage | Bootstrap `0x3A24`, `0x67C0` | B |
 | `+0x21C`, `+0x21E` | MBUS command and loopback | Command bits `0x9818` read clear. Loopback bit 6 follows bit 7. | NOS `0x515B9188` and `0x516A14E2` | B |
 | `+0x504` | FBUS transmit status | Idle value `0x01D0` | NOS `0x515BA844` tests status and `0x515BA8A6` checks `0x01C0` | B |
 | `+0x538`, `+0x53C` | Unknown | Storage | Kernel `0x5031E410` before trace setup | C |
+
+[NEM-4 phone snapshots](https://github.com/ngagesdk/ngage-emu/blob/966b33bccc65293e39d713c27e21ae2203f55368/docs/HARDWARE.md#measured-on-a-device)
+show a reload of 159 and about 202 increments per second at `+0x116`.
+Counting through zero gives 160 sleep ticks per window, or 204.8 Hz.
+The RTL assumes the same relationship at other reloads. The reset
+value, zero-write behavior and NEM-4 interrupt bits still need a trace.
 
 ### SIM interface
 

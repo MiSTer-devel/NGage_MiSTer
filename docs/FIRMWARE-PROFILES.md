@@ -152,8 +152,10 @@ the phone can stop at “Insert SIM card”.
   SIMIF share FIQ 26. Game audio uses the [internal DSP link](NOS_STANDIN.md#audio).
 - CBUS device 5 uses register storage on NEM-4. Only the QD enables
   the [Bluetooth controller](BLUETOOTH.md).
-- General timers run at 26 MHz on NEM-4 and 104/3 MHz on QD. The NOS
-  comparator runs at 64 Hz on both models.
+- General timers run at 26 MHz on NEM-4 and 104/3 MHz on QD. On NEM-4,
+  [Timer 5 in mode 1](UPP_WD2.md#timers-0x0c120a00) counts at 32.768 kHz
+  and the NOS counter advances at 204.8 Hz with the default reload.
+  The QD NOS counter stays at 64 Hz.
 - NEM-4 sends packed LCD commands under `0x09200000` and RGB444 pixel
   pairs under `0x8924xxxx`. Both profiles write the same RGB565 framebuffer.
 - [NEM-4 keypad wiring](../rtl/upp/upp_nem4_keypad.v) puts the rocker

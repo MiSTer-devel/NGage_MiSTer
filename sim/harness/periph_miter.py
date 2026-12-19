@@ -67,6 +67,12 @@ ref = renamed(show('upp_periph.sv'), [('module upp_periph #(', 'module upp_perip
                                       ('\tupp_euart euart1 (', '\tupp_euart_ref euart1 (')])
 # The reference instantiates today's LCD and SIM. Drop their retired monitor pins.
 ref = ref.replace('\t\t.active(lcd_active),\n', '').replace('\t\t.overflow(),\n', '')
+# Both sides use today's UIF and timers. Keep the old 64 Hz MDI wire.
+if '.qd_keypad(!nem4)' in ref:
+    ref = ref.replace('.qd_keypad(!nem4)', '.nem4(nem4)')
+    ref = ref.replace('.nos_tick(nos_tick)', '.mdi_tick(nos_tick), .sleep_tick(sleep_tick)')
+    ref = ref.replace('upp_timers #(', 'logic sleep_tick;\n\tupp_timers #(')
+    ref = ref.replace('.nem4(nem4),', '.nem4(nem4), .sleep_tick(sleep_tick),', 1)
 (b / 'upp_periph_ref.sv').write_text(ref)
 (b / 'upp_simif_ref.v').write_text(renamed(show('upp_simif.v'), [('module upp_simif (', 'module upp_simif_ref (')]))
 (b / 'upp_euart_ref.v').write_text(renamed(show('upp_euart.v'), [('module upp_euart (', 'module upp_euart_ref (')]))
