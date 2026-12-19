@@ -398,10 +398,12 @@ module upp_periph #(
 	);
 	assign dbg_src0 = src[31:0];
 
+	logic sleep_tick, mdi_tick;
 	upp_timers #(.TIMER_DIV(TIMER_DIV), .NEM4_TIMER_DIV(CLK_HZ / 26_000_000)) timers (
 		.clk(clk),
 		.reset(reset),
 		.nem4(nem4),
+		.sleep_tick(sleep_tick),
 		.acc(access_word && s_tmr),
 		.wr(wr && h_tmr),
 		.off(off),
@@ -528,7 +530,6 @@ module upp_periph #(
 		.d_i(lcd_d_i)
 	);
 
-	logic       nos_tick;
 	logic [1:0] mdi_events;
 	logic [31:0] d_mdi;
 	wire [31:0] m_mdi = (access_any && s_mdi) ? 32'hFFFF_FFFF : 32'd0;
@@ -537,7 +538,7 @@ module upp_periph #(
 	upp_mdi mdi (
 		.clk(clk),
 		.reset(reset),
-		.tick(nos_tick),
+		.tick(mdi_tick),
 		.wr(wr && h_mdi),
 		.reg_sel(mdi_reg),
 		.din(p_wdata),
@@ -570,10 +571,11 @@ module upp_periph #(
 		.be(p_be),
 		.rmask(m_uif),
 		.rdata(d_uif),
-		.qd_keypad(!nem4),
+		.nem4(nem4),
 		.bt_irq(bt_irq && !nem4),
 		.mdi_events(mdi_events),
-		.nos_tick(nos_tick),
+		.sleep_tick(sleep_tick),
+		.mdi_tick(mdi_tick),
 		.ctsi_irq(ctsi_irq),
 		.col_oe(kp_col_oe),
 		.col_out(kp_col_out),
