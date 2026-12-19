@@ -9,6 +9,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/nor_sector_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/nor_flash.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/mmc_card.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/bt_module.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/bt_uart.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/bt_serial.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/bram32.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/ddram_flash.sv
@@ -38,6 +40,7 @@ set_global_assignment -name VERILOG_FILE rtl/upp/upp_euart.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/upp_periph.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/wb_arb2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/ngage_mem.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/bt_setup.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/ngage_input.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/ddram_loader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/flash_save.sv
