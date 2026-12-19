@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-module bt_serial (
+//
+// QD CBUS packets over MiSTer's HPS UART, 230400 8N1, active-low RTS/CTS.
+// The length on the wire is big endian. Zero resets the controller, and
+// the bridge echoes it after the last packet from the previous session.
+// Keep the UART running across a CBUS reset so neither end loses framing.
+module bt_serial #(
+	parameter int CLK_HZ = 104_000_000,
+	parameter int BAUD = 230400
+) (
 	input  logic        clk,
 	input  logic        reset,
-	output logic        tx_valid,
-	output logic [7:0]  tx_byte,
-	input  logic        tx_ready,
-	input  logic [7:0]  rx_byte,
-	input  logic        rx_valid, rx_error,
+	input  logic        rxd,
+	input  logic        cts_n,
+	output logic        txd,
 	output logic        rts_n,
 
 	input  logic        restart,
@@ -22,6 +28,8 @@ module bt_serial (
 	output logic [9:0]  length,
 	output logic        arrived
 );
+	// The driver waits for the commit acknowledgement before reusing
+	// the buffer. Defer it until the UART has taken the last byte.
 	logic [9:0] tx_len, pos;
 	logic       sending, restart_pending;
 	logic [15:0] tx_word;
@@ -29,10 +37,17 @@ module bt_serial (
 		.clk(clk), .we(write_word), .waddr(write_addr), .wdata(wdata),
 		.raddr(pos[9:1] - 9'd1), .rdata(tx_word)
 	);
-	assign tx_valid = sending;
-	assign tx_byte = pos == 0 ? {6'd0, tx_len[9:8]} :
-	                 pos == 1 ? tx_len[7:0] :
-	                 pos[0] ? tx_word[7:0] : tx_word[15:8];
+	wire [7:0] tx_byte = pos == 0 ? {6'd0, tx_len[9:8]} :
+	                     pos == 1 ? tx_len[7:0] :
+	                     pos[0] ? tx_word[7:0] : tx_word[15:8];
+
+	wire tx_ready, rx_valid, rx_error;
+	wire [7:0] rx_byte;
+	bt_uart #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) uart (
+		.clk(clk), .reset(reset), .rxd(rxd), .cts_n(cts_n), .txd(txd),
+		.tx_valid(sending), .tx_byte(tx_byte), .tx_ready(tx_ready),
+		.rx_byte(rx_byte), .rx_valid(rx_valid), .rx_error(rx_error)
+	);
 
 	always_ff @(posedge clk) begin
 		ack <= 1'b0;
@@ -69,6 +84,8 @@ module bt_serial (
 	);
 	assign rts_n = reset || fault || room < 10'd256;
 
+	// Assemble one whole packet before signalling the phone. The next
+	// packet waits in the FIFO until the last CBUS word has been read.
 	logic [9:0] count, left;
 	logic [7:0] high_byte;
 	logic [8:0] index;
@@ -95,6 +112,8 @@ module bt_serial (
 			length <= 0;
 		end
 		if (restart) syncing <= 1'b1;
+		// A byte lost to overrun or bad framing would shift all subsequent
+		// lengths. Stop accepting packets until a clean transport reset.
 		if (rx_error || (rx_valid && full)) fault <= 1'b1;
 		if (take) begin
 			count <= count + 1'd1;

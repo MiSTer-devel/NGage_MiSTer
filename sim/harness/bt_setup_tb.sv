@@ -7,18 +7,17 @@ module bt_setup_tb (
 	output logic setup, linked, restart, failed, lost
 );
 	localparam int CLK_HZ = 16 * 230400;
-	logic bridge, tx_valid, tx_ready, rx_valid, rx_error;
-	logic [7:0] tx_byte, rx_byte;
+	logic bridge;
+	wire bt_tx, bt_rts_n, setup_tx;
+	assign txd = setup ? setup_tx : bt_tx;
+	assign rts_n = !setup && bt_rts_n;
 	always_ff @(posedge clk)
 		if (reset || restart) bridge <= !reset && linked;
 
-	bt_setup #(.CLK_HZ(CLK_HZ)) handshake (.*);
+	bt_setup #(.CLK_HZ(CLK_HZ)) handshake (.txd(setup_tx), .*);
 	bt_module #(.CLK_HZ(CLK_HZ), .RESET_CLKS(50)) bt (
 		.clk(clk), .reset(reset || restart), .bridge(bridge),
-		.uart_rxd(rxd), .uart_cts_n(cts_n), .uart_txd(txd), .uart_rts_n(rts_n),
-		.setup(setup), .setup_tx_valid(tx_valid), .setup_tx_byte(tx_byte),
-		.uart_tx_ready(tx_ready), .uart_rx_byte(rx_byte),
-		.uart_rx_valid(rx_valid), .uart_rx_error(rx_error),
+		.uart_rxd(rxd), .uart_cts_n(cts_n), .uart_txd(bt_tx), .uart_rts_n(bt_rts_n),
 		.rd(1'b0), .wr(controller_reset), .rn(5'h06), .wdata(16'd1),
 		.rdata(status), .busy(), .irq()
 	);

@@ -98,10 +98,10 @@ invalid or four seconds pass without one, the core releases the UART
 and leaves the phone running. If you see **BT needs compatible Main**,
 check the Main build and make sure the UART is free.
 
-A successful handshake resets the phone and hands the same UART to
-the CBUS controller. The core reports a lost link without resetting
-the phone. **Disconnect and reset** (bit 20) releases DTR and returns
-the phone to the offline controller.
+After the handshake, the core resets the phone and switches the HPS
+serial pins from the setup UART to the CBUS UART. The core reports a
+lost link without resetting the phone. **Disconnect and reset** (bit 20)
+releases DTR and returns the phone to the offline controller.
 
 ### Compatibility and framing
 

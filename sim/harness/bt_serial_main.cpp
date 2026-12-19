@@ -48,7 +48,6 @@ struct Bench {
 
 	void power() {
 		t.bridge = 1;
-		t.setup = t.setup_tx_valid = t.setup_tx_byte = 0;
 		t.uart_rxd = 1;
 		t.uart_cts_n = t.wr = t.rd = 0;
 		t.reset = 1; tick(4);
