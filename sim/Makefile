@@ -1,7 +1,6 @@
 # Verilator benches for the board-level devices, the memory system and the
 # MiSTer shell. Run from the repository root with `make test`, or one bench
-# at a time with `make -C sim lcd` (lcd, video, keypad, flash, mmc, bt, sdram,
-# sdram-faults, ddrflash, upp, intc, timers, periph, save, pmm-save, pmm-date, top). Each bench is built
+# at a time with `make -C sim lcd` (see BENCHES below). Each bench is built
 # into sim/build/<name> and run at once; pictures go to sim/build/out.
 # The benches run one after the other. `make -C sim coreboot` (not part of
 # `make test`) boots the firmware on the whole core; see its target below.
@@ -158,6 +157,7 @@ $(BUILD)/bt/Vbt_module: $(BT_RTL) $(ROOT)/sim/harness/bt_main.cpp $(ROOT)/sim/ha
 bt: $(BUILD)/bt/Vbt_module
 	$< $(RUNFLAGS) --seed $(SEED) --session $(ROOT)/sim/harness/bt_session.txt
 
+# Bit-level serial test. Optionally replay one phone's QEMU bt.log.
 $(BUILD)/bt-serial/Vbt_module: $(BT_RTL) $(ROOT)/sim/harness/bt_serial_main.cpp $(ROOT)/sim/harness/common.h
 	mkdir -p $(@D) && $(VERILATOR) $(VFLAGS) --top-module bt_module --Mdir $(@D) -o Vbt_module \
 		-GCLK_HZ=3686400 -GRESET_CLKS=50 $(BT_RTL) $(ROOT)/sim/harness/bt_serial_main.cpp

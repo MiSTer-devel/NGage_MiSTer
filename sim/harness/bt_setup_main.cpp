@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// OSD control, setup screen and handoff to the packet UART.
 #include "Vbt_setup.h"
 #include "common.h"
 

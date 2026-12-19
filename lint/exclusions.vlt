@@ -43,7 +43,7 @@ lint_off -rule UNUSEDSIGNAL -file "rtl/board/mmc_card.sv" -match "*Bits of funct
 lint_off -rule MULTIDRIVEN -file "rtl/board/tdp_ram.sv"
 
 // MiSTer provides wider controls than the core consumes: of the status word
-// the reset, rotation, scandoubler, video and aspect ratio bits; of the
+// the reset, Bluetooth, rotation, scandoubler, video and aspect ratio bits; of the
 // buttons the user button; of a joystick the 17 the J1 line names; of
 // ioctl_index the file number (the upper bits number the extension).
 lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'status'[127:123,120:21,17:16,6]*"

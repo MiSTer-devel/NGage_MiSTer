@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// HPS UART, 8N1. A byte transfers on the rising edge with valid and ready.
 module bt_uart #(
 	parameter int CLK_HZ = 104_000_000,
 	parameter int BAUD = 230400
@@ -28,11 +29,12 @@ module bt_uart #(
 
 	always_ff @(posedge clk) begin
 		if (tx_bits != 0) begin
+			tx_div <= tx_div - 1'd1;
 			if (tx_div == 0) begin
 				tx_shift <= {1'b1, tx_shift[9:1]};
 				tx_bits  <= tx_bits - 1'd1;
 				tx_div   <= W'(DIV - 1);
-			end else tx_div <= tx_div - 1'd1;
+			end
 		end else if (tx_valid && tx_ready) begin
 			tx_shift <= {1'b1, tx_byte, 1'b0};
 			tx_bits  <= 10;
@@ -45,6 +47,8 @@ module bt_uart #(
 	end
 	assign tx_ready = tx_bits == 0 && !cts_sync[1];
 
+	// Sample at the middle of each bit. Leave room for the HPS FIFO
+	// to drain after withdrawing permission to send.
 	logic [W-1:0] rx_div;
 	logic [3:0] rx_bit;
 	logic [7:0] shift;

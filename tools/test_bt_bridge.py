@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
+"""Test the MiSTer executable using pseudo-terminals on a private test network."""
 
 import asyncio
 import ctypes
@@ -44,7 +45,9 @@ class Client:
 
 class BridgeTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        if ctypes.CDLL(None, use_errno=True).unshare(0x40000000):
+        # Host only offers non-loopback addresses. Isolate the test process
+        # before adding an interface or allowing the executable to listen.
+        if ctypes.CDLL(None, use_errno=True).unshare(0x40000000):  # CLONE_NEWNET
             err = ctypes.get_errno()
             raise OSError(err, os.strerror(err))
         subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
@@ -62,6 +65,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             subprocess.run(["ip", *args.split()], check=True)
 
     async def serial(self, mode):
+        # Exercise both Linux UART endpoints without an FPGA or a second board.
         import termios
 
         master, slave = os.openpty()
@@ -83,10 +87,10 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
                 proc.terminate()
             try:
                 _, log = await asyncio.wait_for(proc.communicate(), 3)
-            finally:
-                if proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
+            except asyncio.TimeoutError:  # noqa: UP041 - separate exception on MiSTer Python 3.9
+                proc.kill()
+                await proc.wait()
+                raise
             self.assertEqual(proc.returncode, 0, log)
             self.assertEqual(termios.tcgetattr(slave), before)
 
@@ -120,7 +124,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             rows = set()
             while True:
                 code = (await asyncio.wait_for(reader.readexactly(1), 5))[0]
-                if code == 0xF4:
+                if code == 0xF4:  # heartbeat
                     continue
                 if not 0x80 <= code <= 0x8F:
                     self.assertEqual(code, expected)
@@ -136,13 +140,13 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await exchange(0xD5, 0xF3), set())
             return
         if host:
-            self.assertEqual(await exchange(0xD1), {4})
-            self.assertEqual(await exchange(0xD0), {4})
-            await exchange(0xD4)
+            self.assertEqual(await exchange(0xD1), {4})  # left to second IP
+            self.assertEqual(await exchange(0xD0), {4})  # right to first IP
+            await exchange(0xD4)  # A confirms
         else:
-            await exchange(0x5A)
+            await exchange(0x5A)  # submit a blank address, then correct it
             self.assertEqual(await exchange(None), {13})
-            await exchange(0xD4)
+            await exchange(0xD4)  # type and erase a digit on the pad
             await exchange(0xD5)
             keys = (
                 "4b 44 21 1c 4b 33 44 1b 2c"
@@ -151,7 +155,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             )
             for key in bytes.fromhex(keys):
                 await exchange(key)
-            await exchange(0x5A)
+            await exchange(0x5A)  # Enter
         self.assertEqual(await exchange(None, 0xF2), set())
 
     async def connect(self, client=None):
@@ -159,6 +163,8 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             client = Client(*await asyncio.open_connection(HOST, self.port))
             self.addAsyncCleanup(client.writer.wait_closed)
             self.addCleanup(client.writer.close)
+        # A reset marker may span reads. The bridge's initialization
+        # commands must not generate any extra events on this socket.
         client.writer.write(b"\0")
         await asyncio.sleep(0)
         client.writer.write(b"\0")
@@ -201,11 +207,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         host = await self.connect(await self.serial("host"))
         guest = await self.connect(await self.serial("join"))
         self.assertNotEqual(host.address, guest.address)
-        await host.command("1a 0c", b"\x03")
+        await host.command("1a 0c", b"\x03")  # page and inquiry scan
         await guest.command("01 04", bytes.fromhex("33 8b 9e 03 01"), status=True)
         found = await guest.receive("04 00 02 0f 01")
         self.assertEqual(found[5:11], host.address)
-        self.assertEqual(found[14:17], bytes.fromhex("04 02 40"))
+        self.assertEqual(found[14:17], bytes.fromhex("04 02 40"))  # GameComms
         await guest.receive("04 00 01 01 00")
         await guest.command(
             "05 04", host.address + bytes.fromhex("18 cc 00 00 00 00 01"), status=True
@@ -216,6 +222,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         for phone in (host, guest):
             phone.handle = (await phone.receive("04 00 03 0b 00"))[5:7]
 
+        # One full QD ACL buffer with an L2CAP header.
         payload = bytes.fromhex("4f 01 40 00") + bytes(range(256)) + bytes(range(79))
 
         def acl(handle):

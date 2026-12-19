@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Exercise the bridge at both boundaries, CBUS and the HPS UART pins.
+// With --log, replay each HCI packet in order (without the guest delays).
 #include "Vbt_module.h"
 #include "common.h"
 #include <fstream>
@@ -6,7 +8,7 @@
 
 namespace {
 using Bytes = std::vector<uint8_t>;
-constexpr int bit = 16;
+constexpr int bit = 16;     // CLK_HZ / 230400 in the bench
 constexpr int byte_time = 10 * bit;
 
 Bytes frame(const Bytes &p) {
@@ -155,6 +157,8 @@ struct Bench {
 		transmit(big);
 		receive(big);
 
+		// The first packet must survive until read even when the next
+		// packet fills the queue enough to stop the sender.
 		inject(evt);
 		auto f = frame(big);
 		size_t i = 0;
@@ -166,6 +170,8 @@ struct Bench {
 		tick(6);
 		consume(big);
 
+		// Reset during simultaneous TX and RX. Finish the old frame in
+		// each direction, drop the old reply, then resume at the echo.
 		commit(cmd);
 		rx(0); rx(evt.size());
 		wr(6, 1);
@@ -208,7 +214,7 @@ struct Bench {
 		printf("Replayed %d outbound and %d inbound packets from %s\n", tx, rx, path);
 	}
 };
-}
+} // namespace
 
 int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
