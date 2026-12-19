@@ -35,7 +35,6 @@ module emu (
 
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign VGA_F1 = 0;
@@ -76,6 +75,10 @@ localparam CONF_STR = {
 	"H1S0,VHD,Mount C: save;",
 	"H1S1,VHD,Mount PMM save;",
 	"SC4,MMCIMGBINVHD,Mount MMC card;",
+	"P2,QD Bluetooth;",
+	"D2P2R[18],Host;",
+	"D2P2R[19],Join;",
+	"d3P2R[20],Disconnect and reset;",
 	"-;",
 	"O[2:1],Rotate,Off,Clockwise,Anticlockwise;",
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
@@ -93,7 +96,7 @@ localparam CONF_STR = {
 	"R[0],Reset and close OSD;",
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
-	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,PMM save must be 64 KiB,PMM read-only,Firmware files not valid: see the README;",
+	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,PMM save must be 64 KiB,PMM read-only,Firmware files not valid: see the README,BT bridge not responding,BT link lost;",
 	"V,v",`NGAGE_VERSION
 };
 
@@ -118,6 +121,11 @@ wire  [10:0] ps2_key;
 wire  [31:0] joystick_0, joystick_1;
 wire  [21:0] gamma_bus;
 
+(* maxfan = 24 *) reg nem4 /* verilator public_flat_rd */ = 1'b0;
+wire         bt_setup_on, bt_linked, bt_restart, bt_failed, bt_lost, bt_visible;
+wire  [15:0] bt_rgb;
+wire   [7:0] scan_x, scan_y;
+reg          bt_bridge = 1'b0;
 wire         info_req;
 wire   [7:0] info;
 
@@ -162,7 +170,7 @@ generate
 endgenerate
 wire unused_sd = &{1'b0, img_mounted[3:2], sd_ack[3:2]};
 
-hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(5)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .WIDE(1), .VDNUM(5)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -172,7 +180,8 @@ hps_io #(.CONF_STR(CONF_STR), .WIDE(1), .VDNUM(5)) hps_io
 	.forced_scandoubler(forced_scandoubler),
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({14'd0, images_in, crop_ok}),
+	.status_menumask({12'd0, bt_setup_on | bt_linked,
+	                  bt_setup_on | bt_linked | bt_bridge | nem4, images_in, crop_ok}),
 	.status_in(128'd0),
 	.status_set(1'b0),
 	.info_req(info_req),
@@ -262,8 +271,15 @@ wire flat_download = ioctl_download && (ioctl_index[5:0] == 6'd3 || ioctl_index[
 // The slow sources (the framework's reset, the OSD's reset bit and button,
 // a flash download and a save restore) are registered once; their OR fans out to
 // the whole memory side from hps_io in one clock.
+// Stretch a successful setup or disconnect like an OSD reset. Let the
+// memory controller and both sides of the serial mux settle before boot.
+reg [16:0] bt_reset_count = 0;
+always @(posedge clk_sys) begin
+	if (bt_restart) bt_reset_count <= '1;
+	else if (bt_reset_count != 0) bt_reset_count <= bt_reset_count - 1'd1;
+end
 reg  reset_slow = 1'b1;
-always @(posedge clk_sys) reset_slow <= sys_reset | status[0] | buttons[1] | flat_download |
+always @(posedge clk_sys) reset_slow <= sys_reset | (bt_reset_count != 0) | status[0] | buttons[1] | flat_download |
 	fs_loading | pm_loading | img_mounted[0] | img_mounted[1];
 wire reset = reset_slow;
 
@@ -282,7 +298,6 @@ wire  [1:0] dl_loaded;
 // The flash download keeps memory in reset through the following
 // clock, so distribute the selection from local registers in reset.
 wire        loaded_nem4;
-(* maxfan = 24 *) reg nem4 /* verilator public_flat_rd */ = 1'b0;
 always @(posedge clk_sys) nem4 <= loaded_nem4;
 wire        profile_match;
 wire  [7:0] dl_be, fs_be, pm_be, pd_be;
@@ -881,21 +896,22 @@ assign wb_sel   = cpu_be;
 assign wb_cti   = cpu_burst ? 3'b010 : 3'b111;
 assign wb_bte   = cpu_bte;
 
-// Only report files that cannot be used or written.
-wire  [4:0] info_events = {flash_size_error, pm_note == 2'd3, pm_note == 2'd2,
+// Report file and Bluetooth errors in the order of the CONF_STR messages.
+wire  [6:0] info_events = {bt_lost, bt_failed, flash_size_error,
+                           pm_note == 2'd3, pm_note == 2'd2,
                            fs_note == 2'd3, fs_note == 2'd2};
-reg   [4:0] info_pending = 0;
+reg   [6:0] info_pending = 0;
 reg   [7:0] info_q = 0;
 reg         info_req_q = 0;
 reg   [7:0] info_next;
-reg   [4:0] info_mask;
+reg   [6:0] info_mask;
 always @* begin
 	info_next = 0;
 	info_mask = 0;
-	for (int i = 4; i >= 0; i--) begin
+	for (int i = 6; i >= 0; i--) begin
 		if (info_pending[i]) begin
 			info_next = 8'(i + 1);
-			info_mask = 5'(1 << i);
+			info_mask = 7'(1 << i);
 		end
 	end
 end
@@ -963,7 +979,7 @@ wire       power_key /* verilator public_flat_rd */;
 ngage_input ngage_input
 (
 	.clk(clk_sys),
-	.reset(sys_reset),
+	.reset(sys_reset || bt_setup_on),
 	.joy0(joystick_0),
 	.joy1(joystick_1),
 	.ps2_key(ps2_key),
@@ -974,8 +990,8 @@ ngage_input ngage_input
 keypad_matrix keypad_matrix
 (
 	.clk(clk_sys),
-	.keys(keys),
-	.power(power_key),
+	.keys(bt_setup_on ? '0 : keys),
+	.power(power_key && !bt_setup_on),
 	.col_oe(upp_col_oe),
 	.col_out(upp_col_out),
 	.row_oe(upp_row_oe),
@@ -987,11 +1003,35 @@ keypad_matrix keypad_matrix
 
 ///////////////////////   BLUETOOTH   ////////////////////////////
 
-// the Bluetooth module: a controller with nobody in range
+// Only change controllers on a phone reset, never halfway through a link.
+always @(posedge clk_sys) if (mem_reset) bt_bridge <= bt_linked && !nem4;
+
+wire bt_tx, bt_rts_n, setup_tx;
+wire can_start = !nem4 && !bt_bridge;
+bt_setup bt_setup
+(
+	.clk(clk_sys), .reset(sys_reset || nem4),
+	.host(status[18] && can_start), .guest(status[19] && can_start),
+	.stop(status[20]), .osd_open(OSD_STATUS),
+	.ps2_key(ps2_key), .joy(joystick_0[9:0] | joystick_1[9:0]),
+	.rxd(UART_RXD), .cts_n(UART_CTS), .dsr_n(UART_DSR), .txd(setup_tx),
+	.setup(bt_setup_on), .linked(bt_linked), .restart(bt_restart),
+	.failed(bt_failed), .lost(bt_lost),
+	.x(scan_x), .y(scan_y), .visible(bt_visible), .rgb(bt_rgb)
+);
+
+// Active-low DTR is Linux's DSR. The bridge owns the port only
+// for setup and the ensuing game.
+assign UART_DTR = !(bt_setup_on || bt_linked);
+assign UART_TXD = bt_setup_on ? setup_tx : bt_tx;
+assign UART_RTS = !bt_setup_on && bt_rts_n;
 bt_module bt_module
 (
 	.clk(clk_sys),
 	.reset(mem_reset),
+	.bridge(bt_bridge),
+	.uart_rxd(UART_RXD), .uart_cts_n(UART_CTS),
+	.uart_txd(bt_tx), .uart_rts_n(bt_rts_n),
 	.rd(bt_rd),
 	.wr(bt_wr),
 	.rn(bt_reg),
@@ -1008,7 +1048,6 @@ wire       panel_d_oe;
 wire [7:0] lcd_d = upp_lcd_d_oe ? upp_lcd_d : panel_d_oe ? panel_d : 8'hFF;
 
 wire        scan_en;
-wire  [7:0] scan_x, scan_y;
 wire [15:0] scan_rgb;
 wire [15:0] panel_rgb;
 wire        lcd_on;
@@ -1407,9 +1446,9 @@ wire        dbg_bit   = dbg_pcrow_q ? dbg_pc_q[5'd31 - dbg_col_q] :
                         dbg_strow_q ? dbg_bits_q[3'd7 - 3'(dbg_col_q)] :
                                       dbg_word_q[5'd31 - dbg_col_q];
 wire [15:0] dbg_rgb   = dbg_bit ? 16'hFFFF : 16'h0000;
-assign scan_rgb = (dbg_on && (dbg_pcrow_q || dbg_strow_q || dbg_wrow_q)) ? dbg_rgb : panel_rgb;
+assign scan_rgb = bt_visible ? bt_rgb : (dbg_on && (dbg_pcrow_q || dbg_strow_q || dbg_wrow_q)) ? dbg_rgb : panel_rgb;
 `else
-assign scan_rgb = panel_rgb;
+assign scan_rgb = bt_visible ? bt_rgb : panel_rgb;
 wire unused_dbg = &{1'b0, cpu_dbg_pc, cpu_dbg_stall, cpu_dbg_dcache, cpu_dbg_icache, dbg_dma_owner, cpu_dbg_wfi,
                     dbg_src0, dbg_en0_irq, dbg_en0_fiq, status[8], fs_present,
                     tr_wb_valid, tr_wb_dvalid, tr_wb_uop_last, tr_wb_dabt, tr_wb_pabt, tr_wb_und,

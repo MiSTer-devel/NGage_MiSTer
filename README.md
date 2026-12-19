@@ -88,8 +88,10 @@ confirmation before powering off.
 | Clock on a black screen | Press any key to dismiss the screen saver. |
 | Sonic N shows a muted speaker | Press 0 (Y) a few times to raise the volume. |
 
-Bluetooth multiplayer is unavailable. The QD can search for devices,
-but the core has no radio.
+For experimental QD multiplayer, see [Virtual Bluetooth](docs/BLUETOOTH.md).
+The core works offline by default. With **NGage BT** selected in the
+UART menu, open **QD Bluetooth** and select **Host** or **Join**.
+Use the host's IPv4 address or DNS name on a trusted network.
 
 [Known issues](docs/TODO.md) ·
 [RetroTINK 4K profile](docs/RETROTINK4K.md) ·
