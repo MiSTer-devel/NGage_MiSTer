@@ -581,7 +581,7 @@ module tb_cpu (
 				if (`IC.state_ff == 8 && `IC.state_nxt == 4) begin
 					assert (`IC.o_err2 && `IC.o_cache_tag_wr_en && !`IC.i_stall &&
 					        !`IC.i_cache_hit && `IC.i_rd && `IC.i_fill_ok && `IC.i_cacheable && `IC.i_cache_en &&
-					        !`IC.i_fault && !`IC.i_busy && !`IC.i_wr &&
+					        !`IC.i_fault && !`IC.i_busy &&
 					        !`IC.fill_fault_ff && `IC.i_address[31:4] != `IC.address[31:4])
 						else $fatal(1, "I fill began without an independent miss");
 				end

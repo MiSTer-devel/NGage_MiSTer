@@ -61,7 +61,7 @@ struct Bench {
 	static constexpr uint32_t DDR_BASE = 0x31000000u, DDR_SIZE = 0x01800000u;
 	DdramModel dm{51u << 20, 5};
 	uint8_t *ddr;                    // the flash windows in dm
-	uint64_t ddr_writes = 0;
+	uint64_t ddr_writes = 0, debug_writes = 0;
 	bool ddr_stray = false;
 	SdramChip chip{9};
 	// OSD info messages
@@ -227,16 +227,18 @@ struct Bench {
 		t->eval();
 		// the DDRAM port takes a write at an edge where WE is high and BUSY low
 		// (registers start at 0 on the FPGA, at random here: skip the reset)
-		if (clocks > 16) {
+		if (clocks >= 8) {
 			if (t->DDRAM_WE && !t->DDRAM_BUSY) {
 				uint64_t byte = (uint64_t)t->DDRAM_ADDR << 3;
 				for (int i = 0; i < 8; i++) {
 					if (!(t->DDRAM_BE >> i & 1)) continue;
 					uint64_t a = byte + i;
-					if ((a < DDR_BASE || a >= 0x33000000u) &&
+					if (a >= 0x331F0000u && a < 0x33200000u) continue;
+					if ((a < DDR_BASE || a >= 0x33100000u) && // flash and exception trace
 					    (a < 0x33200000u || a >= 0x33210000u)) ddr_stray = true;
 				}
-				ddr_writes++;
+				if (byte >= 0x331F0000u && byte < 0x33200000u) debug_writes++;
+				else ddr_writes++;
 			}
 			dm.step(t->DDRAM_RD, t->DDRAM_WE, t->DDRAM_ADDR, t->DDRAM_BURSTCNT, t->DDRAM_DIN, t->DDRAM_BE);
 		}
@@ -322,6 +324,11 @@ int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
 	std::string out = "sim/build/out";
 	bool firmware_only = false;
+#ifdef NGAGE_DEBUG
+	constexpr bool debugger = true;
+#else
+	constexpr bool debugger = false;
+#endif
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
 		else if (!strcmp(argv[i], "--firmware-only")) firmware_only = true;
@@ -401,6 +408,10 @@ int main(int argc, char **argv) {
 	b.ticks(20);
 	CHECK_EQ(R.emu__DOT__keys, 0, "keys released after the joystick walk");
 	printf("keys: joystick and keyboard reach the key vector\n");
+
+	CHECK_EQ(b.debug_writes, debugger ? 2u : 0u, "DDR debugger header writes");
+	if (debugger)
+		CHECK(!memcmp(&b.dm.byte(0x331F0000u), "NGT3", 4), "DDR debugger session header");
 
 	// The two flash images load through the menu's F3 and F4 or, as here, as
 	// the boot files MiSTer sends when the core starts (boot0.rom, boot1.rom:
@@ -584,7 +595,9 @@ int main(int argc, char **argv) {
 		}
 		CHECK(R.emu__DOT__pd_done && !R.emu__DOT__cpu_reset, "the date walk ends and the CPU starts");
 		CHECK(!early, "the CPU out of reset before the date is in PMM");
+#ifdef NGAGE_DEBUG
 		CHECK_EQ(R.emu__DOT__pd_patched, 2, "date records written");
+#endif
 		const uint64_t day = (731958ull + 152) * 86400000000ull;   // 2004-06-01, the bench's RTC
 		uint64_t got[3];
 		const size_t data = base + first + 12;
@@ -618,6 +631,26 @@ int main(int argc, char **argv) {
 	check_date(false);
 	download(4, cs1);
 	CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "CS1 reload preserves C:");
+
+	// Exercise both debug writers through the shared DDR3 loader. Send
+	// "TEST" to STI, then read the date register to trigger a trace dump.
+	{
+		const uint32_t debug_prog[] = {
+			0xe59f0010, 0xe59f1010, 0xe5801000, 0xe59f000c, 0xe5901000, 0xeafffffe,
+			0x0de00000, 0x54534554, 0x0c1f0100
+		};
+		std::vector<uint8_t> rom(sizeof debug_prog);
+		memcpy(rom.data(), debug_prog, sizeof debug_prog);
+		download(3, rom);
+		b.ticks(200000);
+		if (debugger) {
+			CHECK_EQ(b.dm.half(0x331F0008u), 1, "first runtime STI record");
+			CHECK(!memcmp(&b.dm.byte(0x331F0130u), "TEST", 4), "runtime STI byte order");
+			CHECK_EQ(b.dm.byte(0x331F0134u), 15, "all four STI lanes");
+			CHECK(memcmp(&b.ddr[0x02000000], "NGAGETRC", 8) == 0, "hardware trace header in DDR3");
+		}
+		CHECK(!b.ddr_stray, "unexpected DDR3 write during debug capture");
+	}
 
 	// Each run of this ARM program clears one halfword on each chip. Load
 	// r0-r8 from the literal pool, send the four AMD program writes to CS1,
@@ -694,6 +727,19 @@ int main(int argc, char **argv) {
 	};
 	if (firmware_only) {
 		check_nem4();
+		if (debugger) {
+			// ldr r0, =STI; mov r1, #'Z'; strb r1, [r0]; b .
+			const uint32_t program[] = {0xe59f0008, 0xe3a0105a, 0xe5c01000, 0xeafffffe, 0x0de00000};
+			std::vector<uint8_t> image(sizeof program);
+			memcpy(image.data(), program, sizeof program);
+			b.download(3, image, true, 8u << 20);
+			b.ticks(100000);
+			CHECK_EQ(b.dm.half(0x331F0008u), 2, "STI sequence survives warm reset");
+			CHECK_EQ(b.dm.byte(0x331F0150u), 'Z', "STI payload in DDR");
+			while (b.clocks < 26010000) b.tick();
+			CHECK_EQ(b.dm.byte(0x331FF7F8u), 1, "first snapshot sealed at 104 MHz");
+			CHECK(!b.ddr_stray, "debug writes inside the diagnostic window");
+		} else CHECK(!b.debug_writes, "no debugger writes in the default build");
 		CHECK_EQ(b.dm.protocol_errors, 0, "DDRAM port protocol errors");
 		CHECK(!b.dm.bad_access, "DDR3 accesses stay inside the model");
 		return sim::finish("firmware profiles");
@@ -864,6 +910,7 @@ int main(int argc, char **argv) {
 		printf("messages: firmware and save file warnings\n");
 	}
 	if (b.chip.errors) sim::fail("the SDRAM chip model reported %d error(s)", b.chip.errors);
+	CHECK(debugger || !b.debug_writes, "no debugger writes in the default build");
 	if (b.dm.protocol_errors) sim::fail("%d DDRAM port protocol error(s)", b.dm.protocol_errors);
 	CHECK(!b.dm.bad_access, "DDR3 access outside the model");
 	printf("SDRAM: %llu refreshes, %llu reads, %llu writes; DDR3: %llu reads\n", (unsigned long long)b.chip.refreshes,

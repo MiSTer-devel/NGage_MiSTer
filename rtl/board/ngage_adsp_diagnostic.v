@@ -21,7 +21,6 @@ module ngage_adsp_diagnostic (
     input  wire        codec_response_error,
     output reg         response_valid,
     input  wire        response_ready,
-    output reg         response_unsupported,
     output reg  [15:0] response_result
 );
     localparam IDLE = 2'd0, SEND = 2'd1, WAIT = 2'd2, DONE = 2'd3;
@@ -37,12 +36,10 @@ module ngage_adsp_diagnostic (
             prerequisites        <= 0;
             response_valid       <= 0;
             response_result      <= 0;
-            response_unsupported <= 0;
         end else begin
             case (state)
                 IDLE:
                 if (request_valid) begin
-                    response_unsupported <= test_id != 16'h42;
                     prerequisites        <= clock_locked && flash_valid && flash_marker == 16'hfffc;
                     if (test_id == 16'h42) state <= SEND;
                     else begin

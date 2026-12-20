@@ -138,7 +138,6 @@ module arm925t_cp15
 
         // Cache clean signal.
         output logic                              o_dcache_clean,
-        output logic                              o_icache_clean,
 
         // TLB invalidate signal - single cycle.
         output logic                              o_dtlb_inv,
@@ -155,7 +154,6 @@ module arm925t_cp15
 
         // From MMU. Specify that cache clean is done.
         input   logic                            i_dcache_clean_done,
-        input   logic                            i_icache_clean_done,
 
         // ARM925T: interrupt lines (after the synchroniser, not masked by the
         // CPSR) end a wait for interrupt.
@@ -336,7 +334,6 @@ begin
                 o_dcache_inv   <= 1'd0;
                 o_icache_inv   <= 1'd0;
                 o_dcache_clean <= 1'd0;
-                o_icache_clean <= 1'd0;
                 o_dtlb_inv     <= 1'd0;
                 o_itlb_inv     <= 1'd0;
                 o_reg_en       <= 1'd0;
@@ -386,7 +383,6 @@ begin
                 o_dtlb_inv      <= 1'd0;
                 o_dcache_inv    <= 1'd0;
                 o_icache_inv    <= 1'd0;
-                o_icache_clean  <= 1'd0;
                 o_dcache_clean  <= 1'd0;
                 o_reg_en        <= 1'd0;
                 o_cp_done       <= 1'd0;
@@ -823,7 +819,6 @@ begin
                         o_dcache_inv   <= 'x; //
                         o_icache_inv   <= 'x; //
                         o_dcache_clean <= 'x; //
-                        o_icache_clean <= 'x; //
                         o_dtlb_inv     <= 'x; //
                         o_itlb_inv     <= 'x; //
                         o_reg_en       <= 'x; //
@@ -879,7 +874,7 @@ assign r6 = r[6];
 logic unused;
 
 assign unused = |{r0, r1, r2, r3, r4, r5, r6, i_cpsr[27:5],
-                  i_icache_clean_done, r[14], r[15], r[4], r[7], r[8], r[9],
+                  r[14], r[15], r[4], r[7], r[8], r[9],
                   r[10], r[11], r[12]};
 
 // ARM925T: the wait-for-interrupt state, for the debug counters.

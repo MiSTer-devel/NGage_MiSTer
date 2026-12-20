@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Cycle-exact miter of rtl/upp/upp_mdi.v against its form at a git revision.
 
-The default revision, 631b6a0, is the module before its running flag became a register
-(running_q, written with the control word). The reference is read from git, not written
-again, and renamed upp_mdi_ref; it stands on the same inputs as the module. Every output and
+By default compare against the imported sources at c229d11. The reference is read
+from git, renamed upp_mdi_ref and run on the same inputs as the module. Every output and
 every register the two share is compared in every clock after the first reset edge, and the
 running flag against the compare it stands for.
 
@@ -24,7 +23,7 @@ checking that the miter catches a wrong edit.
 import argparse, subprocess
 from pathlib import Path
 ap = argparse.ArgumentParser()
-ap.add_argument('--ref', default='631b6a0')
+ap.add_argument('--ref', default='c229d11')
 ap.add_argument('--bench', choices=['periph', 'top'])
 ap.add_argument('--build')
 ap.add_argument('--dut')
@@ -37,6 +36,8 @@ b = Path(a.build).resolve() if a.build else root / 'sim/build/mdi-miter'
 b.mkdir(parents=True, exist_ok=True)
 ref = subprocess.check_output(['git', 'show', a.ref + ':rtl/upp/upp_mdi.v'], cwd=root, text=True)
 assert ref.count('module upp_mdi (') == 1
+# The reference uses today's peer, which has no unused status pin.
+ref = ref.replace(',\n        .unsupported()', '')
 (b / 'upp_mdi_ref.v').write_text(ref.replace('module upp_mdi (', 'module upp_mdi_ref ('))
 
 outs = [('dout', 32), ('irq_events', 2), ('pcm_link_up', 1), ('pcm_write', 1), ('pcm_offset', 8), ('pcm_data', 32),

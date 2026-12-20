@@ -2,7 +2,7 @@
 //
 // The N-Gage QD display module (Nokia 4850819, "GD82"): a controller with its
 // own 176x208 RGB565 frame memory on an 8-bit 8080 bus (D[7:0], D/CX, /WR,
-// /RD, /CS, /RES) with a tearing-effect output. The controller IC is not
+// /RD, /CS, /RES). TEON and TEOFF affect status reads only. The controller is not
 // identified; the command set is the MIPI-DCS-style one the firmware's lcd.ldd
 // and boot code send (research/peripherals/DISPLAY.md section 4), checked
 // against the MC2PA8201 and ST7637 datasheets for details lcd.ldd does not
@@ -52,11 +52,6 @@
 //     at memory (175-x, 207-y), and in the DCS command set ML and MH change
 //     only the refresh order. Both variants come out upright only if memory
 //     (175-x, 207-y) is at the viewer's (x, y).
-//   * TE timing: the panel refreshes itself at TE_HZ (74 Hz, measured on the
-//     N70 module) over 208 + TE_VBLANK_LINES lines; TE is high in the blank
-//     lines (TEON mode 0) and also for TE_HPULSE_CLKS at each line (mode 1).
-//     te_ext_sel = 1 makes TE follow te_ext instead (for example the video
-//     output's vertical blank).
 //   * ID1-ID3, the RDDID / RDID1-3 bytes. The boot code turns ID1 into the
 //     module variant (0x62D8: 0x29 -> module 0x10, 0x83 -> module 4, found
 //     by the QEMU model work); 0x29 00 00 is what model/hw/ngage_lcd.c
@@ -72,10 +67,6 @@
 // Neither clears the frame memory. Power-on and sleep-out delays are not
 // modelled: commands are taken at once.
 module lcd_panel #(
-	parameter int          CLK_HZ          = 104_000_000,
-	parameter int          TE_HZ           = 74,
-	parameter int          TE_VBLANK_LINES = 12,
-	parameter int          TE_HPULSE_CLKS  = 64,
 	parameter logic [7:0]  ID1             = 8'h29,
 	parameter logic [7:0]  ID2             = 8'h00,
 	parameter logic [7:0]  ID3             = 8'h00,
@@ -101,11 +92,6 @@ module lcd_panel #(
 	input  logic  [7:0] d_i,
 	output logic  [7:0] d_o,
 	output logic        d_oe,
-	output logic        te,
-
-	// TE source: 0 = the panel's own refresh, 1 = te_ext
-	input  logic        te_ext_sel,
-	input  logic        te_ext,
 
 	// scan-out port, viewer coordinates
 	input  logic        scan_en,
@@ -113,20 +99,18 @@ module lcd_panel #(
 	input  logic  [7:0] scan_y,
 	output logic [15:0] scan_rgb,
 
-	output logic        display_on,
-
-	// debug counters: a RAMWR starting at page 0 (a frame), a pixel written
-	// and the viewer's line it is on (scroll area not applied)
+`ifdef NGAGE_DEBUG
+	// A frame starts with a RAMWR at page zero. Pixel coordinates
+	// are in viewer order, before scrolling.
 	output logic        frame_ev,
 	output logic        pix_ev,
-	output logic  [7:0] pix_y
+	output logic  [7:0] pix_y,
+`endif
+	output logic        display_on
 );
 
 	localparam int W = 176;
 	localparam int H = 208;
-	localparam int TE_LINES = H + TE_VBLANK_LINES;
-	// clocks a panel line lasts (at least 2, so that slow test clocks work)
-	localparam int TE_LINE_CLKS = (CLK_HZ / (TE_HZ * TE_LINES) < 2) ? 2 : CLK_HZ / (TE_HZ * TE_LINES);
 
 	localparam logic [1:0] RD_NONE = 2'd0;
 	localparam logic [1:0] RD_REG  = 2'd1;
@@ -166,7 +150,7 @@ module lcd_panel #(
 	logic  [1:0] gamma;
 	logic  [7:0] madctl, colmod;
 	logic [15:0] xs, xe, ys, ye;
-	logic [15:0] sr, er, tfa, vsa, bfa, ssa;
+	logic [15:0] sr, er, tfa, vsa, ssa;
 	logic  [4:0] lut_r [0:15];
 	logic  [5:0] lut_g [0:15];
 	logic  [4:0] lut_b [0:15];
@@ -261,7 +245,6 @@ module lcd_panel #(
 		er       <= 16'(H - 1);
 		tfa      <= 16'd0;
 		vsa      <= 16'(H);
-		bfa      <= 16'd0;
 		ssa      <= 16'd0;
 		cc       <= 16'd0;
 		pc       <= 16'd0;
@@ -286,13 +269,16 @@ module lcd_panel #(
 		end
 	endtask
 
+`ifdef NGAGE_DEBUG
 	assign pix_ev = pix_v;
 	assign pix_y  = PANEL_ROT180 ? 8'(H - 1) - cur_pos[15:8] : cur_pos[15:8];
+	always_ff @(posedge clk)
+		frame_ev <= cmd_ev && d_l == 8'h2C && ys == '0;
+`endif
 
 	always_ff @(posedge clk) begin
 		pix_v    <= 1'b0;
 		rr_start <= 1'b0;
-		frame_ev <= 1'b0;
 
 		if (hw_rst) begin
 			set_defaults();
@@ -323,7 +309,6 @@ module lcd_panel #(
 					cc  <= xs;
 					pc  <= ys;
 					pph <= 2'd0;
-					frame_ev <= ys == '0;
 				end
 				8'h2E: begin
 					cc       <= xs;
@@ -409,13 +394,11 @@ module lcd_panel #(
 					6'd3: er[7:0]  <= d_l;
 					default: ;
 				endcase
-				8'h33: case (pidx)
+				8'h33: case (pidx)  // TFA and VSA imply the bottom fixed area
 					6'd0: tfa[15:8] <= d_l;
 					6'd1: tfa[7:0]  <= d_l;
 					6'd2: vsa[15:8] <= d_l;
 					6'd3: vsa[7:0]  <= d_l;
-					6'd4: bfa[15:8] <= d_l;
-					6'd5: bfa[7:0]  <= d_l;
 					default: ;
 				endcase
 				8'h35: if (pidx == 6'd0) te_mode <= d_l[0];
@@ -616,29 +599,5 @@ module lcd_panel #(
 	end
 
 	assign display_on = nem4 ? nem4_on : disp & ~sleep;
-
-	// ------------------------------------------------------------------
-	// Tearing effect
-	// ------------------------------------------------------------------
-	logic [15:0] te_clk;
-	logic  [9:0] te_line;
-
-	always_ff @(posedge clk) begin
-		if (reset) begin
-			te_clk  <= 16'd0;
-			te_line <= 10'd0;
-		end else if (te_clk == 16'(TE_LINE_CLKS - 1)) begin
-			te_clk  <= 16'd0;
-			te_line <= (te_line == 10'(TE_LINES - 1)) ? 10'd0 : te_line + 10'd1;
-		end else begin
-			te_clk <= te_clk + 16'd1;
-		end
-	end
-
-	wire te_int = (te_line >= 10'(H)) | (te_mode & (te_clk < 16'(TE_HPULSE_CLKS)));
-
-	always_ff @(posedge clk) begin
-		te <= te_on & ~sleep & ~hw_rst & (te_ext_sel ? te_ext : te_int);
-	end
 
 endmodule

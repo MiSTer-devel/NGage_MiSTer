@@ -181,8 +181,8 @@ logic            cpu_dc_en, cpu_ic_en, cpu_writebuffer_en;
 logic [1:0]      cpu_sr;
 logic [31:0]     cpu_baddr, cpu_dac_reg, cpu_dac_reg_d;
 logic            cpu_dc_inv, cpu_ic_inv;
-logic            cpu_dc_clean, cpu_ic_clean;
-logic            dc_inv_done, ic_inv_done, dc_clean_done, ic_clean_done;
+logic            cpu_dc_clean;
+logic            dc_inv_done, ic_inv_done, dc_clean_done;
 logic            cpu_dtlb_inv, cpu_itlb_inv;
 logic            data_ack, data_err, instr_ack, instr_err;
 logic [31:0]     ic_data, dc_data, cpu_dc_dat;
@@ -300,11 +300,6 @@ arm925t_core #(
 // Code related.
 .o_instr_wb_adr         (cpu_iaddr),
 .o_instr_wb_stb         (cpu_instr_stb),
-/* verilator lint_off PINCONNECTEMPTY */
-.o_instr_wb_cyc         (),
-.o_instr_wb_we          (),
-.o_instr_wb_sel         (),
-/* verilator lint_on PINCONNECTEMPTY */
 .o_code_stall           (code_stall),
 
 .i_instr_wb_dat         (ic_data  ),
@@ -359,7 +354,6 @@ arm925t_core #(
 .o_dcache_inv           (cpu_dc_inv),
 .o_icache_inv           (cpu_ic_inv),
 .o_dcache_clean         (cpu_dc_clean),
-.o_icache_clean         (cpu_ic_clean),
 .o_dtlb_inv             (cpu_dtlb_inv),
 .o_itlb_inv             (cpu_itlb_inv),
 .o_writebuffer_en       (cpu_writebuffer_en),
@@ -394,7 +388,6 @@ arm925t_core #(
 .i_dcache_inv_done      (dc_inv_done),
 .i_icache_inv_done      (ic_inv_done),
 .i_dcache_clean_done    (dc_clean_done),
-.i_icache_clean_done    (ic_clean_done),
 .i_icache_err2          (icache_err2),
 .i_icache_fill_pending  (icache_fill_pending),
 .i_icache_fill_done     (icache_fill_done),
@@ -579,13 +572,7 @@ u_code_cache (
 .i_address_nxt      ((cpu_iaddr_nxt & 32'hFFFF_FFFC)  ), // Cut off lower 2 bits.
 .i_address_check    ((cpu_iaddr_check & 32'hFFFF_FFFC)),
 
-.i_wr_check         (1'd0),
-.i_rd_check         (1'd1),
-
 .i_rd              (cpu_instr_stb),
-.i_wr              (1'd0),
-.i_ben             (4'b1111),
-.i_dat             (32'd0),
 .o_dat             (ic_data),
 .o_data_early      (ic_data_early),
 .o_hit             (ic_hit),
@@ -600,9 +587,7 @@ u_code_cache (
 .i_mmu_en          (cpu_mmu_en),
 .i_cache_en        (cpu_ic_en),
 .i_cache_inv_req   (cpu_ic_inv),
-.i_cache_clean_req (cpu_ic_clean),
 .o_cache_inv_done  (ic_inv_done),
-.o_cache_clean_done(ic_clean_done),
 // ARM925T: fetches are checked in the current mode. Upstream also applied
 // the data side's LDRT/STRT "user view" flag, which is undefined ('x)
 // whenever that pipeline stage is empty, so fetches from privileged-only
@@ -632,17 +617,8 @@ u_code_cache (
 .i_wb_dat       (wb_dat),
 .i_wb_ack       (c_wb_ack),
 .o_wb_bte       (c_wb_bte),
-.o_wb_bte_nxt   (),
 .i_wb_err       (c_wb_err),
-.i_wb_no_late_error(c_wb_no_late_error),
-
-.o_wb_stb_nxt   (),
-.o_wb_cyc_nxt   (),
-.o_wb_wen_nxt   (),
-.o_wb_sel_nxt   (),
-.o_wb_dat_nxt   (),
-.o_wb_adr_nxt   (),
-.o_wb_cti_nxt   ()
+.i_wb_no_late_error(c_wb_no_late_error)
 );
 
 assign o_wb_cyc = wb_cyc;
