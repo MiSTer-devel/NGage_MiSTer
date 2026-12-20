@@ -275,11 +275,12 @@ module upp_pcm #(
     // ------------------------------------------------------------------
     reg [15:0] fr_l, fr_r, o0_l, o0_r, o1_l, o1_r;
     reg [OW-1:0] oacc;
-    reg ot1, ot2;
+    reg ot1, ot2, ot3;
     reg [15:0] frac;
     reg signed [16:0] d_l, d_r;
     reg signed [15:0] b_l, b_r;
     reg [15:0] x_l, x_r;
+    reg signed [15:0] pcm_l, pcm_r;
 
     function [15:0] scale_step;
         input signed [16:0] step;
@@ -295,10 +296,32 @@ module upp_pcm #(
     wire             otick = osum >= OUTPUT_CLOCK;
     wire [FW+KW-1:0] ph = facc * PK[KW-1:0];
 
+    // NOS can sound a tone with no open E8 stream.
+    wire signed [15:0] tone;
+    upp_tone #(.OUT_HZ(OUT_HZ)) tones (
+        .clk(clk), .reset(reset || !enabled), .tick(otick),
+        .set_gain(wr && off == 8'h24), .set_pair(wr && off == 8'h28),
+        .set_level(wr && off == 8'h2c), .data(wdata), .sample(tone)
+    );
+
+    function [15:0] mix;
+        input signed [15:0] pcm, beep;
+        reg signed [16:0] sum;
+        begin
+            sum = pcm + beep;
+            case (sum[16:15])
+                2'b01:   mix = 16'h7fff;
+                2'b10:   mix = 16'h8000;
+                default: mix = sum[15:0];
+            endcase
+        end
+    endfunction
+
     always @(posedge clk) begin
         oacc      <= otick ? osum - OUTPUT_CLOCK : osum;
         ot1       <= otick;
         ot2       <= ot1;
+        ot3       <= ot2;
 
         if (frame_ready) begin
             fr_l <= r_l;
@@ -338,14 +361,20 @@ module upp_pcm #(
         end
         // stage 3
         if (ot2) begin
-            out_l <= run ? b_l + x_l : 16'd0;
-            out_r <= run ? b_r + x_r : 16'd0;
+            pcm_l <= run ? b_l + x_l : 16'd0;
+            pcm_r <= run ? b_r + x_r : 16'd0;
+        end
+        // stage 4: add the mono tone with signed saturation
+        if (ot3) begin
+            out_l <= mix(pcm_l, tone);
+            out_r <= mix(pcm_r, tone);
         end
 
         if (reset || !enabled) begin
             oacc      <= {OW{1'b0}};
             ot1       <= 1'b0;
             ot2       <= 1'b0;
+            ot3       <= 1'b0;
             fr_l      <= 16'd0;
             fr_r      <= 16'd0;
             o0_l      <= 16'd0;
@@ -361,7 +390,7 @@ module upp_pcm #(
     assign frame_we = frame_ready;
     assign frame_l = r_l;
     assign frame_r = r_r;
-    always @(posedge clk) out_valid <= !reset && enabled && ot2;
+    always @(posedge clk) out_valid <= !reset && enabled && ot3;
 `endif
 
 endmodule
