@@ -44,7 +44,7 @@
 //    and raised only while enabled, cleared by writing 1), a command and
 //    its answer; the module itself has its own bench (bt);
 //  * CBUS: UEMK 0x15, the power-on status and the power key, the A/D
-//    converter's battery-size channel, device 4's ID, storage and read-back,
+//    converter's battery-size channel, the Zocus registers on both profiles,
 //    the transfer length masking; the model's CBUS log (model/.out/cbus.log)
 //    replayed;
 //  * stock PCM start, submit, refill and stop through the MDI rings;
@@ -1754,12 +1754,6 @@ void test_d550_boot(Bench &b) {
 	b.reset_core();
 	CHECK_EQ(b.rd16(tx_idle) & 4, 4, "NEM-4 idle transmitter clears the original firmware's poll");
 	Cbus c(b);
-	// NEM-4 has no LRB-2 peer. The QD controller would claim this packet,
-	// return 0x000A from register 8 and raise a CTSI interrupt.
-	b.wr16(0x0C150016, 0x0010);
-	c.write(5, 8, 16, 0x800A);
-	CHECK_EQ(c.read(5, 8, 16), 0x800A, "NEM-4 CBUS write retains its stored value");
-	CHECK_EQ(b.rd16(0x0C150102) & 0x0010, 0, "QD Bluetooth responses stay off the NEM-4 bus");
 	c.write(1, 0x0F, 16, 0x00F0);
 	c.write(1, 0x10, 16, 0);
 	b.wr16(rx_enable, 8);
@@ -1821,6 +1815,44 @@ void test_d550_boot(Bench &b) {
 	b.reset_core();
 }
 
+void test_zocus(Bench &b) {
+	printf("Zocus (NEM-4 and QD)\n");
+	Cbus c(b);
+	// ngbench's 16-bit device 4 sweep with no charger. The sample varied
+	// from 786 to 796. Use the same representative sample as ngage-emu.
+	const uint16_t nem4[0x19] = {
+		0x0442, 0, 0, 0, 0, 0x0004, 0, 0,
+		0, 0, 0, 0, 0, 0x1300, 0x8B64, 1437,
+		0, 0, 0, 0, 0, 795, 0, 0x7F00, 0
+	};
+	b.t->nem4 = 1;
+	b.reset_core();
+	for (int reg = 0; reg <= 0x18; ++reg)
+		CHECK_EQ(c.read(4, reg, 16), nem4[reg], "NEM-4 Zocus sweep");
+	for (int reg : {0x00, 0x0F, 0x15}) {
+		c.write(4, reg, 16, 0);
+		CHECK_EQ(c.read(4, reg, 16), nem4[reg], "fixed Zocus reading");
+	}
+	CHECK_EQ(c.read(4, 0x15, 8), 795 & 0xFF, "short Zocus sample read");
+	for (int reg : {0x05, 0x0D, 0x0E, 0x17}) {
+		c.write(4, reg, 16, 0x5A5A);
+		CHECK_EQ(c.read(4, reg, 16), 0x5A5A, "writable Zocus register");
+	}
+	b.reset_core();
+	for (int reg : {0x05, 0x0D, 0x0E, 0x17})
+		CHECK_EQ(c.read(4, reg, 16), nem4[reg], "Zocus reset restores defaults");
+
+	b.t->nem4 = 0;
+	b.reset_core();
+	c.write(4, 0, 16, 0);
+	CHECK_EQ(c.read(4, 0, 16), 0x0400, "QD device 4 ID");
+	for (int reg : {0x05, 0x0D, 0x0E, 0x0F, 0x15, 0x17}) {
+		CHECK_EQ(c.read(4, reg, 16), 0, "QD clears NEM-4 readings");
+		c.write(4, reg, 16, 0x1234);
+		CHECK_EQ(c.read(4, reg, 16), 0x1234, "QD device 4 storage");
+	}
+}
+
 void test_cbus(Bench &b, const std::string &dir) {
 	printf("CBUS\n");
 	Cbus c(b);
@@ -1851,8 +1883,7 @@ void test_cbus(Bench &b, const std::string &dir) {
 	CHECK_EQ(c.read(1, 0x19, 16), 0xC800, "0x19 reads back");
 	c.write(1, 0x19, 16, 0xB800);
 	CHECK_EQ(c.read(1, 0x1A, 16), 0, "unmodeled ADC channel");
-	// device 4: the ID cbus.dll's self-test needs, a register that holds a value
-	CHECK_EQ(c.read(4, 0x00, 16) & 0xFF00, 0x0400, "device 4 register 0");
+	// Device 4 also accepts transfers wider than 16 bits.
 	c.write(4, 0x0D, 20, 0xABCDE);
 	CHECK_EQ(c.read(4, 0x0D, 20), 0xABCDE, "device 4 register 0x0D, 20 bits");
 	CHECK_EQ(c.read(4, 0x0D, 8), 0xDE, "masked to 8 bits");
@@ -1936,7 +1967,7 @@ void test_cbus(Bench &b, const std::string &dir) {
 // the Bluetooth module behind CBUS and its interrupt line
 // -------------------------------------------------------------------------
 void test_bt(Bench &b) {
-	printf("Bluetooth\n");
+	printf("Bluetooth (%s)\n", b.t->nem4 ? "NEM-4" : "QD");
 	Cbus c(b);
 	const uint32_t EN_CLR = 0x0C150014u, EN_SET = 0x0C150016u, ST2 = 0x0C150102u;
 	const int DEV = 5, DATA = 0x00, RXLEN = 0x01, STATUS = 0x06, REG0 = 0x08, REASON = 0x09, START = 0x0A;
@@ -1973,6 +2004,34 @@ void test_bt(Bench &b) {
 	b.wr16(ST2, 0x0010);
 	CHECK_EQ(c.read(DEV, STATUS, 16), 0x0044, "status: register 8 has an answer");
 	CHECK_EQ(c.read(DEV, REG0, 16), 0x0208, "the buffer size");
+
+	// Nokia's startup probes. Taking the final word of Command Complete
+	// must publish the vendor result and raise a fresh CTSI interrupt.
+	for (uint16_t id : {0x01, 0x12}) {
+		uint16_t arg = id == 1 ? 7 : 0;
+		c.write(DEV, REG0, 16, 0x800A);
+		CHECK_EQ(c.read(DEV, STATUS, 16), 0x0044, "room granted for startup test");
+		CHECK_EQ(c.read(DEV, REG0, 16), 10, "room for ten bytes");
+		b.wr16(ST2, 0x0010);
+		for (int w : {0x0100, 0x03FC, 0x0500, id << 8, int(arg)}) c.write(DEV, DATA, 16, w);
+		c.write(DEV, REG0, 16, 0xC00A);
+		CHECK(pending(), "command complete interrupts");
+		b.wr16(ST2, 0x0010);
+		CHECK_EQ(c.read(DEV, STATUS, 16), 0x0054, "test acknowledged with reply");
+		CHECK_EQ(c.read(DEV, REG0, 16), 0x400A, "ten bytes accepted");
+		CHECK_EQ(c.read(DEV, RXLEN, 16), 8, "command complete length");
+		for (int w : {0x0400, 0x0E04, 0x0103}) CHECK_EQ(c.read(DEV, DATA, 16), w, "command complete");
+		CHECK(!pending(), "no vendor event before command complete is read");
+		CHECK_EQ(c.read(DEV, DATA, 16), 0xFC00, "command accepted");
+		CHECK(pending(), "vendor event interrupts separately");
+		b.wr16(ST2, 0x0010);
+		CHECK_EQ(c.read(DEV, STATUS, 16), 0x0014, "vendor event ready");
+		CHECK_EQ(c.read(DEV, RXLEN, 16), 11, "vendor result length");
+		for (int w : {0x0400, 0xFF07, 0, id << 8, 0, arg << 8})
+			CHECK_EQ(c.read(DEV, DATA, 16), w, "test ID, result and arguments");
+		CHECK_EQ(c.read(DEV, RXLEN, 16), 0, "no extra result");
+		CHECK(!pending(), "startup test drained");
+	}
 
 	// Read_BD_ADDR the way the driver writes a packet, and its answer
 	static const uint16_t cmd[3] = { 0x0100, 0x0910, 0x0000 };
@@ -2152,11 +2211,15 @@ int main(int argc, char **argv) {
 	test_timers(b);
 	test_keypad(b);
 	test_nem4_keypad(b);
+	test_zocus(b);
 	test_cbus(b, model_out);
 	test_genio_loopback(b);
 	test_simif(b);
 	test_nem4_clocks(b);
 	test_d550_boot(b);
+	b.t->nem4 = 1;
+	test_bt(b);
+	b.t->nem4 = 0;
 	test_bt(b);
 	test_rtc(b);
 	test_sti(b);

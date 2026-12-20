@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// The N-Gage QD's Bluetooth module as its driver sees it: CBUS device 5, a
+// The N-Gage Bluetooth module as its driver sees it: CBUS device 5, a
 // Bluetooth 1.1 controller with nobody in range. The reference is
 // model/hw/ngage_bt_chip.h, which keeps the same state register for
 // register (sim/harness/bt_main.cpp compares the two access by access);
@@ -21,9 +21,10 @@
 //
 // Nothing is buffered. Of the phone's packet the module keeps what a
 // command is decoded from (its type byte, opcode, parameter length and the
-// first four parameter bytes) and, for Change_Local_Name, the words as
-// they come, in a small RAM. Its own packet is made a word at a time from
-// what the last command left: `rdata` for the data register is ready when
+// first four parameter bytes, plus two startup probe matches) and, for
+// Change_Local_Name, the words as they come, in a small RAM. Its own
+// packet is made a word at a time from what the last command left.
+// `rdata` for the data register is ready when
 // `busy` is low, four clocks after the read before it or a write (which
 // may change what the word is made from).
 //
@@ -48,7 +49,7 @@ module bt_module #(
 
 	localparam logic [4:0] R_DATA = 5'h00, R_RXLEN = 5'h01, R_STATUS = 5'h06,
 	                       R_REG0 = 5'h08, R_REASON = 5'h09, R_START = 5'h0A;
-	localparam logic [1:0] RX_NONE = 2'd0, RX_REPLY = 2'd1, RX_INQ = 2'd2;
+	localparam logic [1:0] RX_NONE = 2'd0, RX_REPLY = 2'd1, RX_INQ = 2'd2, RX_TEST = 2'd3;
 	localparam logic [1:0] SRC_NONE = 2'd0, SRC_FIX = 2'd1, SRC_PAR = 2'd2, SRC_NAME = 2'd3;
 	localparam logic [7:0] ST_OK = 8'h00, ST_UNKNOWN = 8'h01, ST_DISALLOWED = 8'h0C, ST_BAD = 8'h12;
 	localparam logic [9:0] BUF_SIZE = 10'd520;
@@ -142,6 +143,7 @@ module bt_module #(
 	// the phone's packet
 	logic [9:0]  tx_cnt;                // bytes written since room was asked for
 	logic        is_cmd;                // its byte 0 was 0x01
+	logic        pad_zero, test_01, test_12;
 	logic [15:0] op;                    // bytes 2, 3
 	logic [7:0]  plen;                  // byte 4
 	logic [31:0] hold;                  // bytes 5-8, first lowest
@@ -163,6 +165,7 @@ module bt_module #(
 
 	// the packet held for the phone
 	logic [1:0]  rx_kind;
+	logic        rx_test_12;
 	logic [8:0]  rx_len, rx_idx;
 	logic [15:0] rx_word;
 	logic [2:0]  fst;                   // 0 idle, 1-4 making rx_word
@@ -246,6 +249,14 @@ module bt_module #(
 					d_n   = 8'd248;
 				end
 				16'h0C35: d_rep = 1'b0;                // Host_Number_Of_Completed_Packets
+				16'hFC03: begin                        // Nokia startup self-tests
+					if (c_len == 10'd10 && (test_01 || test_12)) begin
+						d_idx = {3'd0, test_12};
+					end else begin
+						d_cs = 1'b1;
+						d_status = ST_UNKNOWN;
+					end
+				end
 				default: begin
 					d_cs     = 1'b1;
 					d_status = (c_ogf == 6'd1 || c_ogf == 6'd2) ? ST_DISALLOWED : ST_UNKNOWN;
@@ -297,6 +308,17 @@ module bt_module #(
 		logic [31:0] pv;
 		k  = i - 9'd8;
 		pv = pset ? pq : par_def(idx);
+		if (kind == RX_TEST) begin
+			// Nokia vendor event: zero result, echo the test ID and its arguments.
+			case (i)
+				9'd0:  return 8'h04;
+				9'd2:  return 8'hFF;
+				9'd3:  return 8'h07;
+				9'd6:  return rx_test_12 ? 8'h12 : 8'h01;
+				9'd10: return rx_test_12 ? 8'h00 : 8'h07;
+				default: return 8'h00;
+			endcase
+		end
 		if (kind == RX_INQ) begin
 			// Inquiry Complete: one parameter, the status (hci.dll takes no
 			// other length)
@@ -400,7 +422,14 @@ module bt_module #(
 				ev_reset <= 1'b0;
 			end
 			if (r_last) begin
-				v_kind = RX_NONE;           // the phone has all of it
+				// Publish a second packet with its own RX interrupt only
+				// after the phone has consumed the Command Complete.
+				if (rx_kind == RX_REPLY && rep_op == 16'hFC03 && !rep_cs) begin
+					v_kind = RX_TEST;
+					v_up = 1'b1;
+					rx_test_12 <= rep_idx[0];
+					rx_len <= 9'd11;
+				end else v_kind = RX_NONE;
 			end else if (r_data) begin
 				rx_idx <= rx_idx + 9'd2;
 				fst    <= 3'd1;
@@ -415,11 +444,19 @@ module bt_module #(
 			if (w_data) begin
 				tx_cnt <= tx_cnt + 10'd2;
 				case (tx_w)
-					9'd0: is_cmd <= wdata[15:8] == 8'h01;
+					9'd0: begin
+						is_cmd <= wdata[15:8] == 8'h01;
+						pad_zero <= wdata[7:0] == 0;
+					end
 					9'd1: op     <= {wdata[7:0], wdata[15:8]};
 					9'd2: begin plen <= wdata[15:8]; hold[7:0] <= wdata[7:0]; end
 					9'd3: hold[23:8]  <= {wdata[7:0], wdata[15:8]};
-					9'd4: hold[31:24] <= wdata[15:8];
+					9'd4: begin
+						hold[31:24] <= wdata[15:8];
+						// Only the two five-byte requests observed at startup.
+						test_01 <= pad_zero && plen == 5 && hold[23:0] == 24'h000100 && wdata == 16'h0007;
+						test_12 <= pad_zero && plen == 5 && hold[23:0] == 24'h001200 && wdata == 16'h0000;
+					end
 					default: ;
 				endcase
 			end

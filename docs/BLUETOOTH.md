@@ -1,4 +1,4 @@
-# N-Gage QD Bluetooth controller
+# N-Gage Bluetooth controller
 
 The QD firmware can enable Bluetooth and search for devices. The core
 emulates a Bluetooth 1.1 controller without a radio. Searches finish
@@ -36,6 +36,31 @@ saved copy of the bits at `0x503F117C` suggests this behavior.
 | 7 | Reset complete | `0x503F0E98` |
 | 8 | Wake complete | `0x503F0C84` |
 
+## Startup self-tests
+
+NEM-4 4.03 and QD 4.10 use CBUS device 5 and CTSI bit 4 for the same
+two Nokia commands. The [session test](../sim/harness/bt_session.txt)
+checks each reply. Only these two payloads are recognized for `0xFC03`.
+
+| Test | Command parameters | Vendor event parameters |
+| --- | --- | --- |
+| `01` | `00 01 00 00 07` | `00 00 01 00 00 00 07` |
+| `12` | `00 12 00 00 00` | `00 00 12 00 00 00 00` |
+
+The controller first sends Command Complete (`04 00 0E 04 01 03 FC 00`).
+When the driver reads its last word, a fresh interrupt announces the
+11-byte vendor event (`04 00 FF 07` followed by the parameters above).
+The [LRB-2 firmware running in ngage-emu](https://github.com/ngagesdk/ngage-emu/blob/5c5c02877e587b4f194544c9a8d85f06501da6ac/docs/HARDWARE.md#bluetooth-module)
+also passes tests `01` and `12` with a vendor event.
+The result is simulated. The controller performs no radio diagnostics.
+
+With the Verilated controller attached to ngage-emu's CBUS and interrupt
+model, NEM-4 4.03 reached the home screen. In separate runs with the C
+controller, Unknown Command, Command Complete alone and the vendor event
+alone all left the display at the Nokia logo. In QEMU on QD 4.10, the
+second request appeared after the first result and the byte at
+`0x800239F1` in the NOS test registry changed from 1 to 0.
+
 ## Reset and transfer
 
 The driver waits up to 1.5 seconds for reset, checks the reason and
@@ -68,6 +93,7 @@ one command at a time. It discards ACL and SCO data.
 | Reset | Restore defaults and cancel any inquiry |
 | Inquiry | Command Status, followed by Inquiry Complete after the requested duration in 1.28 s units |
 | Inquiry Cancel | Cancel the search, or return Command Disallowed if idle |
+| Nokia startup tests `0xFC03` | Command Complete followed by a vendor event for the two [startup probes](#startup-self-tests) |
 | Other link control and link policy commands | Command Disallowed |
 | Unrecognized commands | Unknown HCI Command |
 

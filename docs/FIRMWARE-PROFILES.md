@@ -137,6 +137,29 @@ self-test can leave MTC in state 8.
 | SIM loopbacks | With the SIM route enabled, GENIO17 reads high when GENIO16 and GENIO18 are both high. |
 | MBUS loopback | `0x0C15021E[6]` follows bit 7. |
 
+### Current sensor and Bluetooth
+
+CBUS device 4 is the Zocus current sensor. The NEM-4 profile uses
+[ngbench readings from a phone without a charger](https://github.com/ngagesdk/ngage-emu/blob/5c5c02877e587b4f194544c9a8d85f06501da6ac/docs/HARDWARE.md#zocus-current-sensor-ngbench).
+Subtract `0x80` from the bus addresses in that report to get the register
+numbers below.
+
+| Register | NEM-4 value | Core behavior |
+| --- | --- | --- |
+| `0x00` | `0x0442` | Fixed chip ID |
+| `0x0F` | 1437 | Fixed reference count |
+| `0x15` | 795 | Fixed sample within the measured range of 786–796 |
+| `0x05`, `0x0D`, `0x0E`, `0x17` | `0x0004`, `0x1300`, `0x8B64`, `0x7F00` | Writable, restored on reset |
+
+The measurements came from a running phone. Using them as reset values
+and ignoring writes to the reference and sample are modeling choices.
+The core does not simulate changes in current with load or charging.
+QD retains ID `0x0400` and zero-initialized storage for the other registers.
+
+The [Bluetooth startup tests](BLUETOOTH.md#startup-self-tests) use device 5
+independently. With both Bluetooth replies present, NEM-4 4.03 reached
+the home screen in ngage-emu even with zero reference and sample counts.
+
 ### SIM receive path
 
 NOS starts reception by writing 1 to `0x0C150808`. The
@@ -150,8 +173,8 @@ the phone can stop at “Insert SIM card”.
 - The external DSP startup uses [EUART1](../rtl/upp/upp_euart.v).
   `euart1.pdd` polls bit 2 of `0x0C150514` for transmit idle. UART and
   SIMIF share FIQ 26. Game audio uses the [internal DSP link](NOS_STANDIN.md#audio).
-- CBUS device 5 uses register storage on NEM-4. Only the QD enables
-  the [Bluetooth controller](BLUETOOTH.md).
+- CBUS device 5 shares CTSI status `0x0C150102` with the rocker.
+  Bit 4 belongs to Bluetooth and lies outside the keypad mask `0x00EE`.
 - General timers run at 26 MHz on NEM-4 and 104/3 MHz on QD. The NOS
   comparator runs at 64 Hz on both models.
 - NEM-4 sends packed LCD commands under `0x09200000` and RGB444 pixel

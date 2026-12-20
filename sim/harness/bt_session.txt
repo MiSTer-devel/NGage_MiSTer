@@ -14,6 +14,20 @@ HCI< 01 00 16 0c 02 ff ff
 HCI> 04 00 0e 04 01 16 0c 00
 HCI< 01 00 18 0c 02 ff ff
 HCI> 04 00 0e 04 01 18 0c 00
+# Startup probes from NEM-4 4.03 and QD 4.10. The results are modeled.
+HCI< 01 00 03 fc 05 00 01 00 00 07
+HCI> 04 00 0e 04 01 03 fc 00
+HCI> 04 00 ff 07 00 00 01 00 00 00 07
+HCI< 01 00 03 fc 05 00 12 00 00 00
+HCI> 04 00 0e 04 01 03 fc 00
+HCI> 04 00 ff 07 00 00 12 00 00 00 00
+# Other IDs, a different argument and a truncated probe remain unsupported.
+HCI< 01 00 03 fc 05 00 02 00 00 07
+HCI> 04 00 0f 04 01 01 03 fc
+HCI< 01 00 03 fc 05 00 01 00 00 00
+HCI> 04 00 0f 04 01 01 03 fc
+HCI< 01 00 03 fc 05 00 12 00 00
+HCI> 04 00 0f 04 01 01 03 fc
 reset requested
 reset done
 HCI< 01 00 05 10 00

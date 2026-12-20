@@ -47,7 +47,7 @@ struct Bench {
 	long now = 0, reset_dl = -1, inq_dl = -1;
 	bool want_irq = false;
 	uint64_t reads = 0, writes = 0, irqs = 0, data_reads = 0, held = 0;
-	uint64_t n_cc = 0, n_cs = 0, n_inq = 0, n_name = 0, n_par = 0, n_fix = 0, n_resets = 0, n_dropped = 0;
+	uint64_t n_cc = 0, n_cs = 0, n_inq = 0, n_test = 0, n_name = 0, n_par = 0, n_fix = 0, n_resets = 0, n_dropped = 0;
 
 	void edge() {
 		t->clk = 0; t->eval();
@@ -79,6 +79,7 @@ struct Bench {
 				data_reads++;
 				if (c.rx_kind == BT_RX_NONE || c.rx_idx == 0) {   // the packet's last word
 					if (kind == BT_RX_INQ) n_inq++;
+					else if (kind == BT_RX_TEST) n_test++;
 					else if (cs) n_cs++;
 					else {
 						n_cc++;
@@ -228,7 +229,7 @@ int run_session(Bench &b, const char *path) {
 const uint16_t known_ops[] = {
 	0x0401, 0x0402, 0x0C01, 0x0C03, 0x0C05, 0x0C0B, 0x0C0D, 0x0C11, 0x0C12, 0x0C13, 0x0C14,
 	0x0C31, 0x0C33, 0x0C35, 0x0C38, 0x1001, 0x1003, 0x1005, 0x1007, 0x1009,
-	0x0405, 0x0406, 0x0419, 0x0803, 0x080D, 0x1405, 0x1801, 0xFC00, 0x0C08, 0x0C40,
+	0x0405, 0x0406, 0x0419, 0x0803, 0x080D, 0x1405, 0x1801, 0xFC00, 0xFC03, 0x0C08, 0x0C40,
 };
 
 std::vector<uint8_t> random_command(sim::Rng &r) {
@@ -248,6 +249,10 @@ std::vector<uint8_t> random_command(sim::Rng &r) {
 	if (op == 0x0401 && r.chance(85)) plen = 5;
 	std::vector<uint8_t> p = { 0x01, 0x00, (uint8_t)op, (uint8_t)(op >> 8), (uint8_t)plen };
 	for (unsigned i = 0; i < plen; i++) p.push_back((uint8_t)r.u32());
+	if (op == 0xFC03 && r.chance(80)) {
+		bool first = r.chance(50);
+		p = {1, 0, 3, 0xFC, 5, 0, uint8_t(first ? 1 : 0x12), 0, 0, uint8_t(first ? 7 : 0)};
+	}
 	if (op == 0x0401 && plen >= 4 && r.chance(85)) p[8] = (uint8_t)r.range(1, 3);   // a short inquiry
 	if (op == 0x0C3A && plen >= 1 && r.chance(70)) p[5] = 1;
 	if (r.chance(4)) p[0] = (uint8_t)r.u32();                    // not a command
@@ -355,10 +360,10 @@ int main(int argc, char **argv) {
 	       (unsigned long long)(b.reads - s_reads), (unsigned long long)b.data_reads, (unsigned long long)b.held,
 	       (unsigned long long)(b.writes - s_writes), (unsigned long long)b.irqs);
 	printf("bt: packets read out: %llu Command Complete (%llu a name, %llu a written value or its default, "
-	       "%llu fixed), %llu Command Status, %llu Inquiry Complete; %llu answers replaced unread, %llu resets\n",
+	       "%llu fixed), %llu Command Status, %llu Inquiry Complete, %llu test results; %llu answers replaced unread, %llu resets\n",
 	       (unsigned long long)b.n_cc, (unsigned long long)b.n_name, (unsigned long long)b.n_par,
 	       (unsigned long long)b.n_fix, (unsigned long long)b.n_cs, (unsigned long long)b.n_inq,
-	       (unsigned long long)b.n_dropped, (unsigned long long)b.n_resets);
+	       (unsigned long long)b.n_test, (unsigned long long)b.n_dropped, (unsigned long long)b.n_resets);
 	if (!b.n_name || !b.n_par || !b.n_fix || !b.n_cs || !b.n_inq || !b.n_dropped || !b.n_resets) {
 		sim::fail("the random traffic missed a kind of packet");
 	}
