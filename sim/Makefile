@@ -243,6 +243,7 @@ TOP_RTL := $(ROOT)/sim/stubs/hps_io.sv $(ROOT)/sim/stubs/pll.sv $(ROOT)/sim/stub
            $(ROOT)/sys/video_freak.sv $(ROOT)/sys/math.sv \
            $(shell sed -n 's/^set_global_assignment -name \(SYSTEM\)*VERILOG_FILE //p' $(ROOT)/files.qip | sed 's|^|$(ROOT)/|') \
 
+$(BUILD)/top/Vemu: VFLAGS += -GRTC_WAIT_CLKS=256
 $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp $(ROOT)/sim/harness/common.h \
                    $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
 	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) $(if $(BOARD_DEBUG),-CFLAGS "$(BOARD_DEBUG)") --timescale 1ns/1ps --pins-inout-enables \
