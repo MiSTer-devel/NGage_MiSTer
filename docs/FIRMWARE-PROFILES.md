@@ -136,6 +136,34 @@ self-test can leave MTC in state 8.
 | SIM loopbacks | With the SIM route enabled, GENIO17 reads high when GENIO16 and GENIO18 are both high. |
 | MBUS loopback | `0x0C15021E[6]` follows bit 7. |
 
+### Current sensor and Bluetooth
+
+CBUS device 4 is the Zocus current sensor. Subtract `0x80` from the
+addresses in the ngbench reports for [NEM-4 without a charger](https://github.com/ngagesdk/ngage-emu/blob/858d044efc43e4a4c8c14c0f85ca64aaf439293e/docs/HARDWARE.md#zocus-current-sensor-ngbench)
+and [QD on its charger](https://github.com/ngagesdk/ngage-emu/blob/858d044efc43e4a4c8c14c0f85ca64aaf439293e/docs/HARDWARE.md#current-sensor-and-power-chip)
+to get the register numbers below.
+
+| Register | NEM-4 | QD | Core behavior |
+| --- | --- | --- | --- |
+| `0x00` | `0x0442` | `0x0461` | Fixed chip ID |
+| `0x05` | `0x0004` | 0 | Writable |
+| `0x0D` | `0x1300` | `0x1300` | Writable integration length |
+| `0x0E` | `0x8B64` | 0 | Writable |
+| `0x0F` | 1437 | 1359 | Fixed reference count |
+| `0x15` | 795 | 797 | Fixed sample |
+| `0x17` | `0x7F00` | `0x6E00` | Writable |
+
+The phones were running during the sweeps. The reset values and write
+behavior are modeling choices. NEM-4 samples ranged from 786 to 796.
+QD references ranged from 1357 to 1361. The QD sample represents the
+794–801 range between charging pulses. The core leaves QD registers
+`0x05` and `0x0E` at zero on reset because there are no unplugged
+readings for them. It does not simulate charging or changes in load.
+
+The [Bluetooth startup tests](BLUETOOTH.md#startup-self-tests) use device 5
+independently. With both Bluetooth replies present, NEM-4 4.03 reached
+the home screen in ngage-emu even with zero reference and sample counts.
+
 ### SIM receive path
 
 NOS starts reception by writing 1 to `0x0C150808`. The
@@ -149,8 +177,8 @@ the phone can stop at “Insert SIM card”.
 - The external DSP startup uses [EUART1](../rtl/upp/upp_euart.v).
   `euart1.pdd` polls bit 2 of `0x0C150514` for transmit idle. UART and
   SIMIF share FIQ 26. Game audio uses the [internal DSP link](NOS_STANDIN.md#audio).
-- CBUS device 5 uses register storage on NEM-4. Only the QD enables
-  the [Bluetooth controller](BLUETOOTH.md).
+- CBUS device 5 shares CTSI status `0x0C150102` with the rocker.
+  Bit 4 belongs to Bluetooth and lies outside the keypad mask `0x00EE`.
 - General timers run at 26 MHz on NEM-4 and 104/3 MHz on QD. The NOS
   comparator runs at 64 Hz on both models.
 - NEM-4 sends packed LCD commands under `0x09200000` and RGB444 pixel
