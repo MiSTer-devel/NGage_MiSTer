@@ -22,8 +22,8 @@
 - [CPU timing](CPU.md#differences-from-the-phone) varies by workload.
   Compare slow game loops with the [QD measurements](PROGRESS-LOG.md#phone-comparison)
   and replay the same scenes on both devices.
-- The LCD model assumes panel timing. GENIO4 reset and GENIO28
-  tearing-effect signals are disconnected.
+- GENIO4 reset and GENIO28 tearing-effect signals are disconnected.
+  The LCD models TEON and TEOFF status bits only.
 - The core models DSP messages and a test SIM. It has no cellular radio.
   The ASIC boot ROM contents and the original DSP code are unknown.
 - Compare a cold boot in [Verilator and QEMU](BUILDING.md#boot-the-firmware)

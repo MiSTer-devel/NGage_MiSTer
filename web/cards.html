@@ -45,7 +45,8 @@
 		<ul class="games" id="games" hidden></ul>
 		<fieldset class="mode" id="mode" hidden>
 			<legend>Card layout</legend>
-			<label><input type="radio" name="mode" value="one" checked> One shared card</label>
+			<span id="separate" hidden>Games that need their own card ID are saved separately.</span>
+			<label><input type="radio" name="mode" value="one" checked> Share a card when possible</label>
 			<label><input type="radio" name="mode" value="each"> One card per game</label>
 			<button type="button" class="link" id="clear">Remove all</button>
 		</fieldset>
@@ -81,8 +82,9 @@
 		<p>
 			Save the <span class="file">.mmc</span> image in
 			<span class="file">games/NGage/</span> and select <b>Mount MMC card</b>.
-			If the game doesn't start, press Home to open the phone's menu.
-			Open Java games under <b>Extras → Apps</b>.
+			Press <b>Home</b> (gamepad <b>Start</b>) to open the phone’s menu.
+			For Java games, open <b>Extras → Apps</b>. Select the game and
+			press <b>Enter</b> (gamepad <b>X</b>).
 			Exit the game before changing cards.
 		</p>
 	</section>
@@ -92,6 +94,8 @@
 		<p>
 			Java (J2ME) games and native N-Gage games can share an <span class="file">.mmc</span> card.
 			Drop a <span class="file">.jar</span> file to install a Java game.
+			If <b>Extras → Apps</b> gives a system error on an older card, rebuild it from the
+			original JARs. Keep the old image as a backup. Rebuilding does not copy saved games.
 		</p>
 		<p>
 			Use a folder or a ZIP, RAR or 7z archive containing the game's
@@ -104,6 +108,19 @@
 			(<span class="file">.aaruf</span> or zipped). A single dump keeps its
 			original sectors. Aaru also preserves the card ID some games check.
 		</p>
+		<p>
+			Have a separate card ID? Drop <span class="file">game.img</span> and
+			<span class="file">game.img.cid</span> together, or pair <span class="file">game.zip</span>
+			with <span class="file">game.zip.cid</span>. For a ZIP or folder,
+			you can also include the original <span class="file">MmcInfo.txt</span>
+			alongside <span class="file">System</span>.
+		</p>
+		<p>
+			If a game says “Memory card corrupted” after it starts, drop its
+			single-game <span class="file">.mmc</span> here. For recognized games,
+			the card maker can restore the card ID without changing the files.
+			Save the new image and mount it on MiSTer.
+		</p>
 	</section>
 
 	<section class="notes">
@@ -115,9 +132,10 @@
 			different version, the card maker puts a copy beside its executable.
 		</p>
 		<p>
-			Shared cards omit files from the root of each game card to avoid
-			conflicts between copy protection checks. If a game asks for its
-			original card, give it a separate image.
+			Some games check their card ID. The card maker saves those games
+			separately. If you made a shared card before, use the original game
+			files to rebuild it. Shared cards omit the files needed to identify
+			each card.
 		</p>
 	</section>
 </main>

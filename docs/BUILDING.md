@@ -16,14 +16,20 @@ quartus_sta -t tools/report_timing.tcl
 Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
-The [release RBF](../releases/NGage_20261214.rbf?raw=true) met 104 MHz
-with fitter seed 152, the default in [NGage.qsf](../NGage.qsf).
+The [release RBF](../releases/NGage_20261216.rbf?raw=true) met 104 MHz
+with fitter seed 25, the default in [NGage.qsf](../NGage.qsf).
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
 
 ### Other ways to build
 
+- Pull requests that change build inputs use seeds 1–20. For branches in
+  this repository, add `<!-- quartus-seeds=20x4 -->` to the PR description
+  for automatic retries. If no build meets timing, CI tries seeds 21–40,
+  then 41–60, then 61–80. It stops after the first batch with a
+  `timing-met` RBF. One table links all attempted seeds to their reports
+  and cores. Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the
   project default or enter a list such as `7,13,50`. Download the
   `timing-met` artifact and check `build-info.txt`. A setup violation
@@ -34,9 +40,76 @@ menu can change placement.
   `BUILD_HOST=myserver BUILD_DIR=dev/mister/ngage-build ./build.sh`.
   Use a dedicated directory. [The script](../build.sh) runs
   `rsync --delete` there and fetches the RBF and reports over SSH.
-- For hardware debugging, enable `NGAGE_DEBUG=1` in `NGage.qsf` before
-  compiling. Turn on **Debug overlay** in the OSD and decode a capture
-  with [mister_dbg.py](../tools/mister_dbg.py).
+
+### Debugger
+
+Check **enable_debugger** in **Actions → CI Build → Run workflow**.
+For local builds, uncomment the following line in `NGage.qsf` before
+compiling. Leave it commented for a release build.
+
+```tcl
+set_global_assignment -name VERILOG_MACRO "NGAGE_DEBUG=1"
+```
+
+This single compile-time flag enables the overlay, counters, exception
+trace, firmware text and periodic snapshots. The checkbox defaults to
+off and pull request builds leave it off. A diagnostic artifact starts
+with `NGage-rbf-debugger-`. Its `build-info.txt` shows `DDR debugger: on`.
+Check timing for that fit. The debugger adds fanout, uses block RAM and
+shares DDR bandwidth with flash and saves.
+
+* Turn on **Debug overlay** in the OSD and decode a screenshot with
+  [mister_dbg.py](../tools/mister_dbg.py). Hiding the overlay leaves
+  the recorders running.
+* Use [mister_trace.py](../tools/mister_trace.py) for exception-triggered
+  CPU, data and bus histories. Its `fetch-sti OUT.txt` command extracts
+  readable text from the same ring used by the live reader below.
+  Use `fetch-sti OUT.txt --legacy` only with earlier raw-ring builds.
+* The text ring retains 1,024 STI writes of one to four bytes each.
+  For longer logs, start the live reader before reproducing the issue.
+
+With a debugger build running, replace `MISTER` with the host name.
+The reader needs Python 3 on MiSTer and maps only the diagnostic area
+of `/dev/mem`, read-only. Stop with Ctrl-C.
+
+```sh
+ssh root@MISTER 'python3 - --follow' < tools/ngage_runtime_diag.py > runtime.jsonl
+```
+
+Check for advancing `snapshot` sequences. DDR can retain an earlier
+session after a core change. A static header alone cannot identify the
+running build. A stalled DDR path can also prevent publication.
+
+* `text` carries a firmware STI write, its cycle and warm reset generation.
+  Concatenate `raw_hex` for the exact bytes. One write can span multiple
+  byte lanes. A 256-entry FIFO absorbs bursts. `producer_drops` counts
+  lost writes and `reader_gap` counts records overwritten before polling.
+* At 104 MHz the recorder requests four snapshots per second. They include
+  CPU and bus progress, waits, IRQ masks, keys, save activity, the first
+  exception and writes to the kernel fault record at `0x0c0047f0..f8`.
+  Exception bits 0, 1 and 2 mean data abort, prefetch abort and undefined
+  instruction. The bus address sampled alongside an exception may belong
+  to a different transfer. `recent_pc` and `recent_bus` each hold up to
+  16 entries, oldest first. Writeback PC is the stage value (instruction
+  address plus 8 in ARM or 4 in Thumb). History insertion pauses during
+  a snapshot copy. The counters and STI capture continue. The 32-bit cycle
+  counter wraps about every 41 seconds.
+
+The NGT3 format uses 64 KiB at `0x331f0000`, after the exception dumps
+and before PMM at `0x33200000`. The earlier core's diagnostic address
+falls inside CS0 here. At startup the recorder reads the retained session
+number once and increments it. A CPU reset preserves the session.
+The header publishes the last committed text sequence and drop count.
+There are 1,024 32-byte records at offset `0x100` and alternating snapshot
+slots at `0xf000` and `0xf400`. Each begins with sequence and session
+and ends with sequence and its complement. The writer clears that seal
+before reuse. The reader checks it before and after the copy.
+
+Run `make -C sim runtime top-debugger` to test the recorder and reader
+under stalls, overflow, wrap and reset, then boot the whole-core test
+programs with the debugger. The normal `top` bench also checks the
+overlay. For offline decoding use
+`python3 tools/ngage_runtime_diag.py --file sim/build/runtime/sample.bin`.
 
 ## Tests
 

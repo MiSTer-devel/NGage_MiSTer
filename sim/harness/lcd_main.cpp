@@ -16,7 +16,7 @@
 //    inversion, idle, partial and scroll modes, BGR, sleep, SWRESET,
 //    undefined opcodes, and reads (RAMRD, RDDID, RDDST, RDDPM and friends)
 //    checked byte by byte. The whole viewer frame is compared after each round.
-// 3. TE: period, high time, mode 1 line pulses, TEOFF and sleep.
+// 3. TEON and TEOFF status readback.
 // 4. /RES: registers back to their defaults, frame memory kept.
 #include "Vlcd_panel.h"
 #include "verilated.h"
@@ -30,8 +30,6 @@ using sim::Rng;
 namespace {
 
 constexpr int W = 176, H = 208;
-constexpr int CLK_HZ = 2000000;  // the bench's -GCLK_HZ: short TE frames
-constexpr int TE_HZ = 74, TE_VBLANK = 12, TE_HPULSE = 4;
 constexpr uint16_t BLANK = 0x0000, PARTIAL = 0x0000;
 constexpr uint8_t ID1 = 0x45, ID2 = 0x83, ID3 = 0x5A;  // the bench's -G values
 
@@ -45,7 +43,7 @@ struct Model {
 	bool sleep, disp, inv, idle, ptl, scroll, te_on, te_mode;
 	int gamma;
 	uint8_t madctl, colmod;
-	uint16_t xs, xe, ys, ye, sr, er, tfa, vsa, bfa, ssa;
+	uint16_t xs, xe, ys, ye, sr, er, tfa, vsa, ssa;
 	uint8_t lr[16], lg[16], lb[16];
 	uint16_t c = 0, p = 0;
 	int pph = 0;
@@ -63,7 +61,7 @@ struct Model {
 		sleep = true; disp = inv = idle = ptl = scroll = te_on = te_mode = false;
 		gamma = 0; madctl = 0; colmod = 0x05;
 		xs = 0; xe = W - 1; ys = 0; ye = H - 1;
-		sr = 0; er = H - 1; tfa = 0; vsa = H; bfa = 0; ssa = 0;
+		sr = 0; er = H - 1; tfa = 0; vsa = H; ssa = 0;
 		c = p = 0; pph = 0; rk = NONE; ridx = 0; rlo = false;
 	}
 	void hw_reset() {
@@ -166,7 +164,6 @@ struct Model {
 		case 0x30: if (i < 2) set16(sr, i, b); else if (i < 4) set16(er, i - 2, b); break;
 		case 0x33:
 			if (i < 2) set16(tfa, i, b); else if (i < 4) set16(vsa, i - 2, b);
-			else if (i < 6) set16(bfa, i - 4, b);
 			break;
 		case 0x35: if (i == 0) te_mode = b & 1; break;
 		case 0x36: if (i == 0) madctl = b; break;
@@ -253,7 +250,7 @@ struct Bench {
 	Bench(uint32_t seed) : t(new Vlcd_panel), rng(seed) {
 		t->clk = 0; t->reset = 1; t->csx = 1; t->dcx = 1; t->wrx = 1; t->rdx = 1; t->resx = 1;
 		t->nem4 = 0; t->nem4_word_valid = 0; t->nem4_word_header = 0; t->nem4_word_data = 0;
-		t->d_i = 0; t->te_ext_sel = 0; t->te_ext = 0; t->scan_en = 0; t->scan_x = 0; t->scan_y = 0;
+		t->d_i = 0; t->scan_en = 0; t->scan_x = 0; t->scan_y = 0;
 		t->eval();
 		for (int i = 0; i < 4; i++) tick();
 		t->reset = 0;
@@ -578,59 +575,19 @@ void random_round(Both &d, Rng &r) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. TE
-// ---------------------------------------------------------------------------
-void test_te(Bench &b) {
-	const int lines = H + TE_VBLANK;
-	const int line_clks = CLK_HZ / (TE_HZ * lines);
-	const int frame = line_clks * lines;
-	b.fast = true;
-	b.cmd(0x11);
-	b.cmd(0x35, {0x00});
-	// rising edges and high time over three frames
-	auto measure = [&](int cycles, std::vector<uint64_t> &rises, uint64_t &high) {
-		rises.clear(); high = 0;
-		int prev = b.t->te;
-		for (int i = 0; i < cycles; i++) {
-			b.tick();
-			int te = b.t->te;
-			if (te) high++;
-			if (te && !prev) rises.push_back(b.clocks);
-			prev = te;
-		}
+// 3. The firmware can still read the TE enable and mode bits.
+void test_te_status(Bench &b) {
+	auto check = [&](uint8_t expected) {
+		b.cmd(0x0E);
+		b.read(); // dummy byte
+		CHECK_EQ(b.read(), expected, "RDDSM");
 	};
-	std::vector<uint64_t> rises;
-	uint64_t high;
-	measure(frame * 3 + 10, rises, high);
-	CHECK(rises.size() >= 2, "TE mode 0: %zu rising edges in three frames", rises.size());
-	for (size_t i = 1; i < rises.size(); i++)
-		CHECK_EQ(rises[i] - rises[i - 1], frame, "TE period (clocks)");
-	CHECK(high >= (uint64_t)(line_clks * TE_VBLANK * 3 - line_clks) && high <= (uint64_t)(line_clks * TE_VBLANK * 3 + line_clks),
-		"TE mode 0 high time %llu clocks, want about %d", (unsigned long long)high, line_clks * TE_VBLANK * 3);
-	printf("TE: period %d clocks = %.2f Hz at %d Hz clock\n", frame, (double)CLK_HZ / frame, CLK_HZ);
-
-	// mode 1: a pulse every line as well
-	b.cmd(0x35, {0x01});
-	measure(frame * 2 + 10, rises, high);
-	CHECK((int)rises.size() >= 2 * H - 4, "TE mode 1: %zu rising edges in two frames", rises.size());
-
-	b.cmd(0x34);
-	measure(frame + 10, rises, high);
-	CHECK(high == 0, "TE high after TEOFF");
 	b.cmd(0x35, {0x00});
-	b.cmd(0x10);
-	measure(frame + 10, rises, high);
-	CHECK(high == 0, "TE high in sleep");
-	b.cmd(0x11);
-	// TE from outside
-	b.t->te_ext_sel = 1;
-	b.t->te_ext = 1; b.ticks(2);
-	CHECK(b.t->te == 1, "TE does not follow te_ext");
-	b.t->te_ext = 0; b.ticks(2);
-	CHECK(b.t->te == 0, "TE does not follow te_ext low");
-	b.t->te_ext_sel = 0;
+	check(0x80);
+	b.cmd(0x35, {0x01});
+	check(0xC0);
 	b.cmd(0x34);
-	b.fast = false;
+	check(0x40);
 }
 
 }  // namespace
@@ -704,7 +661,7 @@ int main(int argc, char **argv) {
 		CHECK(before == after, "frame memory changed across /RES");
 	}
 
-	test_te(b);
+	test_te_status(b);
 
 	printf("%llu clocks\n", (unsigned long long)b.clocks);
 	return sim::finish("lcd_panel");
