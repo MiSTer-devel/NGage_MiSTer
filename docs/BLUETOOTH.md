@@ -7,8 +7,10 @@ the QEMU model. This feature is experimental and specific to the QD
 
 ## Install on MiSTer
 
-This experiment pairs the [multiplayer core from #2](https://github.com/MiSTer-devel/NGage_MiSTer/pull/2)
-with a QD firmware pair and two companion branches.
+Use the [MidiLink core from #10](https://github.com/MiSTer-devel/NGage_MiSTer/pull/10)
+with a QD firmware pair and the two companion branches below. This core
+advertises `UART230400` in its [configuration string](../NGage.sv) so
+Main can show the UART menu.
 
 * [MiSTer Main](https://github.com/jakesjews/Main_MiSTer/tree/ngage-midilink)
   adds **NGage BT** to the UART menu when the bridge is installed.
@@ -40,7 +42,8 @@ If you used the earlier installer, remove its line containing
 **before** the temporary mount. This version needs no boot hook.
 
 Load N-Gage, open **System → UART mode → Connection**, select **NGage BT**
-and choose **Save**. Main restores this setting when the core loads.
+and choose **Save**. The baud rate is fixed at **230400**. Main restores
+the connection when the core loads.
 For offline play, choose **None** and save. Return to the MiSTer menu
 before running `umount /sbin/uartmode` to end the temporary test.
 Rebooting also clears the mount.
@@ -63,7 +66,8 @@ the players. **Keep TCP port 6405 off the public internet.**
 4. Successful setup resets the phone on that board. Start the same
    game on both phones. In *Asphalt Urban GT*, one player creates a
    Bluetooth multiplayer game and the other searches and joins.
-   Accept the player in the game to start the race.
+   Accept the player in the game to start the race. If you decline
+   and the next invitation never appears, reopen the game lobby.
 
 The bridge host runs all the virtual radios. Either player can host
 the game itself. An unsuccessful connection leaves the address in the
@@ -154,6 +158,11 @@ The [QEMU chardev](../model/hw/ngage_bt.c) and the
   final byte. It holds one complete reply for the phone and queues
   incoming bytes while the phone reads it. A framing error, overflow
   or invalid length stops reception until a phone reset.
+* *Asphalt* sends its invitation and HCI Disconnect back to back.
+  BlueZ closes both ends immediately, which can cut off the other
+  phone's reply. After an ACL packet the bridge gives that phone one
+  maximum UART frame time (522 bytes, about 23 ms) to reply before
+  processing Disconnect. Other players continue normally.
 
 ## Build the MiSTer executable
 
@@ -169,7 +178,9 @@ On MiSTer, check that **NGage BT** appears with the executable installed.
 Save the mode and reload the core. Check that one `ngage-bt` process
 holds `/dev/ttyS1`, including after cancelling setup. Return to the
 MiSTer menu and verify that the port is free. With the executable
-removed, a saved mode 7 should leave the core offline.
+removed, a saved **NGage BT** connection stays selected but the core
+remains offline. Choose **None** to clear it. **NGage BT** should then
+disappear from the connection list until you reinstall the bridge.
 
 For a test on one MiSTer, copy [test_bt_bridge.py](../tools/test_bt_bridge.py)
 and the ARM executable `ngage-bt` into a temporary directory. Run

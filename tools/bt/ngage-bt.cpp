@@ -35,6 +35,7 @@ using Clock = std::chrono::steady_clock;
 using Bytes = std::span<const uint8_t>;
 using Packet = std::vector<uint8_t>;
 constexpr size_t MAX_PACKET = 520, MAX_CLIENTS = 8;
+constexpr auto UART_FRAME_TIME = 23ms; // 522 bytes at 230400 baud, 8N1
 constexpr uint8_t CMD = 1, ACL = 2, EVT = 4;
 constexpr uint8_t VERSION[] = {1, 0, 0, 1, 1, 0, 0, 0};
 constexpr uint8_t FEATURES[] = {0xff, 0xff, 0x0f, 0, 0, 0, 0, 0};
@@ -111,6 +112,7 @@ struct Phone
 	unsigned id;
 	btdev *controller = nullptr;
 	Packet in, out;
+	Clock::time_point disconnect_after{};
 	bool failed = false;
 
 	Phone(int fd, unsigned id) : fd(fd), id(id) {}
@@ -179,6 +181,8 @@ struct Phone
 		reply({});
 	}
 
+	static uint16_t opcode(Bytes b) { return b[2] | b[3] << 8; }
+
 	void transmit(std::span<uint8_t> b)
 	{
 		if (b.empty()) return reset();
@@ -186,7 +190,7 @@ struct Phone
 		if (!controller || b[1] != 0) return fail("missing reset or invalid CBUS prefix");
 		if (b[0] == CMD && b.size() == 5u + b[4])
 		{
-			uint16_t op = b[2] | b[3] << 8;
+			uint16_t op = opcode(b);
 			Bytes local;
 			switch (op)
 			{
@@ -210,6 +214,7 @@ struct Phone
 		{
 			return fail("invalid HCI packet");
 		}
+		if (b[0] == ACL) disconnect_after = Clock::now() + UART_FRAME_TIME;
 		b[1] = b[0];
 		btdev_receive_h4(controller, b.data() + 1, b.size() - 1);
 	}
@@ -222,13 +227,21 @@ struct Phone
 		if (n <= 0) return fail(n ? strerror(errno) : "disconnected");
 		if (relay) return relay->queue({bytes, size_t(n)});
 		in.insert(in.end(), bytes, bytes + n);
+	}
+
+	void dispatch()
+	{
 		std::span<uint8_t> data(in);
 		while (data.size() >= 2 && !failed)
 		{
 			size_t len = (data[0] << 8) | data[1];
 			if (len > MAX_PACKET || (len && len < 5)) return fail("invalid CBUS length");
 			if (data.size() < len + 2) break;
-			transmit(data.subspan(2, len));
+			auto packet = data.subspan(2, len);
+			// BlueZ disconnects both ends immediately. Let the other QD
+			// consume the last ACL packet before processing HCI Disconnect.
+			if (len && packet[0] == CMD && opcode(packet) == 0x0406 && Clock::now() < disconnect_after) break;
+			transmit(packet);
 			data = data.subspan(len + 2);
 		}
 		in.erase(in.begin(), in.end() - data.size());
@@ -326,6 +339,7 @@ static int run(bool host, int net, Serial &uart, bool managed)
 				Phone *other = &p == &players.front() ? &players.back() : &players.front();
 				p.read_input(host ? nullptr : other);
 			}
+			if (!p.in.empty()) p.dispatch();
 			if (events & (POLLERR | POLLHUP | POLLNVAL)) p.fail("connection closed");
 		}
 		auto now = Clock::now();

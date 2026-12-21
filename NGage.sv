@@ -62,7 +62,7 @@ reg         crop_ok;
 
 `include "rtl/version.vh"
 localparam CONF_STR = {
-	"NGage;;",
+	"NGage;UART230400;",
 	"-;",
 	"P1,Firmware;",
 	"P1F3,ROM,Load boot0.rom;",
@@ -96,7 +96,7 @@ localparam CONF_STR = {
 	"R[0],Reset and close OSD;",
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
-	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,PMM save must be 64 KiB,PMM read-only,Firmware files not valid: see the README,BT bridge not responding,BT link lost;",
+	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,PMM save must be 64 KiB,PMM read-only,Firmware files not valid: see the README,No BT response,BT link lost;",
 	"V,v",`NGAGE_VERSION
 };
 

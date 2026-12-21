@@ -231,6 +231,29 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
         await self.disconnect(guest, host)
 
+    async def test_disconnect_after_invitation(self):
+        self.add_network()
+        host = await self.connect(await self.serial("host"))
+        guest = await self.connect()
+        await host.command("1a 0c", b"\x03")
+        await self.link(host, guest)
+
+        # Asphalt sends its invitation and HCI Disconnect back to back.
+        # The host still needs to send its last reply on the same link.
+        invite = b"\x06\0\x41\0invite"
+        ack = b"\x02\0\x41\0ok"
+        disconnect = bytes.fromhex("01 00 06 04 03") + guest.handle + b"\x13"
+        asyncio.get_running_loop().set_debug(False)
+        guest.writer.write(frame(guest.acl(invite)) + frame(disconnect))
+        self.assertEqual(await host.receive("02 00"), host.acl(invite))
+        host.writer.write(frame(host.acl(ack)))
+        await guest.receive("04 00 13 05 01")
+        self.assertEqual(await guest.receive("02 00"), guest.acl(ack))
+        await host.receive("04 00 13 05 01")
+        await guest.receive("04 00 0f 04 00 01 06 04")
+        for phone in (host, guest):
+            await phone.receive("04 00 05 04 00")
+
     async def link(self, host, guest):
         await guest.command(
             "05 04", host.address + bytes.fromhex("18 cc 00 00 00 00 01"), status=True
