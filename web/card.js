@@ -11,7 +11,7 @@
 // One game gives a card of its own: its files on a FAT card laid out as the
 // retail cards are, or, for a dump or an image, the card as it was read,
 // with its own registers. Several games give one card with all of them, up
-// to 1 GB. Games bring their own copies of the phone's libraries; where
+// to 2 GB. Games bring their own copies of the phone's libraries; where
 // these differ the newest build is the shared one, and a game whose
 // programs were made against another build gets that one beside its
 // program, where the phone's loader looks first. The files in a card's root
@@ -34,10 +34,11 @@
 	const RESERVED = 1, NFATS = 2, ROOT_ENTRIES = 512, MEDIA = 0xF8;
 	const ROOT_SECTORS = ROOT_ENTRIES * 32 / SECTOR;
 	const C_SIZE = 4094;              // a card is 4095 x 2^(C_SIZE_MULT + 2) blocks
-	// MB: heads, C_SIZE_MULT, sectors a cluster. To 128 MB as tools/mkcard.py
-	// makes them (the 16, 32 and 64 MB retail cards have these capacities);
-	// 1 GB is the largest card with 512-byte blocks.
-	const SIZES = [[16, 2, 1, 8], [32, 4, 2, 8], [64, 8, 3, 8], [128, 16, 4, 8], [256, 32, 5, 8], [512, 64, 6, 16], [1024, 128, 7, 32]];
+	// MB, heads, C_SIZE_MULT, sectors per cluster. The multiplier tops out
+	// at 7. The 2 GB card uses 1024-byte read blocks and 512-byte sectors.
+	const SIZES = [[16, 2, 1, 8], [32, 4, 2, 8], [64, 8, 3, 8], [128, 16, 4, 8],
+		[256, 32, 5, 8], [512, 64, 6, 16], [1024, 128, 7, 32], [2048, 128, 7, 64]];
+	const readBlockSize = (bytes) => bytes > 2 ** 30 ? 1024 : 512;
 	const FREE = 128 * 1024;          // room kept on the smallest card that fits
 	const RETAIL_CSD = [0x8c, 0x08, 0x03, 0x2a, 0x00, 0x79, 0xa3, 0xff, 0xb6, 0xc0, 0x81, 0xe1, 0x80, 0x00, 0x20];   // SonicN
 	const OCR = [0x00, 0xFF, 0x80, 0x00];
@@ -1071,8 +1072,9 @@
 	// ------------------------------------------------- the card
 
 	function geometry([mb, heads, mult, spc]) {
-		const blocks = (C_SIZE + 1) * 2 ** (mult + 2);
-		const total = Math.floor(blocks / (heads * SPT)) * heads * SPT - PART_START;     // the partition ends on a cylinder
+		const blockSize = readBlockSize(mb * 1048576);
+		const sectors = (C_SIZE + 1) * 2 ** (mult + 2) * blockSize / SECTOR;
+		const total = Math.floor(sectors / (heads * SPT)) * heads * SPT - PART_START;     // the partition ends on a cylinder
 		for (const bits of [12, 16]) {
 			let fatSize = 1, clusters;
 			for (;;) {
@@ -1082,7 +1084,7 @@
 				fatSize = need;
 			}
 			if ((bits === 12 && clusters < 4085) || (bits === 16 && clusters >= 4085 && clusters < 65525))
-				return { mb, heads, mult, spc, blocks, total, bits, fatSize, clusters, data: RESERVED + NFATS * fatSize + ROOT_SECTORS };
+				return { mb, heads, mult, spc, blockSize, sectors, total, bits, fatSize, clusters, data: RESERVED + NFATS * fatSize + ROOT_SECTORS };
 		}
 		throw new Error('no FAT layout for ' + mb + ' MB');
 	}
@@ -1183,7 +1185,7 @@
 			if (g.clusters - need >= Math.ceil(FREE / cb)) break;
 			g = null;
 		}
-		if (!g) throw new CardError('too-big', Math.ceil(content / 1048576) + ' MB of files, and the largest card is 1 GB');
+		if (!g) throw new CardError('too-big', Math.ceil(content / 1048576) + ' MB of files, and the largest card is 2 GB');
 
 		// clusters: the folders, then the files, each in one run
 		let nextCluster = 2;
@@ -1306,8 +1308,8 @@
 			bytes += f.size;
 			gap(f.clusters * cb - f.size);
 		}
-		gap(g.blocks * SECTOR - bytes);
-		return { parts, mb: g.mb, mult: g.mult, bits: g.bits, blocks: g.blocks, files: files.length, content, free: (g.clusters - need) * cb };
+		gap(g.sectors * SECTOR - bytes);
+		return { parts, mb: g.mb, mult: g.mult, blockSize: g.blockSize, files: files.length, content, free: (g.clusters - need) * cb };
 	}
 
 	// Registers for a card made here. CID: maker and application 0, the
@@ -1323,10 +1325,11 @@
 	}
 	// CSD: the SonicN retail card's, made writable (as an ordinary card of
 	// the time), with this capacity: (cSize + 1) x 2^(mult + 2) blocks
-	function madeCsd(mult, cSize) {
+	function madeCsd(mult, cSize, blockSize) {
 		const c = RETAIL_CSD.slice();
 		c[1] = 0x0F; c[2] = 0x00;                         // TAAC 10 ms, NSAC 0
-		c[4] = 0x01; c[5] = 0x79;                         // CCC 0x017, READ_BL_LEN 9
+		c[4] = 0x01; c[5] = 0x70 | Math.log2(blockSize);  // CCC 0x017, READ_BL_LEN
+		if (blockSize === 1024) c[6] &= ~0x20;             // no reads across a native block boundary
 		c[6] = (c[6] & 0xFC) | (cSize >> 10);
 		c[7] = (cSize >> 2) & 0xFF;
 		c[8] = (c[8] & 0x3F) | ((cSize & 3) << 6);
@@ -1356,16 +1359,18 @@
 		const name = title || (one ? one.name : 'N-Gage games');
 		const save = (one ? slug(name) : 'games') + '.mmc';
 		if (one && one.dump) {
-			const d = one.dump, blocks = d.sectors.size / SECTOR;
+			const d = one.dump;
 			let csd = d.csd;
 			const notes = [];
 			if (!csd) {
 				// registers for raw sectors: the capacity as the core takes it for an image without them
+				if (d.sectors.size > 2 ** 31) throw new CardError('too-big', 'image exceeds 2 GB');
+				const blockSize = readBlockSize(d.sectors.size);
+				const blocks = Math.floor(d.sectors.size / blockSize);
 				let mult = 0;
 				while (mult < 7 && Math.floor(blocks / 2 ** (mult + 2)) > 4096) mult++;
 				const q = Math.floor(blocks / 2 ** (mult + 2));
-				if (q > 4096 || q < 1) throw new CardError('too-big', 'image exceeds 1 GB');
-				csd = madeCsd(mult, q - 1);
+				csd = madeCsd(mult, q - 1, blockSize);
 				notes.push(one.cardId ? 'Generated the CSD for this raw image.' : 'Generated CID and CSD registers for this raw image.');
 			}
 			// For an existing .mmc, leave every byte outside the CID untouched.
@@ -1380,7 +1385,7 @@
 		const stamp = files.reduce((t, f) => Math.max(t, f.time), 0) || NO_TIME;
 		const card = fatCard(files, dirs, stamp);
 		return {
-			blob: new Blob([...card.parts, sidecar(one?.cardId || madeCid(name, stamp), madeCsd(card.mult, C_SIZE))]), save, name,
+			blob: new Blob([...card.parts, sidecar(one?.cardId || madeCid(name, stamp), madeCsd(card.mult, C_SIZE, card.blockSize))]), save, name,
 			mb: card.mb, files: card.files, content: card.content, free: card.free, kept: false, notes,
 		};
 	}
