@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The UPP's internal DSP device 7C owns the game PCM resource E8.
+// The UPP's internal DSP device 7C handles game PCM (E8) and tones (F3).
 // The original MDI driver supplies big-endian Phonet frames. The playback
 // engine reads samples from the two handset SDRAM halves named by the client.
 // A buffer's sample count is taken as the client gives it, also when it is
@@ -27,7 +27,8 @@ module upp_dsp_pcm (
     output reg  [31:0] pcm_data
 );
     localparam RX = 4'd0, CHECK = 4'd1, FORMAT = 4'd2, RATE = 4'd3, ADDRESS0 = 4'd4,
-               ADDRESS1 = 4'd5, START = 4'd6, STOP = 4'd7, REPLY = 4'd8, SUBMIT = 4'd9;
+               ADDRESS1 = 4'd5, START = 4'd6, STOP = 4'd7, REPLY = 4'd8, SUBMIT = 4'd9,
+               TONE_GAIN = 4'd10, TONE_PAIR = 4'd11, TONE_LEVEL = 4'd12;
 
     reg [3:0] state;
     reg [4:0] received;
@@ -102,6 +103,35 @@ module upp_dsp_pcm (
         // nothing then. With reset in this block the link's control word was
         // in front of every write's data on its way into the renderer.
         case (state)
+            // F3/29 sub-block 0. Stage the gain, then commit both pitches
+            // together. The release flag silences the pair even if the
+            // frame repeats the frequencies and amplitude of the press.
+            TONE_GAIN: begin
+                pcm_write  = 1;
+                pcm_offset = 8'h24;
+                pcm_data   = header[11][0] ? {16'd0, header[12], header[13]} : 0;
+            end
+            TONE_PAIR: begin
+                pcm_write  = 1;
+                pcm_offset = 8'h28;
+                pcm_data   = {header[14], header[15], header[16], header[17]};
+            end
+            // F3/29 sub-block 1. Only the active keypad frames carry
+            // 0022 and 0001 here. Idle (0020) and startup (010A) share
+            // the resource. The gain steps are approximate.
+            TONE_LEVEL: begin
+                pcm_offset = 8'h2c;
+                if ({header[10], header[11]} == 16'h050f && header[12] == 8'h05 &&
+                    {header[14], header[15]} == 16'h0022 &&
+                    {header[18], header[19]} == 16'h0001) begin
+                    case (header[13])
+                        8'h03: begin pcm_write = 1; pcm_data = 2; end
+                        8'h07: begin pcm_write = 1; pcm_data = 1; end
+                        8'h0d: begin pcm_write = 1; pcm_data = 0; end
+                        default: ;
+                    endcase
+                end
+            end
             CHECK: begin
                 if (opcode == 8'h20 && start_valid) begin
                     pcm_write  = 1;
@@ -187,7 +217,16 @@ module upp_dsp_pcm (
                                 header[1][7:2] == 6'h1f) begin
                                 received <= received + 1'b1;
                                 state    <= CHECK;
-                            end else received <= 0;
+                            end else begin
+                                received <= 0;
+                                // received is the index of the last byte.
+                                if (received >= 17 && header[1][7:2] == 6'h1f &&
+                                    header[3] == 8'hf3 && header[7] == 8'h29 &&
+                                    header[8] == 0) begin
+                                    if (header[9] == 0) state <= TONE_GAIN;
+                                    else if (header[9] == 1 && received >= 19) state <= TONE_LEVEL;
+                                end
+                            end
                         end else if (received < 24) received <= received + 1'b1;
                     end else if (idle && final_done) begin
                         reply_transaction <= 0;
@@ -243,6 +282,8 @@ module upp_dsp_pcm (
                         state <= SUBMIT;
                     end else state <= RX;
                 end
+                TONE_GAIN: state <= TONE_PAIR;
+                TONE_PAIR, TONE_LEVEL: state <= RX;
                 FORMAT:   state <= RATE;
                 RATE:     state <= ADDRESS0;
                 ADDRESS0: state <= ADDRESS1;

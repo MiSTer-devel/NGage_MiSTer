@@ -50,6 +50,7 @@ rtl/upp/upp_nem4_keypad.v
 rtl/upp/upp_simif.v
 rtl/upp/upp_test_sim.v
 rtl/upp/upp_pcm.v
+rtl/upp/upp_tone.sv
 rtl/upp/upp_dsp_pcm.v
 rtl/board/ngage_aic23.v
 rtl/board/ngage_adsp_bootstrap_tx.v

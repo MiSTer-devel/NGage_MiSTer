@@ -45,6 +45,50 @@ Both the [RTL](../rtl/upp/upp_dsp_pcm.v) and [QEMU model](../model/hw/ngage_mdi.
 play the full count, crossing the half boundary. Rejecting that buffer
 prevents playback. How the phone handles it is unknown.
 
+### Keypad tones and system beeps
+
+The FPGA plays tones when NOS sends resource `0xF3` to the DSP with
+`0x29` at byte 7. The [decoder](../rtl/upp/upp_dsp_pcm.v) consumes
+both tone sub-blocks without a reply. Sub-block 0 uses big-endian words.
+
+| Bytes | Field | Example for key 5 |
+| --- | --- | --- |
+| 8–9 | Sub-block | `0000` |
+| 10–11 | Flags, bit 0 enables the tone | `00E1` on press, `00E0` on release |
+| 12–13 | Gain, interpreted as Q15 and capped at `7FFF` | `5FFF` |
+| 14–15 | First frequency in quarter hertz | `14E0` (1336 Hz) |
+| 16–17 | Second frequency in quarter hertz | `0C08` (770 Hz) |
+
+The [tone generator](../rtl/upp/upp_tone.sv) averages the two sines.
+A single frequency plays at the full requested gain, as in the 1760 Hz
+startup beep (`1B80 0000`). Clearing bit 0 or sending two zero frequencies
+stops the tone. The mixer adds it to both 48 kHz outputs with signed
+saturation, even when the PCM stream is closed.
+
+The fields follow [ngage-emu's NEM-4 observations](https://github.com/ngagesdk/ngage-emu/blob/14c8c68d935f95453ef51b05db19e23592e6bf5e/src/core/asic.c#L1069-L1083).
+The enable bit and Q15 interpretation are inferred.
+
+### Keypad volume
+
+We changed **General → Personalise → Keypad tones** in Profiles and
+dialed 5 after each change. NEM-4 4.03 in ngage-emu and QD 4.10 in the
+QEMU model sent the same 32-byte press frames. The first frame always
+requested `5FFF`. The second selected the level in sub-block 1.
+
+| Keypad tones | Bytes 12–13 of sub-block 1 | FPGA amplitude relative to sub-block 0 |
+| --- | --- | --- |
+| Off | No tone frames | Silent |
+| Level 1 | `05 03` | ¼ |
+| Level 2 | `05 07` | ½ |
+| Level 3 | `05 0D` | Full |
+
+The FPGA approximates the steps as 6 dB each. The actual handset gain
+curve is unknown. A new tone starts with its own gain until an active
+keypad frame arrives (`050F 05xx 0022 0000 0001` at bytes 10–19).
+The idle frames after release use `0020` with `0504` on NEM-4 and
+`0509` on QD. Neither those frames nor the startup beep's `010A`
+at bytes 18–19 select a keypad level. E8 PCM has independent gain.
+
 ## Clock
 
 The UEMK supplies the time of day and an eight-bit day counter.
