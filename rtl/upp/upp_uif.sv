@@ -38,9 +38,9 @@
 // CTSI_IRQ (source 25, shared with cbus.dll) is high while bit 2 or 3 is set
 // or the module's bit is, enabled.
 // Native NOS delay calibration uses the free-running down-counter at +0x112
-// and the programmable reload window at +0x114. The model uses the NEM-4
-// approximation of 32.768 kHz. The independent NOS deadline counter at
-// +0x116 advances at 64 Hz using the same prescaler.
+// and the programmable reload window at +0x114. On NEM-4, advance +0x116
+// when the window wraps (160 sleep-clock ticks at the observed 0x9F).
+// The QD deadline counter and both models' MDI delay use a fixed 64 Hz.
 // A match at +0x118 sets status bit 7. Write that bit at +0x012/+0x010 to
 // enable/disable it and at +0x100 to acknowledge it.
 // Bits 12 and 13 are software interrupts in the same CTSI group. +0x012
@@ -64,10 +64,11 @@ module upp_uif #(
 	output logic [31:0] rmask,
 	output logic [31:0] rdata,
 
-	input  logic        qd_keypad,
+	input  logic        nem4,
 	input  logic        bt_irq,       // the Bluetooth module's interrupt line, a pulse
 	input  logic [1:0]  mdi_events,
-	output logic        nos_tick,
+	output logic        sleep_tick,
+	output logic        mdi_tick,
 	output logic        ctsi_irq,
 
 	output logic [4:0]  col_oe,
@@ -110,9 +111,9 @@ module upp_uif #(
 	localparam int CAL_DIV = CLK_HZ / 32_768;
 	localparam int CAL_DIV_BITS = CAL_DIV > 0 ? $clog2(CAL_DIV + 1) : 1;
 	// Use one extra system clock on the first CAL_LONG_TICKS of each 512
-	// calibration ticks so the NOS period is exactly CLK_HZ / 64.
+	// calibration ticks so the MDI period is exactly CLK_HZ / 64.
 	localparam int CAL_LONG_TICKS = CLK_HZ / 64 - 512 * CAL_DIV;
-	localparam logic [15:0] CAL_DEFAULT_WINDOW = 16'h0080;
+	wire [15:0] default_window = nem4 ? 16'h009F : 16'h0080;
 	logic [CAL_DIV_BITS-1:0] calibration_divider;
 	logic [15:0] calibration_counter, calibration_window;
 	logic [8:0]  calibration_phase;
@@ -120,15 +121,16 @@ module upp_uif #(
 	logic        nos_enable, nos_pending, nos_compare_valid;
 	logic [1:0]  nos_soft_enable, nos_soft_pending;
 	logic [1:0]  mdi_enable, mdi_pending;
-	wire [15:0] calibration_reload = calibration_window == 16'd0 ? CAL_DEFAULT_WINDOW : calibration_window;
+	wire [15:0] calibration_reload = calibration_window == 16'd0 ? default_window : calibration_window;
 	wire [15:0] next_calibration_window = {
 		be[1] ? wdata[15:8] : calibration_window[15:8],
 		be[0] ? wdata[7:0] : calibration_window[7:0]
 	};
 	wire calibration_long = calibration_phase < 9'(CAL_LONG_TICKS);
-	wire calibration_tick = calibration_divider == CAL_DIV_BITS'(CAL_DIV - 1) + CAL_DIV_BITS'(calibration_long);
+	assign sleep_tick = calibration_divider == CAL_DIV_BITS'(CAL_DIV - 1) + CAL_DIV_BITS'(calibration_long);
 	wire window_written = wr && is_calibration_window && |be[1:0];
-	assign nos_tick = calibration_tick && (&calibration_phase);
+	assign mdi_tick = sleep_tick && (&calibration_phase);
+	wire nos_tick = nem4 ? (sleep_tick && calibration_counter == 0 && !window_written) : mdi_tick;
 	wire compare_written = wr && is_nos_compare && |be[1:0];
 	wire [15:0] next_nos_compare = {
 		be[1] ? wdata[15:8] : nos_compare[15:8],
@@ -151,16 +153,16 @@ module upp_uif #(
 	always_ff @(posedge clk) begin
 		if (reset) begin
 			calibration_divider <= '0;
-			calibration_counter <= CAL_DEFAULT_WINDOW;
+			calibration_counter <= default_window;
 			calibration_window  <= 16'd0;
 			calibration_phase   <= 9'd0;
 		end else begin
-			calibration_divider <= calibration_tick ? '0 : calibration_divider + 1'd1;
-			if (calibration_tick) calibration_phase <= calibration_phase + 1'd1;
+			calibration_divider <= sleep_tick ? '0 : calibration_divider + 1'd1;
+			if (sleep_tick) calibration_phase <= calibration_phase + 1'd1;
 			if (window_written) begin
 				calibration_window <= next_calibration_window;
-				calibration_counter <= next_calibration_window == 16'd0 ? CAL_DEFAULT_WINDOW : next_calibration_window;
-			end else if (calibration_tick) begin
+				calibration_counter <= next_calibration_window == 16'd0 ? default_window : next_calibration_window;
+			end else if (sleep_tick) begin
 				calibration_counter <= calibration_counter == 16'd0 ? calibration_reload : calibration_counter - 16'd1;
 			end
 		end
@@ -238,8 +240,8 @@ module upp_uif #(
 		return (v | x[7:0]) & ~x[15:8];
 	endfunction
 
-	wire [5:0] fell_r = last_r & ~rows & ien_e[5:0] & ~dir_e[5:0] & {6{qd_keypad}};
-	wire [4:0] fell_c = last_c & ~cols & ien_d[4:0] & ~dir_d[4:0] & {5{qd_keypad}};
+	wire [5:0] fell_r = last_r & ~rows & ien_e[5:0] & ~dir_e[5:0] & {6{!nem4}};
+	wire [4:0] fell_c = last_c & ~cols & ien_d[4:0] & ~dir_d[4:0] & {5{!nem4}};
 
 	always_ff @(posedge clk) begin
 		last_r <= rows;

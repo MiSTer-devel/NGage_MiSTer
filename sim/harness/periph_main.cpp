@@ -482,7 +482,7 @@ void test_mdi(Bench &b) {
 	b.wr16(control, 0x0500);
 	b.wr(m2d_ptr, 0);
 	b.wr(d2m_ptr, 0);
-	CHECK_EQ(b.rd(d2m_ptr), 0, "announcement waits for its NOS ticks");
+	CHECK_EQ(b.rd(d2m_ptr), 0, "announcement waits for its 64 Hz ticks");
 	b.run(21 * (104000000 / 64));
 	CHECK_EQ(b.rd16(ctsi) & 0x0600, 0x0400, "publication latches CTSI bit 10");
 	CHECK_EQ(b.rd(INTC + 0x14), 26, "MDI publication drives source 25");
@@ -1726,34 +1726,67 @@ void test_simif(Bench &b) {
 
 void test_nem4_clocks(Bench &b) {
 	printf("NEM-4 timer clocks\n");
-	constexpr uint64_t nos_period = 104000000 / 64;
-	constexpr uint64_t count = 200;
+	constexpr uint32_t timer5 = TMR + 5 * 0x20;
+	constexpr uint64_t system_tick = 104000000 / 64;
+	constexpr uint32_t reload = 406250;
 	b.t->nem4 = 1;
 	b.t->reset = 1;
 	b.run(5);
 	const uint64_t reset_release = b.cyc;
 	b.t->reset = 0;
 	b.wr(INTC + 0x08, (1u << 25) | 1);
-	b.wr16(0x0C150114, 0x009F);
+	CHECK_EQ(b.rd16(0x0C150114), 0x009F, "NEM-4 calibration window");
 	b.wr16(0x0C150118, 1);
 	b.wr16(0x0C150012, 0x0080);
-	b.wr(TMR + 0x10, count);
-	b.wr(TMR + 0x04, 1);
+	b.wr(timer5 + 0x10, 0);
+	b.wr(timer5 + 0x04, 1);
+	// Paired NEM-4 measurements give 512 Timer 5 ticks per Timer 0 period.
+	const uint32_t before = b.rd(timer5 + 0x10);
+	b.wr(TMR + 0x10, reload);
+	b.wr(TMR + 0x18, reload);
+	b.wr(TMR + 0x04, 2);
 	const uint64_t start = b.p_edge;
-	while (!b.t->irq && b.cyc < start + 4 * count + 2) b.tick();
-	CHECK_EQ(b.cyc, start + 4 * count + 1, "NEM-4 Timer 0 ticks at 26 MHz");
-	CHECK_EQ(b.rd(INTC + 0x14), 1, "NEM-4 Timer 0 uses IRQ source 0");
-	b.wr(TMR + 0x08, 1);
-	const uint64_t nos_tick = reset_release + nos_period;
-	b.run(nos_tick - 512 - b.cyc);
-	CHECK_EQ(b.rd16(0x0C150116), 0, "calibration wraps do not advance the NEM-4 NOS timer");
+
+	// The first 424 sleep-clock ticks after reset are 3174 clocks each.
+	const uint64_t first_wrap = reset_release + 160 * 3174;
+	b.run(first_wrap - 512 - b.cyc);
+	CHECK_EQ(b.rd16(0x0C150112), 0, "NEM-4 window includes zero");
+	CHECK_EQ(b.rd16(0x0C150116), 0, "NOS waits for the full window");
 	CHECK(!b.t->irq, "NEM-4 compare waits for a NOS tick");
-	while (!b.t->irq && b.cyc < nos_tick + 2) b.tick();
-	CHECK_EQ(b.cyc, nos_tick + 1, "the NOS event uses an exact 64 Hz period");
-	CHECK_EQ(b.rd16(0x0C150116), 1, "NEM-4 NOS timer advances at 64 Hz");
+	while (!b.t->irq && b.cyc < first_wrap + 2) b.tick();
+	CHECK_EQ(b.cyc, first_wrap + 1, "NOS compare fires on calibration wrap");
+	CHECK_EQ(b.rd16(0x0C150116), 1, "first NEM-4 NOS tick");
 	CHECK_EQ(b.rd(INTC + 0x14), 26, "NEM-4 NOS comparison uses IRQ source 25");
 	b.wr16(0x0C150100, 0x0080);
 	CHECK_EQ(b.rd(INTC + 0x14), 0, "NEM-4 compare interrupt clears on acknowledgement");
+
+	b.run(reset_release + system_tick + 256 - b.cyc);
+	CHECK_EQ(b.rd16(0x0C150116), 3, "three complete NEM-4 windows");
+	CHECK_EQ(b.rd16(0x0C150112), 159 - 32, "32 ticks into the fourth window");
+	CHECK(!b.t->irq, "later wraps leave the acknowledged compare clear");
+	while (!b.t->irq && b.cyc < start + system_tick + 2) b.tick();
+	CHECK_EQ(b.cyc, start + system_tick + 1, "NEM-4 Timer 0 ticks at 26 MHz");
+	CHECK_EQ(before - b.rd(timer5 + 0x10), 512, "Timer 5 mode 1 counts at 32768 Hz");
+	CHECK_EQ(b.rd(INTC + 0x14), 1, "NEM-4 Timer 0 uses IRQ source 0");
+	b.wr(TMR + 0x08, 1);
+
+	// Force 21 NOS ticks well before the DSP's 20 fixed 64 Hz ticks.
+	b.wr16(0x0C14B004, 0x0500);
+	b.wr(0x0C1003E8, 0);
+	b.wr(0x0C1003EC, 0);
+	b.wr16(0x0C150114, 7);
+	b.run(8 * 3174);
+	CHECK_EQ(b.rd16(0x0C150116), 4, "a shorter window changes the NOS period");
+	b.run(20 * 8 * 3174);
+	CHECK_EQ(b.rd(0x0C1003EC), 0, "faster NOS ticks do not advance the MDI announcement");
+	b.wr16(0x0C150114, 0);
+	CHECK_EQ(b.rd16(0x0C150114), 0x009F, "zero restores the NEM-4 window");
+	b.wr(timer5 + 0x04, 2);
+	b.wr(timer5 + 0x10, 1000);
+	const uint64_t fast_start = b.p_edge;
+	b.run(400);
+	const uint32_t fast_count = b.rd(timer5 + 0x10);
+	CHECK_EQ(1000 - fast_count, (b.p_edge - fast_start - 1) / 4, "Timer 5 mode 2 uses 26 MHz");
 	b.t->nem4 = 0;
 	b.reset_core();
 }
