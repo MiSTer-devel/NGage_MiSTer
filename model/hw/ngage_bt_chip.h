@@ -1,5 +1,5 @@
 /*
- * The N-Gage QD's Bluetooth module as its driver sees it: CBUS device 5.
+ * The N-Gage Bluetooth module as its driver sees it: CBUS device 5.
  *
  * Plain C with no QEMU in it, shared by the model (ngage_bt.c) and the
  * benches of the core's copy (rtl/board/bt_module.sv). What is here is
@@ -67,14 +67,14 @@
 
 /* What the module holds for the phone (rx_kind) and where a command's
  * return values come from (rep_src). */
-enum { BT_RX_NONE, BT_RX_REPLY, BT_RX_INQ };
+enum { BT_RX_NONE, BT_RX_REPLY, BT_RX_INQ, BT_RX_TEST };
 enum { BT_SRC_NONE, BT_SRC_FIX, BT_SRC_PAR, BT_SRC_NAME };
 
 /*
  * The state is what the core's copy keeps, register for register, so that
  * the two can be compared after every access: the module does not buffer
  * packets. Of the phone's packet it keeps the bytes a command is decoded
- * from (tx[0], tx[2..8]; tx[] is whole here only for the log) and the
+ * from (tx[0..9]; tx[] is whole here only for the log) and the
  * words of a new name; its own packet is made a word at a time, as the
  * phone reads it, from what the last command left (rep_*).
  */
@@ -98,6 +98,7 @@ typedef struct BtChip {
     uint16_t rep_op, rep_n;
     /* the packet held for the phone */
     uint8_t rx_kind;
+    bool test_12;                   /* latched while the vendor event is read */
     uint16_t rx_len, rx_idx;
     /* for the owner (cleared by it) */
     bool irq;                       /* an event was raised: pulse the line */
@@ -192,6 +193,11 @@ static inline uint8_t bt_rx_byte(const BtChip *c, unsigned i)
 {
     unsigned k = i - 8, e = c->rep_idx;
 
+    if (c->rx_kind == BT_RX_TEST) {
+        const uint8_t result[11] = { 4, 0, 0xff, 7, 0, 0, (uint8_t)(c->test_12 ? 0x12 : 1),
+                                     0, 0, 0, (uint8_t)(c->test_12 ? 0 : 7) };
+        return i < sizeof(result) ? result[i] : 0;
+    }
     if (c->rx_kind == BT_RX_INQ) {
         /* Inquiry Complete: one parameter, the status. hci.dll (0x5046BCE8)
          * takes no other length: with two bytes (a status and a count of
@@ -278,8 +284,18 @@ static inline uint16_t bt_chip_read(BtChip *c, unsigned reg)
             }
             c->rx_idx += 2;
             if (c->rx_idx >= c->rx_len) {
-                c->rx_kind = BT_RX_NONE;    /* the phone has all of it */
-                bt_chip_pump(c);
+                if (c->rx_kind == BT_RX_REPLY && c->rep_op == 0xFC03 && !c->rep_cs) {
+                    /* The phone takes Command Complete before the test result. */
+                    c->test_12 = c->rep_idx == 1;
+                    c->rx_kind = BT_RX_TEST;
+                    c->rx_idx = 0;
+                    c->rx_len = 11;
+                    c->rx_new = true;
+                    bt_chip_event(c, BT_ST_RX);
+                } else {
+                    c->rx_kind = BT_RX_NONE;
+                    bt_chip_pump(c);
+                }
             }
         }
         break;
@@ -358,7 +374,7 @@ static inline void bt_chip_write(BtChip *c, unsigned reg, uint16_t v)
  * answered at a time, as HCI's own flow control has it: a command that
  * comes before the last one's answer was read takes that answer's place.
  */
-static inline void bt_hci_command(BtChip *c, unsigned op, uint32_t p, unsigned plen)
+static inline void bt_hci_command(BtChip *c, unsigned op, uint32_t p, unsigned plen, unsigned len)
 {
     unsigned ogf = op >> 10, ocf = op & 0x3FF;
     bool rep = true, cs = false;
@@ -423,6 +439,15 @@ static inline void bt_hci_command(BtChip *c, unsigned op, uint32_t p, unsigned p
             src = BT_SRC_NAME;
             n = BT_NAME_LEN;
             break;
+        case 0xFC03:                            /* Nokia startup self-tests */
+            if (len == 10 && c->tx[1] == 0 && c->tx[4] == 5 &&
+                ((p == 0x0100 && c->tx[9] == 7) || (p == 0x1200 && c->tx[9] == 0))) {
+                idx = p == 0x1200;
+            } else {
+                cs = true;
+                status = BT_UNKNOWN_CMD;
+            }
+            break;
         case 0x0C35:                            /* Host_Number_Of_Completed_Packets: no event */
             rep = false;
             break;
@@ -460,7 +485,7 @@ static inline void bt_hci_packet(BtChip *c, unsigned len)
         plen = len - 5;
     }
     bt_hci_command(c, c->tx[2] | c->tx[3] << 8,
-                   c->tx[5] | c->tx[6] << 8 | c->tx[7] << 16 | (uint32_t)c->tx[8] << 24, plen);
+                   c->tx[5] | c->tx[6] << 8 | c->tx[7] << 16 | (uint32_t)c->tx[8] << 24, plen, len);
     bt_chip_pump(c);
 }
 

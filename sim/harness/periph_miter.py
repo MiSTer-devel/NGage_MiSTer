@@ -67,6 +67,8 @@ ref = renamed(show('upp_periph.sv'), [('module upp_periph #(', 'module upp_perip
                                       ('\tupp_euart euart1 (', '\tupp_euart_ref euart1 (')])
 # The reference instantiates today's LCD and SIM. Drop their retired monitor pins.
 ref = ref.replace('\t\t.active(lcd_active),\n', '').replace('\t\t.overflow(),\n', '')
+# CBUS selects Zocus values by profile. Both profiles connect Bluetooth.
+ref = ref.replace('.bt_present(!nem4)', '.nem4(nem4)').replace('.bt_irq(bt_irq && !nem4)', '.bt_irq(bt_irq)')
 (b / 'upp_periph_ref.sv').write_text(ref)
 (b / 'upp_simif_ref.v').write_text(renamed(show('upp_simif.v'), [('module upp_simif (', 'module upp_simif_ref (')]))
 (b / 'upp_euart_ref.v').write_text(renamed(show('upp_euart.v'), [('module upp_euart (', 'module upp_euart_ref (')]))

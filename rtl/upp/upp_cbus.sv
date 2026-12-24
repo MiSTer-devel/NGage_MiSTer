@@ -47,9 +47,10 @@
 //     wall clock's date: so date + counter days + time of day is the time.
 //     Before the HPS has sent a time, the date register reads 0 (unknown)
 //     and the clock runs from 00:00:00.
-//   Device 4 (probably ZOCUS; cbus.dll's self-test 0x5037E008 needs register 0
-//     to read 0x04xx): register 0 reads 0x0400.
-//   On QD, device 5 is the Bluetooth module (rtl/board/bt_module.sv, outside this
+//   Device 4 (Zocus): the QD ID is 0x0400. NEM-4 uses the ngbench
+//     readings with no charger (docs/FIRMWARE-PROFILES.md). Keep the ID,
+//     reference and current sample fixed in the existing register file.
+//   Device 5 is the Bluetooth module (rtl/board/bt_module.sv, outside this
 //     block as it is outside the chip): a read takes bt_rdata in the clock of
 //     bt_rd, a write gives bt_wdata in the clock of bt_wr, with the register
 //     in bt_reg. The write reaches the module a clock after it starts, from
@@ -58,17 +59,15 @@
 //     its next word (bt_busy) a read waits, done reading 0. A write started
 //     while a read of the module is still on its way is not passed on (the
 //     driver starts nothing before done).
-//   NEM-4 leaves the LRB-2 disconnected, as on the reference core. Its CBUS
-//     transactions use the same register backing as other unmodeled devices.
 //   Everything else: storage, 0 after reset.
-// "ro" registers keep the written value but read their fixed one, as the
-// model's ro lines. Reads and writes are masked to the transfer length.
+// Reads and writes are masked to the transfer length.
 module upp_cbus #(
 	parameter int POWER_ON_HOLD_CLKS = 312_000_000,
 	parameter int ALARM_CLKS = 7_995_392
 ) (
 	input  logic        clk,
 	input  logic        reset,
+	input  logic        nem4,
 
 	input  logic        acc,
 	input  logic        we,
@@ -91,7 +90,6 @@ module upp_cbus #(
 	output wire         adsp_clock_ready,
 
 	// the Bluetooth module, CBUS device 5
-	input  logic        bt_present,
 	output logic        bt_rd,
 	output logic        bt_wr,
 	output logic [4:0]  bt_reg,
@@ -110,14 +108,6 @@ module upp_cbus #(
 );
 
 	// ---- the device model (model/cbus-regs.txt) ----
-	function automatic logic is_ro(input logic [2:0] d, input logic [4:0] r);
-		return (d == 3'd1 && r == 5'h1F) || (d == 3'd4 && r == 5'h00);
-	endfunction
-	function automatic logic [31:0] ro_val(input logic [2:0] d, input logic [4:0] r);
-		if (d == 3'd1 && r == 5'h1F) return 32'h0800;
-		if (d == 3'd4 && r == 5'h00) return 32'h0400;
-		return 32'h0000;
-	endfunction
 	function automatic logic [9:0] adc_val(input logic [3:0] ch);
 		case (ch)
 			4'd6:  return 10'd485;
@@ -125,9 +115,19 @@ module upp_cbus #(
 			default: return 10'd0;
 		endcase
 	endfunction
-	// initial values of registers that are not ro: UEMK 0x04 = 0x00C0
+	// The reset sweep addresses the register file as {device, register}.
 	function automatic logic [31:0] init_val(input logic [7:0] i);
-		return (i == {3'd1, 5'h04}) ? 32'h0000_00C0 : 32'd0;
+		case (i)
+			8'h24: return 32'h00C0;  // UEMK RTC calibration
+			8'h80: return nem4 ? 32'h0442 : 32'h0400;
+			8'h85: return nem4 ? 32'h0004 : 32'd0;
+			8'h8D: return nem4 ? 32'h1300 : 32'd0;
+			8'h8E: return nem4 ? 32'h8B64 : 32'd0;
+			8'h8F: return nem4 ? 32'd1437 : 32'd0;  // reference
+			8'h95: return nem4 ? 32'd795 : 32'd0;   // sample (786-796)
+			8'h97: return nem4 ? 32'h7F00 : 32'd0;
+			default: return 32'd0;
+		endcase
 	endfunction
 
 	localparam int HW = $clog2(POWER_ON_HOLD_CLKS + 1);
@@ -184,6 +184,8 @@ module upp_cbus #(
 	wire        start_wr = w_hi && off_hi;
 	wire [2:0]  w_dev  = ctrl[7:5];
 	wire [4:0]  w_reg  = ctrl[4:0];
+	wire zocus_ro = w_dev == 3'd4 && (w_reg == 5'h00 ||
+	                (nem4 && (w_reg == 5'h0F || w_reg == 5'h15)));
 	wire [5:0]  w_bits = {1'b0, len[4:0]} + 6'd1;
 	wire [31:0] w_val  = ({16'd0, wdata[31:16]} | ((w_bits > 6'd16) ? {dhi_n, 16'd0} : 32'd0)) & bmask(w_bits);
 
@@ -192,7 +194,7 @@ module upp_cbus #(
 	logic        bt_wr_q;
 	logic [4:0]  bt_wreg_q;
 	logic [15:0] bt_wdata_q;
-	wire rd_bt   = rd_q && bt_present && rd_dev == 3'd5;
+	wire rd_bt   = rd_q && rd_dev == 3'd5;
 	wire rd_hold = rd_bt && (bt_busy || bt_wr_q);
 	assign bt_rd    = rd_bt && !rd_hold;
 	assign bt_wr    = bt_wr_q;
@@ -220,7 +222,7 @@ module upp_cbus #(
 		rf_we    <= 1'b0;
 		rd_q     <= rd_pend || rd_hold;
 		rd_pend  <= 1'b0;
-		bt_wr_q    <= start_wr && bt_present && w_dev == 3'd5 && !rd_bt;
+		bt_wr_q    <= start_wr && w_dev == 3'd5 && !rd_bt;
 		bt_wreg_q  <= w_reg;
 		bt_wdata_q <= w_val[15:0];
 		if (hold != '0) hold <= hold - 1'd1;
@@ -253,29 +255,29 @@ module upp_cbus #(
 		end
 		if (rd_q && !rd_hold) begin
 			logic [31:0] v;
-			v = is_ro(rd_dev, rd_reg) ? ro_val(rd_dev, rd_reg) :
-			    (rd_dev == 3'd1 && rd_reg == 5'h1A) ? {22'd0, adc} :
-			    rd_bt ? {16'd0, bt_rdata} : rf_q;
+			v = rd_bt ? {16'd0, bt_rdata} : rf_q;
 			if (rd_dev == 3'd1) begin
 				case (rd_reg)
 					5'h11: v = {26'd0, rtc_sec};
 					5'h12: v = {26'd0, rtc_min};
 					5'h13: v = {27'd0, rtc_hour};
 					5'h15: v = {27'd0, power_key || (!key_released && power), alarm_status, 3'd0};
+					5'h1A: v = {22'd0, adc};
+					5'h1F: begin
+						v = 32'h0800;
+						v[1] = power;
+						read_1f <= 1'b1;
+					end
 					5'h01: v = {24'd0, day_off + rtc_days};
 					default: ;
 				endcase
-			end
-			if (rd_dev == 3'd1 && rd_reg == 5'h1F) begin
-				v[1] = power;
-				read_1f <= 1'b1;
 			end
 			v = v & bmask(rd_bits);
 			data_lo <= v[15:0];
 			data_hi <= v[31:16];
 		end
 		if (start_wr) begin
-			rf_we    <= 1'b1;
+			rf_we    <= !zocus_ro;
 			rf_waddr <= {w_dev, w_reg};
 			rf_wdata <= w_val;
 			if (w_dev == 3'd1) begin
