@@ -15,7 +15,7 @@
 //     address, the data, the select, the direction, err and CTI.
 // A trigger (an abort or an undefined-instruction exception retiring, or
 // trig_in) stops the rings, writes them to DDR3 at BASE + n * DUMP_WORDS
-// through the loader port (one 64-bit write a word, as ddram_loader does)
+// through its port of dbg_ddram (one 64-bit write a word)
 // and starts them again. MAX_DUMPS dumps at most; later triggers are only
 // counted. The clock counts from the CPU leaving reset, which also empties
 // the rings.
@@ -80,7 +80,7 @@ module dbg_trace #(
 
 	input  logic        trig_in,
 
-	// the loader port (ddram_flash through ngage_mem): a write is held until
+	// the DDR3 port (rtl/mister/dbg_ddram.sv): a write is held until
 	// a clock in which ld_busy is low
 	output logic        ld_we,
 	output logic [28:0] ld_addr,

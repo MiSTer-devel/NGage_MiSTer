@@ -6,14 +6,13 @@
 @ sequence (sim/cpu/tests/mem_copy.inc), so the CPU's real request stream
 @ (uncached LDM words, each two 16-bit flash reads, its own I-fetch line
 @ reads from CS0, the destination's SDRAM traffic) goes through the real
-@ ngage_mem / upp_bus / nor_flash / ddram_flash RTL and the DDRAM model.
+@ ngage_mem / upp_bus / nor_flash / flash_store RTL and the SDRAM model.
 @ The bench's --check-flash compares every flash read beat with the image;
 @ this program compares each copy with a byte-loop reference copy.
 @
 @ Each case runs twice. The copy under test comes first, so in the first
-@ run the sector is cold in ddram_flash's read cache and beat buffer;
-@ the reference copy follows. Cases (the source sector moves through C:
-@ from case to case, 0x20200 bytes on, so its read-cache lines change):
+@ run nothing has read the sector yet; the reference copy follows. Cases
+@ (the source sector moves through C: from case to case, 0x20200 bytes on):
 @   * Mem::Copy of 512 bytes from every offset 0-35 in a sector, to a
 @     cached (write-back) SDRAM dest whose first line is present, with the
 @     I-cache invalidated first (the copy loop is fetched from CS0 while
