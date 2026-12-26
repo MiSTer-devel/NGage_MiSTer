@@ -1,8 +1,8 @@
 // Bench for the memory system (rtl/upp/ngage_mem.sv: upp_bus with the SDRAM
-// controller, the two NOR flash chips and their DDR3 path) driven by a
-// scripted Wishbone B3 master, against the SDRAM chip model, the DDRAM port
-// model, a peripheral responder with random wait states, and reference
-// memories for every region of the map.
+// controller, the NOR flash chips and flash_store) driven by a scripted
+// Wishbone B3 master, against the SDRAM chip model, a peripheral responder
+// with random wait states, and reference memories for every region of the
+// map.
 //
 //   Vngage_mem [--seed N] [--txns N]
 //
@@ -15,7 +15,7 @@
 //  * the peripheral bus carries the address, data and byte enables, holds
 //    p_sel through p_wait, and drops it between accesses;
 //  * a flash word program and a parameter-sector erase through the AMD
-//    command set reach DDR3, and the autoselect IDs read back;
+//    command set reach the SDRAM, and the autoselect IDs read back;
 //  * the SDRAM controller starting again in the middle of a read (the
 //    framework's reset) leaves the bus able to read the SDRAM;
 //  * SDRAM line fills come as pairs: the fill of the row's next line is
@@ -29,7 +29,6 @@
 #include "Vngage_mem.h"
 #include "verilated.h"
 #include "common.h"
-#include "ddram_model.h"
 #include "sdram_model.h"
 #include "sdram_address.h"
 
@@ -73,7 +72,6 @@ struct Txn {
 struct Bench {
 	Vngage_mem *t = new Vngage_mem;
 	SdramChip chip;
-	DdramModel ddr;
 	sim::Rng rng;
 	uint64_t cyc = 0;
 
@@ -82,6 +80,7 @@ struct Bench {
 	std::vector<uint8_t> emif = std::vector<uint8_t>(EMIF_BYTES), emif_known = std::vector<uint8_t>(EMIF_BYTES, 0);
 	std::map<uint32_t, uint32_t> periph;       // by word address 27:2
 	uint64_t unmapped_pulses = 0, unmapped_txn_beats = 0;
+	uint32_t pmm_marks = 0, cs1_marks = 0, last_mark = 0;
 
 	// the master
 	bool  raw = false;            // reads not checked; the data is kept in last_rdat
@@ -123,28 +122,43 @@ struct Bench {
 	bool p_prev = false;
 	uint64_t p_accesses = 0;
 
-	Bench(uint32_t seed) : chip(seed * 5 + 3), ddr(48u << 20, seed * 11 + 7), rng(seed) {
+	Bench(uint32_t seed) : chip(seed * 5 + 3), rng(seed) {
 		for (uint32_t b = 0; b < sdram.size(); b += 2) {
 			uint16_t v = chip.lin(sdram_physical_halfword(b));
 			sdram[b] = (uint8_t)v;
 			sdram[b + 1] = (uint8_t)(v >> 8);
 		}
-		ddr.prof.busy_pct = 10;
-		ddr.prof.gap_pct = 5;
 		t->clk = 0; t->reset = 1; t->sdram_init = 1; t->flash_rst_n = 1;
 		t->wb_cyc = 0; t->wb_stb = 0; t->wb_we = 0; t->wb_adr = 0; t->wb_dat_i = 0; t->wb_sel = 0; t->wb_cti = 0; t->wb_bte = 0;
 		t->p_rdata = 0; t->p_wait = 0;
 		t->dma_cyc = 0; t->dma_stb = 0; t->dma_we = 0; t->dma_adr = 0; t->dma_dat_i = 0; t->dma_sel = 0;
 		t->mdi_req = 0; t->mdi_we = 0; t->mdi_word = 0; t->mdi_wdata = 0; t->mdi_be = 0;
 		t->nem4 = 0; t->pmm_overlay = 0;   // the QD's map, PMM read from CS0
-		t->save_rd = 0; t->save_pmm = 0; t->save_blk = 0;
-		t->ld_we = 0; t->ld_rd = 0; t->ld_addr = 0; t->ld_din = 0; t->ld_be = 0;
-		t->ddram_busy = 0; t->ddram_dout = 0; t->ddram_dout_ready = 0; t->sdram_dq_i = 0;
+		t->host_req = 0;
+		t->sdram_dq_i = 0;
 		t->eval();
 	}
 	~Bench() { t->final(); delete t; }
 
-	uint16_t flash_half(int cs, uint32_t word) { return ddr.half((cs ? 0x32000000u : 0x31000000u) + 2 * word); }
+	// The flash images as the SDRAM chip holds them (rtl/mem/flash_store.sv
+	// has the map; the bench loads nothing, so they are its power-up junk).
+	uint16_t flash_half(int cs, uint32_t word) { return chip.lin(sdram_physical_halfword((cs ? 0x3000000u : 0x2000000u) + 2 * word)); }
+	// the module's byte address of a flash address, or 0 for no flash there
+	uint32_t flash_addr(uint32_t a) const {
+		if (a >> 28) return 0;
+		switch ((a >> 25) & 7) {
+		case 0:
+			if (t->pmm_overlay && (a & (t->nem4 ? 0x7F0000u : 0xFF0000u)) == (t->nem4 ? 0x7F0000u : 0xFF0000u)) return 0x3FF0000u | (a & 0xFFFF);
+			return 0x2000000u | (a & (t->nem4 ? 0x7FFFFFu : 0xFFFFFFu));
+		case 1: return 0x3000000u | (a & 0x7FFFFFu);
+		case 2: return t->nem4 ? 0x2800000u | (a & 0x7FFFFFu) : 0;
+		default: return 0;
+		}
+	}
+	uint32_t flash_word(uint32_t a) {
+		uint32_t h = sdram_physical_halfword(flash_addr(a & ~3u));
+		return chip.lin(h) | (uint32_t)chip.lin(h + 1) << 16;
+	}
 
 	// ---------------- the reference ----------------
 	// expected read data of a beat; mask: lanes whose value is known
@@ -157,19 +171,12 @@ struct Bench {
 			bool known = true;
 			uint32_t b = w + i;
 			switch (region(a)) {
-			case R_CS0: { uint16_t h = flash_half(0, (b >> 1) & 0x7FFFFF); byte = (uint8_t)(h >> (8 * (b & 1))); break; }
-			case R_CS1: { uint16_t h = flash_half(1, (b >> 1) & 0x3FFFFF); byte = (uint8_t)(h >> (8 * (b & 1))); break; }
+			case R_CS0: case R_CS1: byte = (uint8_t)(flash_word(a) >> (8 * i)); break;
 			case R_SDRAM: case R_ONCHIP: byte = sdram[module_addr(b)]; break;
 			case R_ASIC_ROM: byte = (b & 1) ? 0x47 : 0x70; break;
 			case R_EMIF: byte = emif[b % EMIF_BYTES]; known = emif_known[b % EMIF_BYTES]; break;
 			case R_PERIPH: { auto it = periph.find((a & 0x0FFFFFFF) >> 2); byte = it == periph.end() ? 0 : (uint8_t)(it->second >> (8 * i)); known = it != periph.end(); break; }
 			default: byte = 0; break;
-			}
-			// flash reads only the halfwords SEL asks for; the others read 0
-			if ((region(a) == R_CS0 || region(a) == R_CS1) && sel != 0) {
-				bool half_hi = i >= 2;
-				bool wanted = half_hi ? (sel & 0xC) : (sel & 0x3);
-				if (!wanted) byte = 0;
 			}
 			v |= (uint32_t)byte << (8 * i);
 			if (known && (sel >> i & 1)) mask |= 0xFFu << (8 * i);
@@ -200,9 +207,6 @@ struct Bench {
 
 	void tick() {
 		drive_master();
-		t->ddram_busy = ddr.busy;
-		t->ddram_dout = ddr.dout;
-		t->ddram_dout_ready = ddr.dout_ready;
 		t->sdram_dq_i = chip.sample(cyc + 1);
 		// the peripheral: a new access gets 0-4 wait clocks
 		bool psel = t->p_sel;
@@ -236,7 +240,6 @@ struct Bench {
 				sim::fail("a peripheral access with no transaction on the bus");
 			}
 		}
-		ddr.step(t->ddram_rd, t->ddram_we, t->ddram_addr, t->ddram_burstcnt, t->ddram_din, t->ddram_be);
 
 		t->clk = 1;
 		t->eval();
@@ -248,6 +251,8 @@ struct Bench {
 		chip.edge(cyc, sp);
 		if (chip.refreshes != refreshes_seen) { refreshes_seen = chip.refreshes; refresh_cyc = cyc; }
 		if (t->unmapped) unmapped_pulses++;
+		if (t->pmm_mark) { pmm_marks++; last_mark = t->pmm_mark_blk; }
+		if (t->save_mark) { cs1_marks++; last_mark = t->save_mark_blk; }
 
 		// the peripheral access completed at this edge
 		if (p_done && cur.we) {
@@ -302,6 +307,17 @@ struct Bench {
 		if (bi == 0) { first_lat = cyc - 1 - beat_seen; next_lat_max = 0; }
 		else next_lat_max = std::max(next_lat_max, cyc - 1 - beat_seen);
 		if (cur.we && in_module(r) && module_blk(b.adr) == ra_blk) ra_live = false;
+		// Flash lines use the read-ahead line too: a line fill the SDRAM
+		// answered (its first word takes longer) leaves the next flash block
+		// there, any other read may cut a pair short, a command drops it.
+		if (flash_addr(b.adr) && bi + 1 == cur.beats.size()) {
+			if (cur.we) ra_live = false;
+			else if (cur.bte == 1 && cur.beats.size() == 4 && first_lat > 9) {
+				ra_live = ((b.adr >> 4) & 63) != 63;
+				ra_blk = (flash_addr(b.adr) >> 4) + 1;
+				ra_cyc = cyc;
+			}
+		}
 		if (bi == 3 && !cur.we && cur.bte == 1 && cur.beats.size() == 4 && in_module(r)) {
 			fills++;
 			// the SDRAM's words come every other clock, the read-ahead line's every clock
@@ -722,7 +738,7 @@ void flash_commands(Bench &b) {
 	int polls = 0;
 	while (((r16(pa) ^ val) & 0x80) && polls < 2000) polls++;
 	CHECK(polls > 0, "no busy status after a program");
-	CHECK_EQ(b.flash_half(0, pa), val, "programmed word in DDR3");
+	CHECK_EQ(b.flash_half(0, pa), val, "programmed word in SDRAM");
 	b.run(b.single(false, 2 * pa, 0xC, 0, "read after program"));
 	printf("flash program: %d status polls\n", polls);
 
@@ -732,16 +748,17 @@ void flash_commands(Bench &b) {
 	while (r16(0x7FF000) != 0xFFFF && polls < 200000) polls++;
 	int bad = 0;
 	for (uint32_t a = 0x7FF000; a < 0x800000; a++) if (b.flash_half(0, a) != 0xFFFF) bad++;
-	CHECK_EQ(bad, 0, "words of the erased sector in DDR3 not 0xFFFF");
+	CHECK_EQ(bad, 0, "words of the erased sector in SDRAM not 0xFFFF");
 	b.run(b.burst(false, 2 * 0x7FF100, 4, 0, "line fill after erase"));
 	printf("flash erase: %d status polls, %llu clocks so far\n", polls, (unsigned long long)b.cyc);
 }
 
-// Directed checks for the wide flash line-read path and its fallback to the
-// halfword engine:
+// Directed checks for the array reads that go straight to the SDRAM and for
+// the fallback to the chips' own halfword engine:
 //  * read-array line bursts (linear and wrap-4 from all 4 critical-word
-//    offsets, cold miss and warm hit, CS0/CS1 and their address mirrors)
-//    checked word-for-word against the halfword path;
+//    offsets, on an open row, after a row conflict and from the read-ahead
+//    line, CS0/CS1 and their address mirrors), whole words and halfwords
+//    checked word for word against what the SDRAM holds;
 //  * line bursts while a chip is in autoselect, CFI, program-busy status,
 //    read-while-write in another bank, and erase-busy/erase-suspend status;
 //  * bursts that cross a chip window boundary (CS1 -> CS2/CS3 empty window in
@@ -757,7 +774,7 @@ void flash_line_bursts(Bench &b) {
 		b.raw = false;
 		return (uint16_t)(b.last_rdat >> ((word & 1) * 16));
 	};
-	// Read a 32-bit word via two halfword accesses on the halfword path (S_FLASH)
+	// Read a 32-bit word via two halfword reads, and check it
 	auto r32_halfpath = [&](uint32_t byte_addr) -> uint32_t {
 		uint32_t w = byte_addr & ~3u;
 		b.raw = true;
@@ -766,137 +783,90 @@ void flash_line_bursts(Bench &b) {
 		b.run(b.single(false, w, 0xC, 0, "halfpath hi"));
 		uint32_t hi = (b.last_rdat >> 16) & 0xFFFFu;
 		b.raw = false;
+		CHECK_EQ(lo | (hi << 16), b.flash_word(w), "halfword reads vs the SDRAM");
 		return lo | (hi << 16);
 	};
 	auto unlock_at = [&](uint32_t base) { w16_at(base, 0x555, 0xAA); w16_at(base, 0x2AA, 0x55); };
 
-	// A warm 16-byte fill takes eight x16 slots plus bus capture, phase
-	// alignment and the cache lookup. Once started it must not bubble.
-	auto check_warm = [&](uint64_t elapsed) {
-		CHECK(elapsed >= 24 && elapsed <= 32, "warm flash fill took %llu clocks", (unsigned long long)elapsed);
+	// The first word of a fill waits for the bus capture, the slot phase
+	// and the SDRAM; the others follow at two x16 slots a word, without a
+	// bubble. ("first": the clocks before the last beat's eighteen.)
+	auto check_fill = [&](uint64_t elapsed, uint64_t first_max, const char *what) {
+		const bool refreshed = b.refresh_cyc + elapsed + 12 >= b.cyc;
 		CHECK_EQ(b.raw_acks.size(), 4u, "flash line beat count");
 		for (size_t i = 1; i < b.raw_acks.size(); i++)
 			CHECK_EQ(b.raw_acks[i] - b.raw_acks[i-1], 6u, "two flash slots per word");
+		CHECK(elapsed >= 24 && (refreshed || elapsed <= first_max + 18), "%s: a flash fill took %llu clocks", what, (unsigned long long)elapsed);
 	};
 
-	// 1. Measure quiet-bus clocks per 4-beat line in read-array mode (cold miss,
-	//    second half of 32B cache line, warm hit linear, warm hit wrap-4 for
-	//    offsets +0/+4/+8/+12) and compare every word against the halfword path.
+	// 1. Quiet-bus clocks of a 4-beat line in read-array mode, and every
+	//    word against the SDRAM.
 	uint32_t bases[] = {
 		0x00020000u, // CS0 canonical
-		0x01020000u, // CS0 +16 MB mirror
+		0x01020000u, // CS0 +16 MB: the second half of its 32 MB window
 		0x02010000u, // CS1 canonical
 		0x02810000u, // CS1 +8 MB mirror
 		0x03810000u  // CS1 +24 MB mirror
 	};
-	uint64_t cold_line_clks = 0, sibling_line_clks = 0, warm_line_clks = 0;
-	uint64_t wrap_warm_clks[4] = {0, 0, 0, 0};
-	uint64_t halfpath_line_clks = 0;
-
-	for (size_t bi = 0; bi < sizeof(bases) / sizeof(bases[0]); bi++) {
-		uint32_t base = bases[bi] + (uint32_t)(bi * 0x100u);
-		// Evict the direct-mapped 128 KB cache line by reading the same index at +4 MB
-		b.raw = true;
-		b.run(b.single(false, base ^ 0x00400000u, 0x3, 0, "evict cache line"));
-		b.raw = false;
-		// Cold 16-byte line fill (misses 32-byte M10K cache line)
+	uint64_t row_miss = 0, row_hit = 0, ahead = 0, word_clks = 0, half_clks = 0;
+	auto timed = [&](const Txn &x) {
 		settle_idle();
-		Txn t_cold = b.burst(false, base, 4, 0, "flash cold line burst");
 		b.raw = true;
 		uint64_t c0 = b.cyc;
-		b.run(t_cold);
-		uint64_t dt_cold = b.cyc - c0;
-		std::vector<uint32_t> got_cold = b.raw_beats;
+		b.run(x);
 		b.raw = false;
-		if (bi == 0) cold_line_clks = dt_cold;
+		return b.cyc - c0;
+	};
+	auto check_words = [&](uint32_t base, int off, const char *what) {
+		for (int i = 0; i < 4; i++) CHECK_EQ(b.raw_beats[i], b.flash_word(base + 4 * ((off + i) & 3)), what);
+	};
 
-		// Next 16-byte line in the same 32-byte M10K cache line (already filled)
-		settle_idle();
-		Txn t_sib = b.burst(false, base + 0x10, 4, 0, "flash sibling line burst");
-		b.raw = true;
-		c0 = b.cyc;
-		b.run(t_sib);
-		uint64_t dt_sib = b.cyc - c0;
-		check_warm(dt_sib);
-		std::vector<uint32_t> got_sib = b.raw_beats;
-		b.raw = false;
-		if (bi == 0) sibling_line_clks = dt_sib;
-
-		// Warm 16-byte line fill (linear)
-		settle_idle();
-		b.raw = true;
-		c0 = b.cyc;
-		b.run(t_cold);
-		uint64_t dt_warm = b.cyc - c0;
-		check_warm(dt_warm);
-		std::vector<uint32_t> got_warm = b.raw_beats;
-		b.raw = false;
-		if (bi == 0) warm_line_clks = dt_warm;
-
-		// A full, non-burst array read returns just the requested word.
-		// The two x16 slots plus the warm lookup must beat two scalar requests.
-		for (int w = 0; w < 4; w++) {
-			settle_idle();
-			b.raw = true;
-			uint64_t start = b.cyc;
-			b.run_class(b.single(false, base + 4 * w, 15, 0, "warm classic word"), false);
-			b.raw = false;
-			CHECK_EQ(b.last_rdat, got_warm[w], "classic word vs warm line");
-			CHECK(b.cyc - start >= 6 && b.cyc - start <= 14, "classic word outside warm slot budget");
-		}
-
-		// Check all words against the halfword path
-		settle_idle();
-		c0 = b.cyc;
-		for (int w = 0; w < 4; w++) {
-			uint32_t want = r32_halfpath(base + 4 * w);
-			CHECK_EQ(got_cold[w], want, "cold line burst vs halfword path");
-			CHECK_EQ(got_warm[w], want, "warm line burst vs halfword path");
-		}
-		if (bi == 0) halfpath_line_clks = b.cyc - c0;
-		for (int w = 0; w < 4; w++) {
-			uint32_t want = r32_halfpath(base + 0x10 + 4 * w);
-			CHECK_EQ(got_sib[w], want, "sibling line burst vs halfword path");
-		}
-
-		// Wrap-4 bursts starting at each critical-word offset (+0, +4, +8, +12),
-		// both on a cold line and a warm line
+	for (size_t bi = 0; bi < sizeof(bases) / sizeof(bases[0]); bi++) {
+		const uint32_t base = bases[bi] + (uint32_t)(bi * 0x100u);
 		for (int off = 0; off < 4; off++) {
-			uint32_t line_addr = base + 0x40 + 0x20 * off;
-			uint32_t start_addr = line_addr + 4 * off;
-			Txn t_wrap = b.burst(false, start_addr, 4, 1, "flash wrap-4 burst");
+			// another row of the same bank, then the line, then its row again
+			b.run(b.single(false, base ^ 0x00400000u, 0xF, 0, "open another row"));
+			uint64_t dt = timed(b.burst(false, base, 4, 0, "flash line burst"));
+			check_fill(dt, 23, "row conflict");
+			check_words(base, 0, "line after a row conflict");
+			row_miss = std::max(row_miss, dt);
+			dt = timed(b.burst(false, base + 0x20, 4, 0, "flash line burst"));
+			check_fill(dt, 17, "open row");
+			check_words(base + 0x20, 0, "line of an open row");
+			row_hit = std::max(row_hit, dt);
 
-			// Evict cache line so the first wrap-4 burst is a cold DDR3 miss
-			b.raw = true;
-			b.run(b.single(false, line_addr ^ 0x00400000u, 0x3, 0, "evict wrap-4 cache line"));
-			b.raw = false;
+			// a cache's fill from each critical word, and the next line's,
+			// which came with it
+			Txn wrap = b.burst(false, base + 0x40 + 4 * off, 4, 1, "flash wrap-4 burst");
+			wrap.safe_fill = 1;
+			dt = timed(wrap);
+			check_fill(dt, 17, "wrap-4");
+			check_words(base + 0x40, off, "wrap-4 burst");
+			wrap = b.burst(false, base + 0x50 + 4 * off, 4, 1, "flash wrap-4 burst read ahead");
+			wrap.safe_fill = 1;
+			dt = timed(wrap);
+			check_fill(dt, 11, "read ahead");
+			check_words(base + 0x50, off, "wrap-4 burst read ahead");
+			ahead = std::max(ahead, dt);
+		}
 
-			// Cold wrap-4
-			settle_idle();
-			b.raw = true;
-			b.run_class(t_wrap, true);
-			std::vector<uint32_t> got_wcold = b.raw_beats;
-			b.raw = false;
-
-			// Warm wrap-4
-			settle_idle();
-			b.raw = true;
-			c0 = b.cyc;
-			b.run_class(t_wrap, true);
-			uint64_t dt_wwarm = b.cyc - c0;
-			check_warm(dt_wwarm);
-			std::vector<uint32_t> got_wwarm = b.raw_beats;
-			b.raw = false;
-			if (bi == 0) wrap_warm_clks[off] = dt_wwarm;
-
-			for (int i = 0; i < 4; i++) {
-				uint32_t widx = (off + i) & 3;
-				uint32_t want = r32_halfpath(line_addr + 4 * widx);
-				CHECK_EQ(got_wcold[i], want, "cold wrap-4 burst vs halfword path");
-				CHECK_EQ(got_wwarm[i], want, "warm wrap-4 burst vs halfword path");
+		// A word takes two slots, a halfword one.
+		for (int w = 0; w < 4; w++) {
+			b.run(b.single(false, base + 0x100, 0xF, 0, "open the row"));
+			Txn one = b.single(false, base + 4 * w, 15, 0, "classic word");
+			one.safe_fill = 0;
+			uint64_t dt = timed(one);
+			CHECK_EQ(b.last_rdat, b.flash_word(base + 4 * w), "classic word");
+			word_clks = std::max(word_clks, dt);
+			for (int half = 0; half < 2; half++) {
+				dt = timed(b.single(false, base + 4 * w, half ? 0xC : 0x3, 0, "classic halfword"));
+				CHECK_EQ(b.last_rdat >> (16 * half) & 0xFFFF, b.flash_word(base + 4 * w) >> (16 * half) & 0xFFFF, "classic halfword");
+				half_clks = std::max(half_clks, dt);
 			}
+			r32_halfpath(base + 0x200 + 4 * w);
 		}
 	}
+	CHECK(word_clks < 30 && half_clks < 28, "single flash reads took up to %llu clocks", (unsigned long long)word_clks);
 
 	// 2. Line bursts in non-read-array modes (must take the halfword path):
 	// 2a. Autoselect mode on CS0 and CS1 (linear and wrap-4)
@@ -939,8 +909,8 @@ void flash_line_bursts(Bench &b) {
 	// 2c. Program status mode (busy bank) and read-while-write (other bank)
 	uint32_t pa = 0x7FF120; // top parameter sector in bank 15
 	uint16_t old_w = b.flash_half(0, pa), new_w = (uint16_t)(old_w & 0x3CC3u);
-	// Warm the line in cache before programming
-	b.run(b.burst(false, 2 * (pa & ~7u), 4, 0, "warm line before program"));
+	// Have the line in the read-ahead line before programming
+	b.run(b.burst(false, 2 * (pa & ~7u) - 16, 4, 1, "line fill before program"));
 	unlock_at(0); w16_at(0, 0x555, 0xA0); w16_at(0, pa, new_w);
 	// Immediately do a 4-beat burst in the busy bank: must use S_FLASH status reads
 	b.raw = true;
@@ -1031,7 +1001,7 @@ void flash_line_bursts(Bench &b) {
 	CHECK_EQ(cross_cs01[2], r32_halfpath(0x02000000u), "CS0->CS1 crossing beat 2 (CS1)");
 	CHECK_EQ(cross_cs01[3], r32_halfpath(0x02000004u), "CS0->CS1 crossing beat 3 (CS1)");
 
-	// Cancel both the scalar and wide ports before and after launch.
+	// Cancel halfword and word reads before and after launch.
 	// Immediately request another chip so a stale ACK would corrupt it.
 	for (int sel : {3, 15}) {
 		for (int clocks : {1, 4, 7}) {
@@ -1053,7 +1023,7 @@ void flash_line_bursts(Bench &b) {
 	b.t->nem4 = 1;
 	settle_idle();
 	// The original 8 MiB CS0 is mirrored in its 32 MiB window.
-	// Check the scalar and line commands against independent DDR data.
+	// Check halfwords and lines against what the SDRAM holds.
 	for (uint32_t mirror = 0; mirror < 0x02000000u; mirror += 0x00800000u) {
 		const uint32_t base = mirror + 0x00030240u;
 		uint32_t words[4];
@@ -1078,7 +1048,7 @@ void flash_line_bursts(Bench &b) {
 		for (int i = 0; i < phase; i++) b.tick();
 		uint64_t start = b.cyc;
 		b.run_class(b.burst(false, cs2 + 12, 4, 1, "NEM-4 CS2 wrap"), true);
-		check_warm(b.cyc - start);
+		check_fill(b.cyc - start, 23, "CS2");
 		for (size_t i = 0; i < b.raw_beats.size(); i++) CHECK_EQ(b.raw_beats[i], expected[i], "CS2 vs halfword");
 	}
 	b.raw = false;
@@ -1086,13 +1056,44 @@ void flash_line_bursts(Bench &b) {
 	b.t->nem4 = 0;
 	settle_idle();
 
-	printf("flash 16B line clocks (quiet): cold miss %llu, sibling hit %llu, warm hit %llu "
-		"(wrap-4 warm +0/+4/+8/+12: %llu/%llu/%llu/%llu), 8x halfword path %llu\n",
-		(unsigned long long)cold_line_clks, (unsigned long long)sibling_line_clks,
-		(unsigned long long)warm_line_clks,
-		(unsigned long long)wrap_warm_clks[0], (unsigned long long)wrap_warm_clks[1],
-		(unsigned long long)wrap_warm_clks[2], (unsigned long long)wrap_warm_clks[3],
-		(unsigned long long)halfpath_line_clks);
+	// The mounted PMM: CS0's last 64 KB come from the overlay, on both boards,
+	// for lines, words, and programming; the image's own stay as they are.
+	for (int nem4 = 0; nem4 < 2; nem4++) {
+		const uint32_t top = nem4 ? 0x7F0000u : 0xFF0000u;
+		b.t->nem4 = nem4;
+		b.t->pmm_overlay = 1;
+		settle_idle();
+		b.t->reset = 1; for (int i = 0; i < 4; i++) b.tick(); b.t->reset = 0;
+		b.ra_live = false;
+		b.run(b.burst(false, top + 0x1230u, 4, 1, "PMM overlay line"));
+		b.run(b.burst(false, top + 0x1240u, 4, 1, "PMM overlay line read ahead"));
+		b.run(b.burst(false, top - 0x10u, 4, 1, "the line below the PMM"));
+		b.run(b.single(false, top + 0xFFFCu, 0xF, 0, "PMM overlay word"));
+		b.run(b.single(false, top | 0x01000000u, 0xF, 0, "PMM overlay through a mirror"));
+		const uint32_t image = sdram_physical_halfword(0x2000000u + top + 0x2468);
+		const uint16_t own = b.chip.lin(image);
+		const uint32_t pw = (top + 0x2468u) / 2;
+		const uint16_t was = (uint16_t)b.flash_word(top + 0x2468u), now = (uint16_t)(was & 0x0FF0u);
+		b.pmm_marks = b.cs1_marks = 0;
+		unlock_at(0); w16_at(0, 0x555, 0xA0); w16_at(0, pw, now);
+		while (((r16_at(0, pw) ^ now) & 0x80) != 0) {}
+		settle_idle();
+		CHECK_EQ((uint16_t)b.flash_word(top + 0x2468u), now, "word programmed in the overlay");
+		CHECK_EQ(b.chip.lin(image), own, "the image's own PMM");
+		CHECK_EQ(b.pmm_marks, was == now ? b.pmm_marks : 1u, "PMM marks for a programmed word");
+		CHECK_EQ(b.cs1_marks, 0u, "CS1 marks for a PMM word");
+		if (b.pmm_marks) CHECK_EQ(b.last_mark, 0x2468u >> 9, "the marked PMM block");
+		b.run(b.burst(false, (top + 0x2468u) & ~0xFu, 4, 1, "PMM overlay line after a program"));
+	}
+	settle_idle();
+	b.t->nem4 = 0; b.t->pmm_overlay = 0;
+	b.t->reset = 1; for (int i = 0; i < 4; i++) b.tick(); b.t->reset = 0;
+	b.ra_live = false;
+	settle_idle();
+
+	printf("flash 16-byte line, clocks on a quiet bus: open row %llu, row conflict %llu, read ahead %llu; a word %llu, a halfword %llu\n",
+		(unsigned long long)row_hit, (unsigned long long)row_miss, (unsigned long long)ahead,
+		(unsigned long long)word_clks, (unsigned long long)half_clks);
 }
 
 }  // namespace
@@ -1111,7 +1112,7 @@ int main(int argc, char **argv) {
 	while (!b.t->sdram_ready && b.cyc < 30000) b.tick();
 	CHECK(b.t->sdram_ready, "SDRAM never ready");
 	b.t->reset = 0;
-	for (int i = 0; i < 600; i++) b.tick();     // the flash cache empties itself
+	b.tick();
 
 	// the boot code's memory-controller set-up, read back
 	const uint32_t emif_init[][2] = {{0x00, 0x7037F800}, {0x04, 0xB2950489}, {0x08, 0x37}, {0x10, 0x20202112}, {0x14, 0x20202112}, {0x18, 0x01100000}};
@@ -1175,8 +1176,6 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 100; i++) b.tick();
 	CHECK_EQ(b.unmapped_pulses, b.unmapped_txn_beats, "unmapped pulses");
 	if (b.chip.errors) sim::fail("the SDRAM chip model reported %d error(s)", b.chip.errors);
-	if (b.ddr.protocol_errors) sim::fail("%d DDRAM port protocol error(s)", b.ddr.protocol_errors);
-	CHECK(!b.ddr.bad_access, "DDR3 access outside the model");
 
 	printf("%llu beats acked, %llu peripheral accesses, %llu clocks\n", (unsigned long long)b.acks,
 		(unsigned long long)b.p_accesses, (unsigned long long)b.cyc);

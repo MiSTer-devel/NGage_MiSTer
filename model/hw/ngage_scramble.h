@@ -8,7 +8,7 @@
  * The formulas are Andrea Bogazzi's, worked out for the N-Gage (NEM-4) and
  * published in his core (rtl/ngage_descramble.v, GPL-2.0); they decode the
  * N-Gage QD's firmware as well. tools/nos_scramble.py has the evidence and
- * generates the tables below (--emit-c); rtl/mem/ddram_flash.sv is the core's
+ * generates the tables below (--emit-c); rtl/mister/flash_loader.sv is the core's
  * copy. The scrambled area is named by the flash image: the words at CS0
  * 0x174 (first byte) and 0x178 (the byte after the last).
  *

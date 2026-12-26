@@ -21,7 +21,7 @@
 // The MiSTer shell around the N-Gage's parts: the CPU (rtl/cpu, this
 // project's TI ARM925T: docs/CPU.md), the UPP_WD2 ASIC's memory system and
 // peripherals (rtl/upp, docs/UPP_WD2.md), the board devices (rtl/board) and
-// the MiSTer-side blocks (rtl/mister: the flash images in DDR3, the C: save
+// the MiSTer-side blocks (rtl/mister: the flash images' loader, the C: save
 // file, the wall clock, the debug rings). The reasons for
 // the choices below are in docs/PROGRESS-LOG.md.
 // clk_sys is 104 MHz, 4 x 26 MHz, the phone's reference: the MCU, flash,
@@ -234,7 +234,7 @@ wire  [5:0] rtc_sec, rtc_min;
 wire  [4:0] rtc_hour;
 wire  [7:0] rtc_days;
 wire [31:0] rtc_date;
-wire        c_blank /* verilator public_flat_rd */;         // from ddram_flash: CS1's C: area is erased
+wire        c_blank /* verilator public_flat_rd */;         // from flash_store: CS1's C: area is erased
 
 rtc_wall rtc_wall
 (
@@ -271,14 +271,18 @@ wire reset = reset_slow;
 
 ///////////////////////   MEMORY   ///////////////////////////////
 
-// DDR3 loader clients retain ownership until their command is accepted.
-// The date block and optional runtime recorder read. Only one loader
-// read can be outstanding, and each reader waits for its own acceptance.
-wire        ld_busy, ld_rd, ld_valid, dl_we, fs_we, pm_we, pd_we, pd_rd;
-logic       ld_we;
-logic [7:0] ld_be;
-logic [28:0] ld_addr;
-logic [63:0] ld_din;
+// The flash images are in the SDRAM module with the phone's RAM. What
+// reaches them from the MiSTer side, a word at a time (rtl/mem/flash_store.sv
+// has the map): the image loader, the two save files and the date.
+localparam int HOST_LOAD = 0, HOST_C = 1, HOST_PMM = 2, HOST_DATE = 3, HOSTS = 4;
+wire [HOSTS-1:0]       host_req, host_we, host_ack;
+wire [HOSTS-1:0][25:2] host_addr;
+wire [HOSTS-1:0][31:0] host_wdata;
+wire [HOSTS-1:0][3:0]  host_be;
+wire            [31:0] host_rdata;
+assign host_we[HOST_LOAD] = 1'b1;
+assign host_be[HOST_C]    = 4'hF;
+assign host_be[HOST_PMM]  = 4'hF;
 wire  [1:0] dl_loaded;
 // The CS0 image size selects the model on the last download clock.
 // The flash download keeps memory in reset through the following
@@ -287,51 +291,9 @@ wire        loaded_nem4;
 (* maxfan = 24 *) reg nem4 /* verilator public_flat_rd */ = 1'b0;
 always @(posedge clk_sys) nem4 <= loaded_nem4;
 wire        profile_match;
-wire  [7:0] dl_be, fs_be, pm_be, pd_be;
-wire [28:0] dl_addr, fs_addr, pm_addr, pd_addr;
-wire [63:0] dl_din, fs_din, pm_din, pd_din, ld_data;
-localparam logic [2:0] LD_FLASH = 0, LD_C = 1, LD_PMM = 4, LD_DATE = 5;
-`ifdef NGAGE_DEBUG
-localparam logic [2:0] LD_TRACE = 2, LD_TEXT = 3;
-wire        tr_we, kt_we, kt_rd;
-wire  [7:0] tr_be;
-wire [28:0] tr_addr, kt_addr;
-wire [63:0] tr_din, kt_din;
-`endif
-reg   [2:0] ld_own = LD_FLASH;
-wire flash_size_error;
+wire        flash_size_error;
 
-always @(posedge clk_sys) begin
-	if (!ld_we && !ld_rd) begin
-		if (dl_we)      ld_own <= LD_FLASH;
-		else if (fs_we) ld_own <= LD_C;
-		else if (pm_we) ld_own <= LD_PMM;
-		else if (pd_we || pd_rd) ld_own <= LD_DATE;
-`ifdef NGAGE_DEBUG
-		else if (tr_we) ld_own <= LD_TRACE;
-		else if (kt_we || kt_rd) ld_own <= LD_TEXT;
-`endif
-	end
-end
-`ifdef NGAGE_DEBUG
-assign ld_rd = (ld_own == LD_DATE && pd_rd) || (ld_own == LD_TEXT && kt_rd);
-`else
-assign ld_rd = ld_own == LD_DATE && pd_rd;
-`endif
-always_comb begin
-	case (ld_own)
-		LD_C:     {ld_we, ld_addr, ld_din, ld_be} = {fs_we, fs_addr, fs_din, fs_be};
-		LD_PMM:   {ld_we, ld_addr, ld_din, ld_be} = {pm_we, pm_addr, pm_din, pm_be};
-		LD_DATE:  {ld_we, ld_addr, ld_din, ld_be} = {pd_we, pd_addr, pd_din, pd_be};
-`ifdef NGAGE_DEBUG
-		LD_TRACE: {ld_we, ld_addr, ld_din, ld_be} = {tr_we, tr_addr, tr_din, tr_be};
-		LD_TEXT:  {ld_we, ld_addr, ld_din, ld_be} = {kt_we, kt_addr, kt_din, 8'hFF};
-`endif
-		default:  {ld_we, ld_addr, ld_din, ld_be} = {dl_we, dl_addr, dl_din, dl_be};
-	endcase
-end
-
-ddram_loader ddram_loader
+flash_loader flash_loader
 (
 	.clk(clk_sys),
 	.reset(sys_reset),
@@ -343,17 +305,20 @@ ddram_loader ddram_loader
 	.ioctl_wait(ioctl_wait),
 	.preserve_c(fs_loading || fs_present),
 	.size_error(flash_size_error),
-	.ddram_busy(ld_busy || ld_own != LD_FLASH),
-	.ddram_addr(dl_addr),
-	.ddram_din(dl_din),
-	.ddram_be(dl_be),
-	.ddram_we(dl_we),
+	.mem_req(host_req[HOST_LOAD]),
+	.mem_addr(host_addr[HOST_LOAD]),
+	.mem_wdata(host_wdata[HOST_LOAD]),
+	.mem_be(host_be[HOST_LOAD]),
+	.mem_ack(host_ack[HOST_LOAD]),
 	.loaded(dl_loaded),
 	.profile_match(profile_match),
 	.nem4(loaded_nem4)
 );
 
-assign DDRAM_CLK = clk_sys;
+// DDR3 is the debug recorders' only (dbg_ddram, with them below).
+`ifndef NGAGE_DEBUG
+assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;
+`endif
 
 // the memory system's Wishbone port: the CPU's (docs/CPU.md, "In the core")
 // (the benches watch it, sim/harness)
@@ -393,7 +358,7 @@ wire [15:0] sdram_dq_o, sdram_dq_oe;
 (* maxfan = 32 *) reg mem_reset = 1'b1;
 always @(posedge clk_sys) mem_reset <= reset | ~sdram_ready;
 
-ngage_mem ngage_mem
+ngage_mem #(.HOSTS(HOSTS)) ngage_mem
 (
 	.clk(clk_sys),
 	.reset(mem_reset),
@@ -442,34 +407,19 @@ ngage_mem ngage_mem
 	.unmapped(),
 `endif
 
-	.ld_rd(ld_rd), .ld_valid(ld_valid), .ld_data(ld_data),
-	.ld_we(ld_we),
-	.ld_addr(ld_addr),
-	.ld_din(ld_din),
-	.ld_be(ld_be),
-	.ld_busy(ld_busy),
+	.host_req(host_req),
+	.host_we(host_we),
+	.host_addr(host_addr),
+	.host_wdata(host_wdata),
+	.host_be(host_be),
+	.host_ack(host_ack),
+	.host_rdata(host_rdata),
 
 	.save_mark(save_mark),
 	.save_mark_blk(save_mark_blk),
 	.pmm_mark(pmm_mark),
 	.pmm_mark_blk(pmm_mark_blk),
 	.c_blank(c_blank),
-	.save_rd(save_rd),
-	.save_pmm(save_pmm),
-	.save_blk(save_blk),
-	.save_taken(save_taken),
-	.save_valid(save_valid),
-	.save_data(save_data),
-
-	.ddram_busy(DDRAM_BUSY),
-	.ddram_burstcnt(DDRAM_BURSTCNT),
-	.ddram_addr(DDRAM_ADDR),
-	.ddram_dout(DDRAM_DOUT),
-	.ddram_dout_ready(DDRAM_DOUT_READY),
-	.ddram_rd(DDRAM_RD),
-	.ddram_din(DDRAM_DIN),
-	.ddram_be(DDRAM_BE),
-	.ddram_we(DDRAM_WE),
 
 	.sdram_cke(SDRAM_CKE),
 	.sdram_cs_n(SDRAM_nCS),
@@ -494,24 +444,12 @@ endgenerate
 
 ///////////////////////   FIRMWARE SAVES   ///////////////////////////
 
-wire        save_mark, save_rd, save_taken, save_valid, pmm_mark;
-wire [13:0] save_mark_blk, save_blk;
-wire [6:0]  pmm_mark_blk, pm_blk;
-wire [12:0] fs_blk;
-wire [63:0] save_data;
-wire        fs_active, fs_present, fs_bk_req;
-wire        pm_active, pm_present, pm_bk_req;
+wire        save_mark, pmm_mark;
+wire [13:0] save_mark_blk;
+wire [6:0]  pmm_mark_blk;
+wire        fs_active, fs_present;
+wire        pm_active, pm_present;
 wire  [1:0] fs_note, pm_note;
-
-// The DDR read port accepts one block and returns the whole burst to its owner.
-reg save_owner_pmm = 1'b0;
-wire save_pmm = pm_bk_req && (!fs_bk_req || !save_owner_pmm);
-assign save_rd = fs_bk_req || pm_bk_req;
-assign save_blk = save_pmm ? {7'd0, pm_blk} : {1'b1, fs_blk};
-always @(posedge clk_sys) begin
-	if (save_taken) save_owner_pmm <= save_pmm;
-	if (sys_reset) save_owner_pmm <= 1'b0;
-end
 
 // A single request for both drives when the MiSTer menu opens or the
 // user selects Save. Holding the menu open must not keep saving.
@@ -528,10 +466,9 @@ flash_save flash_save (
 	.img_mounted(img_mounted[0]), .img_readonly(img_readonly), .img_size(img_size),
 	.sd_lba(sd_lba[0]), .sd_blk_cnt(sd_blk_cnt[0]), .sd_rd(sd_rd[0]), .sd_wr(sd_wr[0]), .sd_ack(sd_ack[0]),
 	.sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout), .sd_buff_din(sd_buff_din[0]), .sd_buff_wr(sd_buff_wr),
-	.ld_we(fs_we), .ld_addr(fs_addr), .ld_din(fs_din), .ld_be(fs_be), .ld_busy(ld_busy || ld_own != LD_C),
+	.mem_req(host_req[HOST_C]), .mem_we(host_we[HOST_C]), .mem_addr(host_addr[HOST_C]),
+	.mem_wdata(host_wdata[HOST_C]), .mem_ack(host_ack[HOST_C]), .mem_rdata(host_rdata),
 	.mark(save_mark && save_mark_blk[13]), .mark_blk(save_mark_blk[12:0]),
-	.bk_req(fs_bk_req), .bk_blk(fs_blk), .bk_taken(save_taken && !save_pmm),
-	.bk_valid(save_valid && !save_owner_pmm), .bk_data(save_data),
 	.detach(1'b0), .save_now(save_now), .loading(fs_loading),
 `ifdef NGAGE_DEBUG
 	.saving_on(), .unsaved(),
@@ -539,14 +476,14 @@ flash_save flash_save (
 	.present(fs_present), .active(fs_active), .note(fs_note)
 );
 
-flash_save #(.BASE_ADDR(29'h0664_0000), .BLOCK_BITS(7), .LEGACY_FULL_IMAGE(0)) pmm_save (
+flash_save #(.BASE_ADDR(26'h3FF_0000), .BLOCK_BITS(7), .LEGACY_FULL_IMAGE(0)) pmm_save (
 	.clk(clk_sys), .reset(sys_reset),
 	.img_mounted(img_mounted[1]), .img_readonly(img_readonly), .img_size(img_size),
 	.sd_lba(sd_lba[1]), .sd_blk_cnt(sd_blk_cnt[1]), .sd_rd(sd_rd[1]), .sd_wr(sd_wr[1]), .sd_ack(sd_ack[1]),
 	.sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout), .sd_buff_din(sd_buff_din[1]), .sd_buff_wr(sd_buff_wr),
-	.ld_we(pm_we), .ld_addr(pm_addr), .ld_din(pm_din), .ld_be(pm_be), .ld_busy(ld_busy || ld_own != LD_PMM),
-	.mark(pmm_mark), .mark_blk(pmm_mark_blk), .bk_req(pm_bk_req), .bk_blk(pm_blk), .bk_taken(save_taken && save_pmm),
-	.bk_valid(save_valid && save_owner_pmm), .bk_data(save_data),
+	.mem_req(host_req[HOST_PMM]), .mem_we(host_we[HOST_PMM]), .mem_addr(host_addr[HOST_PMM]),
+	.mem_wdata(host_wdata[HOST_PMM]), .mem_ack(host_ack[HOST_PMM]), .mem_rdata(host_rdata),
+	.mark(pmm_mark), .mark_blk(pmm_mark_blk),
 	.detach(1'b0), .save_now(save_now), .loading(pm_loading),
 `ifdef NGAGE_DEBUG
 	.saving_on(), .unsaved(),
@@ -696,6 +633,11 @@ wire  [3:0] sti_be;
 wire [31:0] sti_data;
 wire [15:0] kt_count;
 wire  [7:0] kt_dropped;
+// the recorders' DDR3 ports (rtl/mister/dbg_ddram.sv)
+wire        tr_we, tr_busy, kt_we, kt_rd, kt_busy, kt_valid;
+wire [28:0] tr_addr, kt_addr;
+wire [63:0] tr_din, kt_din, kt_data;
+wire  [7:0] tr_be;
 `endif
 
 ///////////////////////   CPU   ////////////////////////////////
@@ -748,8 +690,9 @@ pmm_date pmm_date (
 `ifdef NGAGE_DEBUG
 	.patched(pd_patched),
 `endif
-	.ld_rd(pd_rd), .ld_we(pd_we), .ld_addr(pd_addr), .ld_din(pd_din), .ld_be(pd_be),
-	.ld_busy(ld_busy || ld_own != LD_DATE), .ld_valid(ld_valid), .ld_data(ld_data)
+	.mem_req(host_req[HOST_DATE]), .mem_we(host_we[HOST_DATE]), .mem_addr(host_addr[HOST_DATE]),
+	.mem_wdata(host_wdata[HOST_DATE]), .mem_be(host_be[HOST_DATE]), .mem_ack(host_ack[HOST_DATE]),
+	.mem_rdata(host_rdata)
 );
 
 always @(posedge clk_sys) cpu_reset <= mem_reset | ~images_ready | rtc_wait |
@@ -864,7 +807,7 @@ dbg_trace dbg_trace
 	.ld_addr(tr_addr),
 	.ld_din(tr_din),
 	.ld_be(tr_be),
-	.ld_busy(ld_busy || ld_own != LD_TRACE),
+	.ld_busy(tr_busy),
 	.dumps(tr_dumps),
 	.triggers(tr_triggers),
 	.dumping(tr_dumping),
@@ -1050,7 +993,7 @@ lcd_panel lcd_panel
 
 `ifdef NGAGE_DEBUG
 // One STI recorder serves the overlay counters, fetch-sti and the live
-// JSONL reader. The exception trace uses LD_TRACE for its own dumps.
+// JSONL reader. The exception trace writes its own dumps.
 dbg_runtime dbg_runtime (
 	.clk(clk_sys), .reset(sys_reset), .cpu_reset(cpu_reset),
 	.sti_we(sti_we), .sti_be(sti_be), .sti_data(sti_data),
@@ -1065,8 +1008,19 @@ dbg_runtime dbg_runtime (
 	                           fs_present, pm_present, mmc_active, nem4, cpu_dbg_wfi,
 	                           cpu_fiq, cpu_irq, cpu_reset, dl_loaded}),
 	.ld_rd(kt_rd), .ld_we(kt_we), .ld_addr(kt_addr), .ld_din(kt_din),
-	.ld_busy(ld_busy || ld_own != LD_TEXT), .ld_valid(ld_valid), .ld_data(ld_data),
+	.ld_busy(kt_busy), .ld_valid(kt_valid), .ld_data(kt_data),
 	.count(kt_count), .dropped(kt_dropped)
+);
+
+assign DDRAM_CLK = clk_sys;
+dbg_ddram dbg_ddram (
+	.clk(clk_sys), .reset(sys_reset),
+	.tr_we(tr_we), .tr_addr(tr_addr), .tr_din(tr_din), .tr_be(tr_be), .tr_busy(tr_busy),
+	.kt_we(kt_we), .kt_rd(kt_rd), .kt_addr(kt_addr), .kt_din(kt_din), .kt_busy(kt_busy),
+	.kt_valid(kt_valid), .kt_data(kt_data),
+	.ddram_busy(DDRAM_BUSY), .ddram_burstcnt(DDRAM_BURSTCNT), .ddram_addr(DDRAM_ADDR),
+	.ddram_dout(DDRAM_DOUT), .ddram_dout_ready(DDRAM_DOUT_READY), .ddram_rd(DDRAM_RD),
+	.ddram_din(DDRAM_DIN), .ddram_be(DDRAM_BE), .ddram_we(DDRAM_WE)
 );
 `endif
 

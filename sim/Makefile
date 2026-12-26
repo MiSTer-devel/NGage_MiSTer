@@ -1,7 +1,7 @@
 # Verilator benches for the board-level devices, the memory system and the
 # MiSTer shell. Run from the repository root with `make test`, or one bench
 # at a time with `make -C sim lcd` (lcd, video, keypad, flash, mmc, bt, sdram,
-# sdram-faults, ddrflash, upp, intc, timers, periph, save, pmm-save, pmm-date, top). Each bench is built
+# sdram-faults, store, loader, upp, intc, timers, periph, save, pmm-save, pmm-date, top). Each bench is built
 # into sim/build/<name> and run at once; pictures go to sim/build/out.
 # The benches run one after the other. `make -C sim coreboot` (not part of
 # `make test`) boots the firmware on the whole core; see its target below.
@@ -24,7 +24,7 @@ VEXTRA ?=
 VBIND ?=
 RUNFLAGS := +verilator+seed+$(SEED) +verilator+rand+reset+2
 
-BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace runtime upp intc timers periph save pmm-save pmm-date top
+BENCHES := lcd video keypad flash mmc bt sdram sdram-faults store loader trace runtime upp intc timers periph save pmm-save pmm-date top
 
 .PHONY: test $(BENCHES) coreboot flashcopy hps-read-test mdi-miter periph-miter flash-slots clean
 
@@ -107,12 +107,19 @@ $(BUILD)/sdram_%/Vsdram: $(SDRAM_DEPS)
 sdram-faults: $(SDRAM_FAULT_BINS)
 	@for b in $(SDRAM_FAULT_BINS); do echo "$$b"; $$b $(RUNFLAGS) --seed $(SEED) --cycles 60000 --expect-fail 2>/dev/null || exit 1; done
 
-# The flash arrays in DDR3 against the DDRAM port model
-DDRFLASH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/mem/ddram_flash.sv
-$(BUILD)/ddrflash/Vddram_flash: $(DDRFLASH_RTL) $(ROOT)/sim/harness/ddrflash_main.cpp $(ROOT)/sim/harness/ddram_model.h $(ROOT)/sim/harness/common.h
-	mkdir -p $(BUILD)/ddrflash && $(VERILATOR) $(VFLAGS) --top-module ddram_flash --Mdir $(BUILD)/ddrflash -o Vddram_flash \
-		$(DDRFLASH_RTL) $(ROOT)/sim/harness/ddrflash_main.cpp
-ddrflash: $(BUILD)/ddrflash/Vddram_flash
+# The flash chips' and the MiSTer side's way into the images in SDRAM, and
+# the image loader with its decoder for the scrambled area
+$(BUILD)/store/Vflash_store: $(ROOT)/rtl/mem/flash_store.sv $(ROOT)/sim/harness/store_main.cpp $(ROOT)/sim/harness/common.h
+	mkdir -p $(BUILD)/store && $(VERILATOR) $(VFLAGS) --top-module flash_store --Mdir $(BUILD)/store -o Vflash_store \
+		$(ROOT)/rtl/mem/flash_store.sv $(ROOT)/sim/harness/store_main.cpp
+store: $(BUILD)/store/Vflash_store
+	$< $(RUNFLAGS) --seed $(SEED)
+
+$(BUILD)/loader/Vflash_loader: $(ROOT)/rtl/mister/flash_loader.sv $(ROOT)/sim/harness/loader_main.cpp \
+                               $(ROOT)/model/hw/ngage_scramble.h $(ROOT)/sim/harness/common.h
+	mkdir -p $(BUILD)/loader && $(VERILATOR) $(VFLAGS) --top-module flash_loader --Mdir $(BUILD)/loader -o Vflash_loader \
+		$(ROOT)/rtl/mister/flash_loader.sv $(ROOT)/sim/harness/loader_main.cpp
+loader: $(BUILD)/loader/Vflash_loader
 	$< $(RUNFLAGS) --seed $(SEED)
 
 # The hardware trace rings and their dump through the loader port
@@ -124,12 +131,12 @@ trace: $(BUILD)/trace/Vdbg_trace
 	$< $(RUNFLAGS) --seed $(SEED)
 
 # The memory system (upp_bus, SDRAM including the on-chip RAM window,
-# flash chips, DDR3 path) under a scripted Wishbone master
+# flash chips and their images) under a scripted Wishbone master
 UPP_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(FLASH_RTL) $(ROOT)/rtl/mem/bram32.sv \
-           $(ROOT)/rtl/mem/sdram.sv $(ROOT)/rtl/mem/ddram_flash.sv $(ROOT)/rtl/upp/upp_bus.sv $(ROOT)/rtl/upp/wb_arb2.sv \
+           $(ROOT)/rtl/mem/sdram.sv $(ROOT)/rtl/mem/flash_store.sv $(ROOT)/rtl/upp/upp_bus.sv $(ROOT)/rtl/upp/wb_arb2.sv \
            $(ROOT)/rtl/upp/ngage_mem.sv
 UPP_DEPS := $(UPP_RTL) $(ROOT)/sim/harness/upp_main.cpp $(ROOT)/sim/harness/sdram_model.h \
-            $(ROOT)/sim/harness/ddram_model.h $(ROOT)/sim/harness/common.h
+            $(ROOT)/sim/harness/sdram_address.h $(ROOT)/sim/harness/common.h
 # Use the normal word program time so all eight x16 status reads in a
 # burst land while busy. The standalone NOR tests also cover 40-clock jobs.
 UPP_G := -GFLASH_SECTOR_ERASE_CLKS=3000 -GFLASH_ERASE_WINDOW_CLKS=200
@@ -184,7 +191,7 @@ PERIPH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/tdp_ram.sv $(FLASH_
               $(ROOT)/rtl/board/mmc_card.sv $(ROOT)/rtl/board/ngage_keys.sv \
               $(ROOT)/rtl/board/bt_module.sv \
               $(ROOT)/rtl/board/keypad_matrix.sv $(ROOT)/rtl/mem/bram32.sv $(ROOT)/rtl/mem/sdram.sv \
-              $(ROOT)/rtl/mem/ddram_flash.sv $(ROOT)/rtl/upp/upp_bus.sv $(ROOT)/rtl/upp/wb_arb2.sv \
+              $(ROOT)/rtl/mem/flash_store.sv $(ROOT)/rtl/upp/upp_bus.sv $(ROOT)/rtl/upp/wb_arb2.sv \
               $(ROOT)/rtl/upp/ngage_mem.sv $(ROOT)/rtl/upp/upp_fifo.sv $(ROOT)/rtl/upp/upp_intc.sv \
               $(ROOT)/rtl/upp/upp_timers.sv $(ROOT)/rtl/upp/upp_dma.sv $(ROOT)/rtl/upp/upp_mmc.sv \
               $(ROOT)/rtl/upp/upp_lcdif.sv $(ROOT)/rtl/upp/upp_uif.sv $(ROOT)/rtl/upp/upp_cbus.sv \
@@ -194,7 +201,7 @@ PERIPH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/tdp_ram.sv $(FLASH_
               $(ROOT)/rtl/upp/upp_pcm.v $(ROOT)/rtl/upp/upp_dsp_pcm.v $(ROOT)/rtl/upp/upp_periph.sv $(ROOT)/rtl/mister/rtc_wall.sv \
               $(ADSP_RTL) $(ROOT)/sim/harness/periph_tb.sv
 $(BUILD)/periph/Vperiph_tb: $(PERIPH_RTL) $(ROOT)/sim/harness/periph_main.cpp $(ROOT)/sim/harness/common.h \
-                            $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
+                            $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/sdram_address.h
 	mkdir -p $(BUILD)/periph && $(VERILATOR) $(VFLAGS) --top-module periph_tb --Mdir $(BUILD)/periph -o Vperiph_tb \
 		$(PERIPH_RTL) $(VBIND) $(ROOT)/sim/harness/periph_main.cpp
 # a real game card's image (tools/mkcard.py; local data, never committed): the
@@ -218,18 +225,18 @@ periph-miter:
 # The CS1 save file (rtl/mister/flash_save.sv) with the memory system: mount,
 # marks, write-back (sim/harness/save_tb.sv)
 SAVE_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(FLASH_RTL) $(ROOT)/rtl/mem/bram32.sv \
-            $(ROOT)/rtl/mem/sdram.sv $(ROOT)/rtl/mem/ddram_flash.sv $(ROOT)/rtl/upp/upp_bus.sv \
+            $(ROOT)/rtl/mem/sdram.sv $(ROOT)/rtl/mem/flash_store.sv $(ROOT)/rtl/upp/upp_bus.sv \
             $(ROOT)/rtl/upp/wb_arb2.sv $(ROOT)/rtl/upp/ngage_mem.sv $(ROOT)/rtl/mister/flash_save.sv \
             $(ROOT)/sim/harness/save_tb.sv
 $(BUILD)/save/Vsave_tb: $(SAVE_RTL) $(ROOT)/sim/harness/save_main.cpp $(ROOT)/sim/harness/common.h \
-                        $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
+                        $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/sdram_address.h
 	mkdir -p $(BUILD)/save && $(VERILATOR) $(VFLAGS) --top-module save_tb --Mdir $(BUILD)/save -o Vsave_tb \
 		$(SAVE_RTL) $(ROOT)/sim/harness/save_main.cpp
 save: $(BUILD)/save/Vsave_tb
 	$< $(RUNFLAGS) --seed $(SEED)
 
 $(BUILD)/pmm-save/Vsave_tb: $(SAVE_RTL) $(ROOT)/sim/harness/save_main.cpp $(ROOT)/sim/harness/common.h \
-                            $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
+                            $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/sdram_address.h
 	mkdir -p $(BUILD)/pmm-save && $(VERILATOR) $(VFLAGS) --top-module save_tb -GPMM=1 --Mdir $(BUILD)/pmm-save -o Vsave_tb \
 		$(SAVE_RTL) $(ROOT)/sim/harness/save_main.cpp
 pmm-save: $(BUILD)/pmm-save/Vsave_tb
@@ -245,7 +252,8 @@ TOP_RTL := $(ROOT)/sim/stubs/hps_io.sv $(ROOT)/sim/stubs/pll.sv $(ROOT)/sim/stub
 
 $(BUILD)/top/Vemu: VFLAGS += -GRTC_WAIT_CLKS=256
 $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp $(ROOT)/sim/harness/common.h \
-                   $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
+                   $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/sdram_address.h $(ROOT)/sim/harness/flash_images.h \
+                   $(ROOT)/sim/harness/ddram_model.h
 	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) $(if $(BOARD_DEBUG),-CFLAGS "$(BOARD_DEBUG)") --timescale 1ns/1ps --pins-inout-enables \
 		--top-module emu --Mdir $(BUILD)/top -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
 		$(TOP_RTL) $(VBIND) $(ROOT)/sim/harness/top_main.cpp
@@ -281,7 +289,8 @@ CORE_OUT     ?= $(BUILD)/coreboot/out
 CORE_THREADS ?= 1
 $(BUILD)/coreboot/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/coreboot_main.cpp $(ROOT)/sim/harness/coreboot.vlt \
                         $(ROOT)/sim/harness/core_regs_tap.sv \
-                        $(ROOT)/sim/harness/common.h $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h $(ROOT)/sim/harness/snapshot.h
+                        $(ROOT)/sim/harness/common.h $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/sdram_address.h $(ROOT)/sim/harness/flash_images.h \
+                        $(ROOT)/sim/harness/ddram_model.h $(ROOT)/sim/harness/snapshot.h
 	mkdir -p $(BUILD)/coreboot && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) --timescale 1ns/1ps --pins-inout-enables --savable \
 		$(if $(filter-out 1,$(CORE_THREADS)),--threads $(CORE_THREADS)) \
 		--top-module emu --Mdir $(BUILD)/coreboot -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \

@@ -77,15 +77,14 @@ independent of the second ROM slot.
 
 ## How saves work
 
-The two VHD files overlay the corresponding flash regions in DDR3.
+The two VHD files overlay the corresponding flash regions in SDRAM.
 Resetting the phone or reloading the ROMs preserves pending changes.
 Opening the MiSTer menu starts a save on both drives. Later changes wait
 for the next opening or **Save C: and PMM now**. Reloading the core
-discards any changes still in DDR3.
+discards any changes still in SDRAM.
 
 [flash_save](../rtl/mister/flash_save.sv) tracks changes in 4 KiB pages.
-It reads eight consecutive 512-byte blocks from DDR3 for each dirty page
-and sends them to MiSTer in one request. A page changed during the transfer
+It reads each dirty page from SDRAM and sends it to MiSTer in one request. A page changed during the transfer
 is queued again. The two files update independently, so let both saves
 finish before switching cores or cutting power. MMC writes use a separate
 path and do not wait for the menu.

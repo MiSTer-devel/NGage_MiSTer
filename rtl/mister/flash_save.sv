@@ -3,10 +3,10 @@
 // A writable flash window backed by one hps_io block device. A mount
 // restores 4 KiB at a time while the guest is held in reset. A legacy C:
 // file stores the window in the upper half of a full-chip image.
-// Keep changes in DDR3 across guest resets. Opening the OSD or requesting
+// Keep changes in SDRAM across guest resets. Opening the OSD or requesting
 // a manual save drains the dirty pages through the same 4 KiB buffer.
 module flash_save #(
-	parameter logic [28:0] BASE_ADDR  = 29'h0648_0000,      // 0x32400000 / 8
+	parameter logic [25:0] BASE_ADDR  = 26'h340_0000,     // in the SDRAM module (rtl/mem/flash_store.sv)
 	parameter int          BLOCK_BITS = 13,               // 4 MiB window
 	parameter bit          LEGACY_FULL_IMAGE = 1
 ) (
@@ -27,21 +27,15 @@ module flash_save #(
 	output logic [15:0] sd_buff_din,
 	input  logic        sd_buff_wr,
 
-	// into DDR3: ngage_mem's loader port
-	output logic        ld_we = 1'b0,
-	output logic [28:0] ld_addr,
-	output logic [63:0] ld_din,
-	output logic [7:0]  ld_be,
-	input  logic        ld_busy,
-
-	// ngage_mem's save port (ddram_flash)
+	// the window, a word at a time, and the guest's changes to it (flash_store)
+	output logic        mem_req = 1'b0,
+	output logic        mem_we,
+	output logic [25:2] mem_addr,
+	output logic [31:0] mem_wdata,
+	input  logic        mem_ack,
+	input  logic [31:0] mem_rdata,
 	input  logic        mark,
 	input  logic [BLOCK_BITS-1:0] mark_blk,
-	output logic        bk_req = 1'b0,
-	output logic [BLOCK_BITS-1:0] bk_blk,
-	input  logic        bk_taken,
-	input  logic        bk_valid,
-	input  logic [63:0] bk_data,
 
 	input  logic        detach,
 	input  logic        save_now,      // one clock on menu opening or manual save
@@ -50,13 +44,13 @@ module flash_save #(
 	output logic        saving_on,
 	output logic        unsaved,
 `endif
-	output logic        present,       // an image is mounted and in DDR3
+	output logic        present,       // an image is mounted and in SDRAM
 	output logic        active,
 	output logic [1:0]  note = 2'd0    // pulse: 1 mounted, 2 wrong size, 3 read-only
 );
 
-	// DDR3 reads and dirty marks use 512-byte blocks. Each HPS request
-	// transfers a complete page of eight blocks, including unchanged bytes.
+	// Dirty marks name 512-byte blocks. Each HPS request transfers a
+	// complete page of eight blocks, including unchanged bytes.
 	localparam int PAGE_BITS = BLOCK_BITS - 3;
 	localparam logic [63:0] IMAGE_BYTES = 64'd512 << BLOCK_BITS;
 	typedef enum logic [3:0] {
@@ -67,7 +61,7 @@ module flash_save #(
 	logic ro = 1'b0, attached = 1'b0, pending = 1'b0;
 	logic full_image = 1'b0;          // the legacy payload starts one window later
 	logic [PAGE_BITS-1:0] page;
-	logic [8:0] beat;                 // copy beat in the 4 KiB buffer
+	logic [9:0] word;                 // copy word in the 4 KiB buffer
 	logic [1:0] cph;                  // copy phase
 	wire [31:0] page_lba = 32'({full_image, page, 3'b000});
 `ifndef NGAGE_DEBUG
@@ -90,10 +84,11 @@ module flash_save #(
 		.clk(clk), .we(q_push), .waddr(q_wp), .wdata(mark_page), .raddr(q_rp), .rdata(q_head)
 	);
 
-	// Clear each bit on load and only at the FIRST DDR3 read of a save.
-	// A guest write during any of the eight bursts must dirty the page
-	// again. ddram_flash never asserts mark and bk_taken together.
-	wire start_page = bk_taken && beat == 9'd0;
+	// Clear each bit on load and only at the FIRST word read of a save.
+	// A guest write during the rest of the page must dirty it again.
+	// flash_store never asserts mark and mem_ack together, and gives them
+	// in the order the accesses were made.
+	wire start_page = st == S_RDATA && mem_ack && word == 10'd0;
 	logic bm_q;
 	sdp_ram #(.AW(PAGE_BITS), .DW(1)) bitmap (
 		.clk(clk), .we(dirty_mark || start_page || st == S_LREQ),
@@ -101,40 +96,41 @@ module flash_save #(
 	);
 
 	// ------------------------------------------------------------------
-	// The buffer: 4 KB as 512 beats of four 16-bit lanes. Written by the
-	// HPS (load) or by block reads; read for the DDR3 copy or by the HPS.
+	// The buffer: 4 KB as 1024 words of two 16-bit lanes. Written by the
+	// HPS (load) or by the page's reads; read for the copy to SDRAM or by
+	// the HPS.
 	// ------------------------------------------------------------------
-	logic [3:0]  bf_we;
-	logic [8:0]  bf_wa, bf_ra;
-	logic [63:0] bf_wd, bf_q;
-	logic [1:0]  lane_q;
+	logic [1:0]  bf_we;
+	logic [9:0]  bf_wa, bf_ra;
+	logic [31:0] bf_wd, bf_q;
+	logic        lane_q;
 
 	always_comb begin
-		bf_we = 4'b0000;
-		bf_wa = sd_buff_addr[10:2];
-		bf_wd = {4{sd_buff_dout}};
+		bf_we = 2'b00;
+		bf_wa = sd_buff_addr[10:1];
+		bf_wd = {2{sd_buff_dout}};
 		// (a request here is 4 KB at most: words past it are dropped)
 		if (st == S_LXFER && sd_ack && sd_buff_wr && sd_buff_addr[12:11] == 2'b00) begin
-			bf_we = 4'b0001 << sd_buff_addr[1:0];
-		end else if (st == S_RDATA && bk_valid) begin
-			bf_we = 4'b1111;
-			bf_wa = beat;
-			bf_wd = bk_data;
+			bf_we = 2'b01 << sd_buff_addr[0];
+		end else if (st == S_RDATA && mem_ack) begin
+			bf_we = 2'b11;
+			bf_wa = word;
+			bf_wd = mem_rdata;
 		end
-		bf_ra = (st == S_LCOPY) ? beat : sd_buff_addr[10:2];
+		bf_ra = (st == S_LCOPY) ? word : sd_buff_addr[10:1];
 	end
 
 	genvar l;
 	generate
-		for (l = 0; l < 4; l++) begin : g_lane
-			sdp_ram #(.AW(9), .DW(16)) buffer (
+		for (l = 0; l < 2; l++) begin : g_lane
+			sdp_ram #(.AW(10), .DW(16)) buffer (
 				.clk(clk), .we(bf_we[l]), .waddr(bf_wa), .wdata(bf_wd[16 * l +: 16]),
 				.raddr(bf_ra), .rdata(bf_q[16 * l +: 16])
 			);
 		end
 	endgenerate
 
-	always_ff @(posedge clk) lane_q <= sd_buff_addr[1:0];
+	always_ff @(posedge clk) lane_q <= sd_buff_addr[0];
 	assign sd_buff_din = bf_q[16 * lane_q +: 16];
 
 	// ------------------------------------------------------------------
@@ -146,10 +142,9 @@ module flash_save #(
 `endif
 	assign present   = attached && !loading;
 	assign active    = loading || (pending && st != S_IDLE);
-	assign bk_blk    = {page, beat[8:6]};
 	assign sd_blk_cnt = 6'd7;
-	assign ld_be     = 8'hFF;
-	assign ld_din    = bf_q;
+	assign mem_addr  = BASE_ADDR[25:2] | 24'({page, word});
+	assign mem_wdata = bf_q;
 
 	always_ff @(posedge clk) begin
 		note <= 2'd0;
@@ -165,8 +160,7 @@ module flash_save #(
 			end
 		end
 		if (start_page) last_v <= 1'b0;
-		if (bk_taken) bk_req <= 1'b0;
-		if (ld_we && !ld_busy) ld_we <= 1'b0;
+		if (mem_ack) mem_req <= 1'b0;
 		if (detach) attached <= 1'b0;
 
 		case (st)
@@ -181,24 +175,24 @@ module flash_save #(
 			end
 			S_LXFER: begin
 				if (!sd_ack) begin
-					beat <= 9'd0;
+					word <= 10'd0;
 					cph  <= 2'd0;
 					st   <= S_LCOPY;
 				end
 			end
 			S_LCOPY: begin
 				case (cph)
-					2'd0: cph <= 2'd1;                    // the buffer reads the beat
+					2'd0: cph <= 2'd1;                    // the buffer reads the word
 					2'd1: begin
-						ld_we   <= 1'b1;
-						ld_addr <= BASE_ADDR + 29'({page, beat});
+						mem_req <= 1'b1;
+						mem_we  <= 1'b1;
 						cph     <= 2'd2;
 					end
 					default: begin
-						if (!ld_we || !ld_busy) begin
+						if (mem_ack) begin
 							cph  <= 2'd0;
-							beat <= beat + 9'd1;
-							if (&beat) begin
+							word <= word + 10'd1;
+							if (&word) begin
 								page <= page + PAGE_BITS'(1);
 								if (&page) begin
 									loading <= 1'b0;
@@ -247,21 +241,20 @@ module flash_save #(
 			S_SCAN: st <= S_CHECK;   // registered bitmap read
 			S_CHECK: begin
 				if (bm_q) begin
-					beat   <= 9'd0;
-					bk_req <= 1'b1;
-					st     <= S_RD;
+					word <= 10'd0;
+					st   <= S_RD;
 				end else st <= S_NEXT;
 			end
 
-			// Gather eight 64-beat DDR3 bursts before issuing one HPS write.
-			S_RD: if (bk_taken) st <= S_RDATA;
-			S_RDATA: if (bk_valid) begin
-				beat <= beat + 9'd1;
-				if (&beat) st <= S_WREQ;
-				else if (&beat[5:0]) begin
-					bk_req <= 1'b1;
-					st     <= S_RD;
-				end
+			// Gather the page before issuing one HPS write.
+			S_RD: begin
+				mem_req <= 1'b1;
+				mem_we  <= 1'b0;
+				st      <= S_RDATA;
+			end
+			S_RDATA: if (mem_ack) begin
+				word <= word + 10'd1;
+				st   <= (&word) ? S_WREQ : S_RD;
 			end
 			S_WREQ: begin
 				sd_wr  <= 1'b1;
@@ -278,10 +271,9 @@ module flash_save #(
 
 		// A new mount drops pending work for the old backing file.
 		if (img_mounted) begin
-			ld_we   <= 1'b0;
+			mem_req <= 1'b0;
 			sd_rd   <= 1'b0;
 			sd_wr   <= 1'b0;
-			bk_req  <= 1'b0;
 			pending <= 1'b0;
 			q_wp    <= '0;
 			q_rp    <= '0;
@@ -314,8 +306,7 @@ module flash_save #(
 			loading  <= 1'b0;
 			sd_rd    <= 1'b0;
 			sd_wr    <= 1'b0;
-			bk_req   <= 1'b0;
-			ld_we    <= 1'b0;
+			mem_req  <= 1'b0;
 			sd_lba   <= 32'd0;
 			q_wp     <= '0;
 			q_rp     <= '0;

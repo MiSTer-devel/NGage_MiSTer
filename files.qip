@@ -11,7 +11,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/mmc_card.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/board/bt_module.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/bram32.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/sdram.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/ddram_flash.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem/flash_store.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/upp_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/upp_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/upp_intc.sv
@@ -39,11 +39,12 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/upp_periph.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/wb_arb2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/ngage_mem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/ngage_input.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/ddram_loader.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/flash_loader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/flash_save.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/pmm_date.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/rtc_wall.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_trace.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_ddram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_runtime.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_counters.sv
 set_global_assignment -name VERILOG_FILE rtl/cpu/arm925t_gen.v

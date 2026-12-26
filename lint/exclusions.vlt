@@ -12,9 +12,6 @@ lint_off -rule SIMILARNAME
 // bits that select a sector or a bank.
 lint_off -rule UNUSEDSIGNAL -file "rtl/board/nor_flash.sv" -match "*Bits of function variable are not used*"
 
-// ddram_flash: the index and tag helpers take a whole {chip, word} address.
-lint_off -rule UNUSEDSIGNAL -file "rtl/mem/ddram_flash.sv" -match "*Bits of function variable are not used: 'g'*"
-
 // upp_bus: the decoding helpers take whole bus addresses; the block RAMs use
 // the address bits of their size.
 lint_off -rule UNUSEDSIGNAL -file "rtl/upp/upp_bus.sv" -match "*Bits of function variable are not used*"
@@ -49,7 +46,7 @@ lint_off -rule MULTIDRIVEN -file "rtl/board/tdp_ram.sv"
 lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'status'[127:123,120:16,6]*"
 lint_off -rule UNUSEDSIGNAL -file "NGage.sv" -match "*Bits of signal are not used: 'buttons'[0]*"
 lint_off -rule UNUSEDSIGNAL -file "rtl/mister/ngage_input.sv" -match "*Bits of signal are not used: 'j'[31:25]*"
-lint_off -rule UNUSEDSIGNAL -file "rtl/mister/ddram_loader.sv" -match "*Bits of signal are not used: 'ioctl_index'[15:6]*"
+lint_off -rule UNUSEDSIGNAL -file "rtl/mister/flash_loader.sv" -match "*Bits of signal are not used: 'ioctl_index'[15:6]*"
 
 // dbg_trace: the PC ring keeps the mode byte of the CPSR before an
 // instruction and the flags after it.

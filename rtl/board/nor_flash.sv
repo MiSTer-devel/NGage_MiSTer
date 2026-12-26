@@ -2,9 +2,9 @@
 //
 // Samsung K8S2815ETA (128 Mbit, CS0) / K8S6415ETA (64 Mbit, CS1) NOR flash as
 // the N-Gage QD's firmware sees it: a 16-bit word device with the AMD command
-// set. The array lives in an external memory reached through a request port
-// (served by an SDRAM or DDR3 controller); this module adds the command
-// decoder, the embedded program and erase operations and their status reads.
+// set. The array lives in an external memory reached through a request port;
+// this module adds the command decoder, the embedded program and erase
+// operations and their status reads.
 //
 // Commands (word addresses; only A10-A0 and DQ7-DQ0 are decoded in the
 // unlock cycles, as on AMD parts):
@@ -57,11 +57,10 @@
 // Scalar bus requests and replies advance only on flash_ce. An idle array
 // read starts on the first enabled edge. Other requests decode on the next.
 // Hold req and payload until the enabled edge with ack high. The memory
-// port, busy timers and wide line handshake run on every clk edge.
-// When the chip is idle in read-array mode (bus_array high), a 16-byte line
-// read (bus_lreq / bus_laddr) goes straight to the array's line port
-// (mem_lreq / mem_laddr) and returns two 64-bit beats on bus_lrvalid /
-// bus_lrbeat / bus_lrdata.
+// port and busy timers run on every clk edge.
+// While bus_array is high the chip is idle in read-array mode: a read is a
+// read of the array and may go to the memory without passing through here
+// (rtl/upp/upp_bus.sv does so).
 // rst_n is the RP# pin: it stops any operation (a sector being erased is left
 // part-erased) and returns to reading the array.
 //
@@ -106,12 +105,6 @@ module nor_flash #(
 	(* preserve, dont_retime *) output logic [15:0] bus_rdata,
 	(* preserve, dont_retime *) output logic bus_ack,
 	output logic          bus_array,
-	input  logic          bus_lreq,
-	input  logic [AW-1:2] bus_laddr,
-	output logic          bus_ltaken,
-	output logic          bus_lrvalid,
-	output logic          bus_lrbeat,
-	output logic [63:0]   bus_lrdata,
 
 	output logic          mem_req,
 	output logic          mem_we,
@@ -119,12 +112,6 @@ module nor_flash #(
 	output logic [15:0]   mem_wdata,
 	input  logic [15:0]   mem_rdata,
 	input  logic          mem_ack,
-	output logic          mem_lreq,
-	output logic [AW-1:2] mem_laddr,
-	input  logic          mem_ltaken,
-	input  logic          mem_lrvalid,
-	input  logic          mem_lrbeat,
-	input  logic [63:0]   mem_lrdata,
 
 	// an embedded operation is running (RY/BY# inverted)
 	output logic          busy
@@ -411,36 +398,22 @@ module nor_flash #(
 	// a bus read waiting for the array
 	logic              b_wait;
 	(* preserve, dont_retime *) logic [AW-1:0] b_addr;
-	// DDR and fast programming finish on arbitrary system clocks.
+	// Memory and fast programming finish on arbitrary system clocks.
 	// Hold a completion until the next scalar response slot.
 	logic              return_pending = 1'b0;
 	logic [15:0]       return_data;
 
-	// a wide line read in flight on the array's line port
-	logic [1:0]        l_pend = 2'd0;
-	logic              l_stale = 1'b0;
-	wire               l_active = l_pend != 2'd0;
-
 	wire alive = ~reset & rst_n;
-	wire array_idle = alive && mode == M_READ && cseq == C_IDLE &&
-	                  p_state == P_IDLE && e_state == E_IDLE &&
-	                  !b_wait && !m_active && !l_active;
-
-	assign bus_array   = array_idle;
-	assign mem_lreq    = bus_lreq && (array_idle || (!alive && !m_active && !l_active));
-	assign mem_laddr   = bus_laddr;
-	assign bus_ltaken  = mem_lreq && mem_ltaken;
-	assign bus_lrvalid = l_active && mem_lrvalid;
-	assign bus_lrbeat  = mem_lrbeat;
-	assign bus_lrdata  = (!alive || l_stale) ? 64'hFFFF_FFFF_FFFF_FFFF : mem_lrdata;
+	assign bus_array = alive && mode == M_READ && cseq == C_IDLE &&
+	                   p_state == P_IDLE && e_state == E_IDLE &&
+	                   !b_wait && !m_active;
 
 	// ------------------------------------------------------------------
 	// Decisions on the current bus request
 	// ------------------------------------------------------------------
 	// Capture the request once. The master holds it through the slot
 	// with ACK high, so d_v alone authorizes the command in the next slot.
-	wire                  rq_pend = bus_req && !bus_ack && !b_wait && !return_pending &&
-	                                !bus_lreq && !l_active && !p_fast;
+	wire                  rq_pend = bus_req && !bus_ack && !b_wait && !return_pending && !p_fast;
 	wire                  rq_fast = alive && !bus_we && mode == M_READ && p_state == P_IDLE && e_state == E_IDLE;
 	logic                 d_v = 1'b0;
 	(* preserve, dont_retime *) logic                 d_we, d_sel, d_lock;
@@ -843,15 +816,6 @@ module nor_flash #(
 			end
 		end
 
-		// ---- the line read port ----
-		if (bus_ltaken) begin
-			l_pend  <= 2'd2;
-			l_stale <= !alive;
-		end else if (mem_lrvalid && l_active) begin
-			l_pend <= l_pend - 2'd1;
-			if (l_pend == 2'd1) l_stale <= 1'b0;
-		end
-
 		// ---- reset: stop everything; a memory access in flight finishes ----
 		if (!alive) begin
 			mode     <= M_READ;
@@ -872,14 +836,11 @@ module nor_flash #(
 			lock_set_q <= 1'b0;
 			b_wait   <= 1'b0;
 			if (m_active && !mem_ack) m_stale <= 1'b1;
-			if (l_active && !(mem_lrvalid && l_pend == 2'd1)) l_stale <= 1'b1;
 		end
 		if (reset) begin
 			m_active <= 1'b0;
 			mem_req  <= 1'b0;
 			m_stale  <= 1'b0;
-			l_pend   <= 2'd0;
-			l_stale  <= 1'b0;
 			d_v      <= 1'b0;
 			return_pending <= 1'b0;
 			if (flash_ce) bus_ack <= 1'b0;

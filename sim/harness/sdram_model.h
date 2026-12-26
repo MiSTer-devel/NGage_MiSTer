@@ -1,5 +1,5 @@
 // A single-data-rate SDRAM chip as a MiSTer SDRAM module carries it, for the
-// Verilator benches: 4 banks x 8192 rows x 512 columns x 16 bits (32 MB),
+// Verilator benches: 4 banks x 8192 rows x 1024 columns x 16 bits (64 MB),
 // with the checks a real chip would impose on a controller:
 //   * power-up: 200 us of NOPs, then PRECHARGE ALL, INIT_REFRESHES refreshes
 //     and the mode register before the first ACTIVE;
@@ -61,7 +61,7 @@ struct SdramPins {
 
 class SdramChip {
 public:
-	static constexpr int BANKS = 4, ROWS = 8192, COLS = 512;
+	static constexpr int BANKS = 4, ROWS = 8192, COLS = 1024;
 	SdramTiming tm;
 	std::vector<uint16_t> mem;
 	int errors = 0;
@@ -75,8 +75,8 @@ public:
 	}
 
 	uint16_t &at(int b, int r, int c) { return mem[((size_t)b * ROWS + r) * COLS + c]; }
-	// the halfword at a linear halfword address: column 8:0, row 21:9, bank 23:22
-	uint16_t &lin(uint32_t h) { return at((h >> 22) & 3, (h >> 9) & 8191, h & 511); }
+	// the halfword at a linear halfword address: column {24, 8:0}, row 21:9, bank 23:22
+	uint16_t &lin(uint32_t h) { return at((h >> 22) & 3, (h >> 9) & 8191, ((h >> 15) & 512) | (h & 511)); }
 	int open_row(int b) const { return bank[b].state == ACT ? bank[b].row : -1; }
 
 	void edge(uint64_t e, const SdramPins &p) {
@@ -145,8 +145,7 @@ public:
 			if (k.state != ACT) { err("%s to bank %d, which is not open", wr ? "WRITE" : "READ", b); break; }
 			if (now - k.t_act + EPS < tm.rcd) err("%s %.1f ns after ACTIVE: tRCD", wr ? "WRITE" : "READ", now - k.t_act);
 			if (p.a & (1 << 10)) err("auto precharge used (not modelled)");
-			if (p.a & (1 << 9)) err("column bit A9 set: a 512-column chip has none");
-			int col = p.a & 511;
+			int col = p.a & 1023;
 			// a READ or WRITE ends a read burst in progress: its halfwords from
 			// CL clocks on are not driven
 			for (auto &r : rd)

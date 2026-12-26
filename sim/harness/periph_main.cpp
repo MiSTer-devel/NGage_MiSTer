@@ -2,7 +2,7 @@
 // ngage_mem + upp_periph + lcd_panel + mmc_card + keypad_matrix). A scripted
 // CPU on the Wishbone port plays each block the way the firmware does, against
 // the reference model's semantics (model/hw/ngage*.c), with the SDRAM chip
-// model, the DDRAM port model and hps_io's SD interface around it.
+// model and hps_io's SD interface around it.
 //
 //   Vperiph_tb [--seed N] [--out DIR] [--model-out DIR] [--card FILE.mmc]
 //
@@ -57,7 +57,6 @@
 #include "Vperiph_tb.h"
 #include "verilated.h"
 #include "common.h"
-#include "ddram_model.h"
 #include "sdram_model.h"
 #include "sdram_address.h"
 
@@ -104,7 +103,6 @@ struct Hps {
 struct Bench {
 	Vperiph_tb *t = new Vperiph_tb;
 	SdramChip chip;
-	DdramModel ddr;
 	Hps hps;
 	sim::Rng rng;
 	uint64_t cyc = 0;
@@ -119,11 +117,10 @@ struct Bench {
 	uint32_t keys = 0;
 	bool power = false;
 
-	explicit Bench(uint32_t seed) : chip(seed * 5 + 3), ddr(48u << 20, seed * 11 + 7), rng(seed) {
-		ddr.prof.busy_pct = 10;
+	explicit Bench(uint32_t seed) : chip(seed * 5 + 3), rng(seed) {
 		t->clk = 0; t->reset = 1; t->sdram_init = 1; t->nem4 = 0;
 		t->wb_cyc = 0; t->wb_stb = 0; t->wb_we = 0; t->wb_adr = 0; t->wb_dat_i = 0; t->wb_sel = 0; t->wb_cti = 7; t->wb_bte = 0;
-		t->ddram_busy = 0; t->ddram_dout = 0; t->ddram_dout_ready = 0; t->sdram_dq_i = 0;
+		t->sdram_dq_i = 0;
 		t->img_mounted = 0; t->img_readonly = 0; t->img_size = 0; t->sd_ack = 0; t->sd_buff_addr = 0;
 		t->sd_buff_dout = 0; t->sd_buff_wr = 0; t->keys = 0; t->power = 0;
 		t->scan_en = 0; t->scan_x = 0; t->scan_y = 0;
@@ -194,15 +191,11 @@ struct Bench {
 	void tick() {
 		t->keys = keys;
 		t->power = power;
-		t->ddram_busy = ddr.busy;
-		t->ddram_dout = ddr.dout;
-		t->ddram_dout_ready = ddr.dout_ready;
 		t->sdram_dq_i = chip.sample(cyc + 1);
 		t->eval();
 		bool pdone = t->p_sel && !t->p_wait;
 		uint32_t pa = t->p_addr;
 		bool sti_we = t->sti_we;
-		ddr.step(t->ddram_rd, t->ddram_we, t->ddram_addr, t->ddram_burstcnt, t->ddram_din, t->ddram_be);
 		t->clk = 1;
 		t->eval();
 		cyc++;
@@ -2181,7 +2174,6 @@ int main(int argc, char **argv) {
 	if (!card.empty()) test_card(b, card);
 	test_reset(b);
 	CHECK_EQ(b.chip.errors, 0, "SDRAM chip model errors");
-	CHECK_EQ(b.ddr.protocol_errors, 0, "DDRAM port protocol errors");
 	printf("periph: %llu clocks\n", (unsigned long long)b.cyc);
 	return sim::finish("periph");
 }
