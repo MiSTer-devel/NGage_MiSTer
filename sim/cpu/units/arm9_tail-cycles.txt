@@ -1,6 +1,6 @@
-# A can use a W hit immediately. The shifter still waits for S.
+# A trusted W hit can supply operands to S and A on its first clock.
 # Session 12 final-word late pickup; measured warmed 0:0 on/off.
 tail1 4 4
 tail3 6 6
-tail1_shift 6 6
-tail3_shift 8 8
+tail1_shift 5 5
+tail3_shift 7 7

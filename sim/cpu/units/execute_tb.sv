@@ -164,11 +164,7 @@ module execute_tb;
     always_comb begin
         i_early=0;
         if(i_kind==0)begin i_early[1]=i_used[1]&&i_instruction[11:4]!=0;i_early[2]=i_reg_shift;end
-        if(i_kind==5)begin
-            i_early[0]=i_instruction[24]&&(i_used[1]||
-                (i_instruction[26]?i_instruction[11:0]!=0:{i_instruction[11:8],i_instruction[3:0]}!=0));
-            i_early[1]=i_used[1];
-        end
+        if(i_kind==5)i_early[1]=i_used[1]&&i_instruction[26]&&i_instruction[11:5]!=0;
         if(i_kind==6||i_kind==12)i_early[0]=i_used[0];
         if(i_kind==13||i_kind==14)i_early=6;
         for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
@@ -394,17 +390,18 @@ module execute_tb;
         end
         // MOVS with every immediate shift, including LSR/ASR #32
         // and RRX. Put stale values in the register file and behind M.
-        for(int src=0;src<2;src++)for(int mode=0;mode<4;mode++)
+        for(int src=0;src<3;src++)for(int mode=0;mode<4;mode++)
             for(int amount=0;amount<32;amount++)for(int carry=0;carry<2;carry++)begin
                 f={2'b00,carry[0],1'b1};reset_case(f);
                 i_instruction=32'he1b0a001|(mode<<5)|(amount<<7);i_used=2;
                 manual_producers=1;i_value[1]=rnd();
                 #1;expected=arithmetic(0,ref_shift,13,f[1:0],ref_carry);
                 i_mw_valid[1][0]=1;i_mw_tag[1][0]=1;i_mw_value[1][0]=~i_value[1];
-                i_mw_valid[src][0]=1;i_mw_tag[src][0]=1;i_mw_value[src][0]=i_value[1];
+                i_mw_valid[src!=0][0]=1;i_mw_tag[src!=0][0]=1;i_mw_value[src!=0][0]=i_value[1];
+                if(src==2)begin i_load_owner=2;i_load_hit=1;end
                 i_value[1]=~i_value[1];start=cycles;
                 send();receive();
-                check(cycles-start==2,"immediate ALU shift without a prepare clock");
+                check(cycles-start==2,"immediate shift without a prepare clock");
                 check(o_write_flags&&{o_flags,o_result[0]}==expected,"forwarded shift word and flags");
             end
         for(int long_n=0;long_n<2;long_n++)for(int signed_n=0;signed_n<2;signed_n++)
@@ -607,6 +604,18 @@ module execute_tb;
         i_return_select[0]=64'd2;i_return_data[0]=100;tick();i_return_select=0;tick();
         #1;check(o_ready,"registered completion releases early consumer");tick();i_valid=0;tick();
         check(o_valid&&o_result[0]==205,"early consumer rotates the returned word");
+        // A tag match on a departing victim cannot feed the
+        // shifter. Wait for the actual load after W has moved on.
+        reset_case();manual_producers=1;i_instruction=32'he080a081;
+        i_mw_valid=4'b0100;i_mw_tag[1][0]=1;i_load_owner=2;
+        i_load_hit=1;i_load_trust=0;i_mw_value[1][0]=32'hbad0bad0;
+        i_value[0]=5;i_value[1]=6;i_valid=1;
+        #1;check(!o_ready,"untrusted W hit cannot feed shifter");tick();
+        i_mw_valid=0;i_load_owner=0;i_load_hit=0;
+        repeat(3)begin tick();check(!o_ready&&!o_a_valid,"early operand waits after departing victim");end
+        i_return_select[1]=64'd2;i_return_data[1]=100;tick();i_return_select=0;
+        #1;check(o_ready,"fill releases early operand");tick();i_valid=0;tick();
+        check(o_valid&&o_result[0]==205,"shift uses the replacement data");
         // Two successive loads to one register: the older W hit/return must
         // not release the consumer of the younger M load (firmware startup).
         reset_case();manual_producers=1;i_pending=1;

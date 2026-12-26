@@ -13,10 +13,8 @@
 // the producer's hit, a newer producer or the return replaces it. The hit
 // and the trust then reach only the waits, not the 32-bit selects.
 // FAST_Z: the ALU's carry-free zero (arm925t_alu).
-// Registered load operands. When W supplies a shift input that
-// really needs rotation, S waits for its operand register. Only a
-// plain late Rm can accept the load word on the W edge.
-// A parallel immediate shift can use a primary ALU result directly.
+// The registered W word can feed either the shifter or arithmetic.
+// A shifted or multiply operand must be a trusted hit before it enters A.
 // WRITES_PRE: S's planned writes are decode's registered destination mask
 // (i_writes, issued.writes) without the lanes a load or an SPSR write
 // fills later, by the kind alone, instead of being decoded again from the
@@ -190,7 +188,7 @@ module arm925t_execute #(
     // load can still miss, and its background return would then overwrite
     // this younger writer. Other readers may take the word (the departing
     // line's current data); the return rewrites the same value.
-    wire s_load_hit=i_load_hit&&(!i_self_dep||i_load_trust);
+    wire s_load_hit=i_load_hit&&(!(i_self_dep||(|i_early[3:1]))||i_load_trust);
     logic follow_load;
     wire a_load_hit=i_load_hit&&(!(a.self_dep||follow_load)||i_load_trust);
     // The return data and these bounded matches take the same edge. A's
@@ -278,31 +276,30 @@ module arm925t_execute #(
         shift_amount=prepared&&i_reg_shift?held_amount:i_shift_pre[13:6];
         shift_rot=prepared&&i_reg_shift?held_rot:i_shift_pre[5:1];
     end
-    // For an immediate shift of a primary ALU result, rotate from
-    // the M/W result registers beside the normal shifter. Select the
-    // shifted word and carry together. A forwarded load or second
-    // result still goes through the held operand, as do PC and PSR.
+    // Rotate primary results directly beside the register file
+    // shifter. W supplies the data independently of permission. The
+    // transfer grant below checks the hit before using a load. The
+    // PC, PSR and secondary writes still take the prepare clock.
     wire op1_imm=i_shift_pre[18];
     wire straight=!op1_imm&&!i_reg_shift&&i_shift_pre[15:6]==0;
     wire live_rm=!i_forward_grant[1][4]||(|i_shift_pre[17:16]);
-    wire primary_rm=(i_forward_grant[1][1]&&!i_load_owner[0])||
-                    (i_forward_grant[1][3]&&!i_load_owner[1]);
+    wire primary_rm=i_forward_grant[1][1]||i_forward_grant[1][3];
     wire direct_rm=primary_rm&&!(|i_shift_pre[18:16])&&!i_reg_shift;
     wire prepare_rm=i_reg_shift||(!straight&&!op1_imm&&i_used[1]&&live_rm&&!direct_rm);
     wire [31:0] rotate_input=op1_imm?{24'd0,i_instruction[7:0]}:
         holding?held[1]:i_value[1];
-    logic [31:0] rotated, rotated_alu;
-    logic value_carry, alu_carry, alu_preserve, alu_rrx;
+    logic [31:0] rotated, rotated_primary;
+    logic value_carry, primary_carry, primary_preserve, primary_rrx;
     arm925t_rotate u_rotate(.i_value(rotate_input),.i_amount(shift_amount),.i_type(shift_type),.i_rot(shift_rot),
         .i_register(shift_register),.i_carry(1'b0),.o_value(rotated),
         .o_carry(value_carry),.o_preserve(carry_preserve),.o_rrx(rrx));
-    arm925t_rotate u_rotate_alu(
-        .i_value(i_forward_grant[1][1]?i_mw_value[0][0]:i_w_result),
+    arm925t_rotate u_rotate_primary(
+        .i_value(i_forward_grant[1][1]?i_mw_value[0][0]:i_mw_value[1][0]),
         .i_amount(i_shift_pre[13:6]),.i_type(i_shift_pre[15:14]),.i_rot(i_shift_pre[5:1]),
-        .i_register(1'b0),.i_carry(1'b0),.o_value(rotated_alu),
-        .o_carry(alu_carry),.o_preserve(alu_preserve),.o_rrx(alu_rrx));
-    assign shifted=straight?operand[1]:direct_rm?rotated_alu:rotated;
-    assign shift_carry=direct_rm?alu_carry:value_carry;
+        .i_register(1'b0),.i_carry(1'b0),.o_value(rotated_primary),
+        .o_carry(primary_carry),.o_preserve(primary_preserve),.o_rrx(primary_rrx));
+    assign shifted=straight?operand[1]:direct_rm?rotated_primary:rotated;
+    assign shift_carry=direct_rm?primary_carry:value_carry;
     // synthesis translate_off
     logic [31:0] check_shift;
     logic check_carry,check_preserve,check_rrx;
@@ -315,10 +312,9 @@ module arm925t_execute #(
                 {check_shift,check_carry,check_preserve,check_rrx})
             else $fatal(1,"Prepared shift differs from forwarding Rm");
         if(direct_rm)
-            assert ({alu_preserve,alu_rrx}=={carry_preserve,rrx})
-                else $fatal(1,"Inconsistent ALU rotation mode");
-        if(i_forward_grant[1][3]&&i_load_owner[1])
-            assert (straight) else $fatal(1,"Forwarded W word needed a rotation");
+            assert ({primary_preserve,primary_rrx}=={carry_preserve,rrx})
+                else $fatal(1,"Inconsistent rotation mode");
+
     end
     // synthesis translate_on
     // Late data bypass: tag comparisons were captured at S/A, and are
@@ -350,16 +346,14 @@ module arm925t_execute #(
         left_a=late_value[0];right_a=late_value[1];special_a=late_value[2];store_a=late_value[3];
         if(a.rrx)right_a[31]=flags[1];
     end
-    // Keep the first base of a block in its own register through
-    // every following transfer. S also decides whether to add, subtract
-    // or pass Rn straight through. A post-indexed operation adds zero
-    // here while its write-back goes through the normal ALU.
-    (* dont_retime *) logic [31:0] address_base;
-    (* dont_retime *) logic indexed,subtract,late_base;
-    wire [31:0] offset = {a.rrx ? flags[1] : a.right[31],a.right[30:0]};
-    wire [31:0] delta = {32{indexed}} & (offset ^ {32{subtract}});
-    wire [31:0] indexed_address = address_base + delta + {31'b0,subtract};
-    wire [31:0] cache_address = late_base ? left_a : indexed_address;
+    // S rotates shifted offsets. An unshifted register offset can
+    // take a bypass in A like an arithmetic operand. The address
+    // adder takes the same forwarded Rn as write-back, including the
+    // saved block base and any correction after a miss. A post-indexed
+    // transfer or swap adds zero for the access itself.
+    (* dont_retime *) logic indexed,subtract;
+    wire [31:0] delta = {32{indexed}} & (right_a ^ {32{subtract}});
+    wire [31:0] cache_address = left_a + delta + {31'b0,subtract};
     logic [31:0] address_sum;
     arm925t_alu u_alu(.o_sum(address_sum),.i_a(left_a),.i_b(right_a),.i_op(a.op),.i_flags(flags),
         .i_shift_carry(a.carry_preserve?flags[1]:a.shift_carry),.o_result(alu_result),.o_flags(alu_flags));
@@ -449,28 +443,21 @@ module arm925t_execute #(
         start_product<=a_space&&(i_kind==MUL||i_kind==MULL);
         save_product<=product_phase&&a.ins[21];
     end
-    // Rn can always sample W at the S/A edge. A missed base
-    // leaves a pending bit in A and gets repaired in both the ALU
-    // and address registers. The shift and multiplier inputs have
-    // no such repair in A. Check a trusted W hit before they leave S.
+    // A missing base can wait for a return in A. The shifter and
+    // multiplier have already consumed their operands by that point.
     wire [3:0] early_w=s_w&i_early;
-    wire s_ready=!(|early_w[3:1])&&!(|(s_block&i_early));
+    wire s_ready=!(|(s_block&i_early));
     (* keep *) wire s_available=i_admit&&!i_load_wait&&s_ready&&available_space;
-    wire can_prepare=s_available&&(!a_valid||!a_needs_hit||a_load_hit);
+    wire can_prepare=s_available&&(!a_valid||!a_needs_hit||a_load_hit)&&
+        (!(|early_w[3:1])||(i_load_hit&&i_load_trust));
     assign o_ready_payload=can_prepare&&!o_shift_wait;
     assign o_ready=o_ready_payload&&!i_flush&&!o_redirect;
     assign accept=i_valid&&o_ready;
     assign o_valid=a_valid&&a_ready&&!i_flush&&!o_redirect;
     assign finish=o_valid&&i_ready;
     always_ff @(posedge i_clk) if(a_space)begin
-        if(i_valid&&(i_kind==MEM||i_kind==SWP||(i_kind==BLOCK&&i_first)))
-            address_base<=operand[0];
-        late_base<=i_kind==MEM&&!i_early[0];
         indexed<=i_kind==BLOCK||(i_kind==MEM&&i_instruction[24]);
         subtract<=i_kind==MEM&&i_instruction[24]&&!i_instruction[23];
-    end else if(repair_a[0])begin
-        if(a_return_match[0][0])address_base<=i_return_data[0];
-        if(a_return_match[0][1])address_base<=i_return_data[1];
     end
     assign o_a_valid=a_valid;
     // Decode uses this only for the next owner's dependencies.
@@ -629,6 +616,11 @@ module arm925t_execute #(
                 else $fatal(1,"S match moved without its producer");
         end
     end
+    always @(posedge i_clk) if(!i_reset&&i_valid&&can_prepare)
+        for(int src=1;src<4;src++)if(early_w[src])begin
+            assert(i_load_hit&&i_load_trust&&!s_wait[src]&&operand[src]==i_mw_value[1][0])
+                else $fatal(1,"Early operand lost its W hit");
+        end
     always @(posedge i_clk) if(!i_reset&&accept&&early_w[0]) begin
         assert ((s_wait[0]||(i_load_hit&&i_load_trust))&&operand[0]==i_mw_value[1][0])
             else $fatal(1,"W did not supply or reserve the early address base");
@@ -638,13 +630,8 @@ module arm925t_execute #(
             else $fatal(1,"Early zero flags disagree with the DSP product");
     end
     always @(posedge i_clk) if(!i_reset&&finish&&o_memory) begin
-        if(late_base)
-            assert (a.kind==MEM&&(!a.ins[24]||right_a==0))
-                else $fatal(1,"An indexed transfer took the late base");
-        else
-            assert (address_base==left_a) else $fatal(1,"Lost the active address base");
         assert (o_address==((a.kind==SWP||(a.kind==MEM&&!a.ins[24])) ? left_a : address_sum))
-            else $fatal(1,"Registered address operands disagree with ALU");
+            else $fatal(1,"Effective address disagrees with ALU");
     end
     always @(posedge i_clk)
         if(!i_reset && a_valid && (a.kind==BLOCK || a.kind==MEM || a.kind==SUFFIX))
