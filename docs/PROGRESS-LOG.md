@@ -72,6 +72,38 @@ The repository includes the [QDBench](../tools/phonebench/results/)
 and [QDProbe](../tools/phoneprobe/results/) logs from several builds.
 The archived November QDProbe phone run predates the reset.
 
+## Flash in SDRAM
+
+On 26 December 2026 the flash images moved from DDR3 to SDRAM and the
+flash cache was removed. The new core used fitter seed 19. Both
+MiSTer runs used blank drives held in its RAM. The QD figures are those of
+13 December.
+
+| SPMark04 | QD | Release 16 December | Flash in SDRAM |
+| --- | ---: | ---: | ---: |
+| 3D Game (fps) | 7.92 | 9.76 | 9.76 |
+| 3D FillRate (Mtexels/s) | 1.73 | 1.80 | 1.80 |
+| 3D PolyCount (Ktriangles/s) | 27.44 | 38.84 | 38.88 |
+| 2D Image (fps) | 36.67 | 38.22 | 38.22 |
+| Image Scaling (bitmaps/s) | 1.58 | 1.97 | 1.97 |
+| JPEG Encoding (Kpixels/s) | 156.54 | 175.78 | 175.70 |
+| Contacts (contacts/s) | 3.11 | 2.88 | 2.91 |
+| Calendar (events/s) | 1.34 | 6.65 | 6.74 |
+| Disk Access (files/s) | 2.57 | 19.81 | 20.13 |
+
+Against a build of `main` (5c1760f), all 15 QDBench loops were within
+1% and so were 313 of the 324 in QDProbe. Uncached reads of the ROM took
+13–20% less time. Four QDProbe loops were slower than the QD by more
+than 1%, the same four as on `main`.
+
+The change did not improve timing. Over 20 seeds the worst slack
+averaged −0.347 ns, against −0.266 ns for `main`, and the failing paths
+stayed in the CPU core. Two further trials did no better: 0.25 ns of
+extra setup margin for the fitter (−0.377 ns, one seed in 20 met timing)
+and four shorter paths in the caches and the execute stage (−0.381 ns).
+The last trial's 421 failing paths had 189 different routes through the
+logic. The most frequent one failed in 4 of the 20 fits.
+
 ## Pauses on crowded cards
 
 The QD's `GD1ENG.DLL` periodically scans `E:\System\Apps` for games.

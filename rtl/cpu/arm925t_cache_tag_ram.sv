@@ -620,17 +620,11 @@ always_comb begin
         // (The dirty write's way, enable and data are formed per way below.)
         dirty_write_set = pend_addr;
         if (tag_ram_clean || line_clear) dirty_write_set = rd_flat_ff[SET_W-1:0];
+        dirty_read_group = rd_set[SET_W-1:4];
+        if (state_ff == IDLE && i_cache_clean_req) dirty_read_group = '0;
+        else if (!line_mode_ff && state_ff != IDLE && state_ff != CACHE_INV)
+                dirty_read_group = blk_ctr_nxt[SET_W-5:0];
 end
-// The next access's address comes late, and it is the group to read only
-// in IDLE. Settle every other group first (the scan's, a line operation's,
-// or zero for a clean about to start), so that the address passes one gate
-// here and not rd_set's select as well.
-wire dirty_read_next = state_ff == IDLE && !i_cache_clean_req;
-wire dirty_read_scan = !line_mode_ff && state_ff != IDLE && state_ff != CACHE_INV;
-(* keep *) wire [SET_W-5:0] dirty_read_other = state_ff == IDLE ? '0 :
-        dirty_read_scan ? blk_ctr_nxt[SET_W-5:0] : rd_flat_ff[SET_W-1:4];
-wire [SET_W-1:0] next_set = i_address_nxt[`ARM925T_VA__CACHE_INDEX];
-assign dirty_read_group = ({(SET_W-4){dirty_read_next}} & next_set[SET_W-1:4]) | dirty_read_other;
 // Encode the RAM output while checking whether its group is live.
 // The walk can advance as soon as it knows the group is empty.
 wire [WAY_W-1:0] scan_way = WAY_W'(blk_ctr_ff >> (SET_W-4));
@@ -712,7 +706,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                 end
                 always_ff @(posedge i_clk) valid_flags[r] <= selected;
         end
-        logic [VALID_GROUP-1:0] valid_collision, valid_forward;
+        logic [VALID_GROUP-1:0] valid_group_q;
         logic [VG_W-1:0] valid_read_bit;
         always_ff @(posedge i_clk) begin
                 if (i_reset || tag_ram_clear || !i_cache_en) valid_live <= '0;
@@ -732,7 +726,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                 );
         end : g_valid_lanes
         for (genvar b=0; b<VALID_GROUP; b++) begin : g_valid_bank
-                logic collision, forward_bit;
+                logic read_bit, collision, forward_bit;
                 // Only an install can revive a dead group. Read that
                 // bit at the pending address while the maintenance
                 // operation checks its way. A line clear always writes
@@ -745,6 +739,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                 wire write_bit = selected && valid_write_data;
                 if (1) begin : g_packed
                         assign valid_lane_we[b] = write_bank; assign valid_lane_wd[b] = write_bit;
+                        assign read_bit = valid_lane_q[b];
                 end : g_packed
                 always_ff @(posedge i_clk) begin
                         if (!i_hold || tag_ram_clear || line_clear) begin
@@ -752,16 +747,9 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                                 forward_bit <= write_bit;
                         end
                 end
-                assign valid_collision[b] = collision;
-                assign valid_forward[b] = forward_bit;
+                assign valid_group_q[b] = collision && write_match ? forward_bit : read_bit;
         end
-        // Pick the set's bit from the RAM and from the write's registers
-        // side by side. The RAM's bit is the later one, and forwarding
-        // each lane before the pick put a gate more in front of the hit.
-        (* keep *) wire valid_ram_bit = valid_lane_q[valid_read_bit];
-        wire valid_forwarded = valid_collision[valid_read_bit] && write_match;
-        assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && pending_match)) &&
-                (valid_forwarded ? valid_forward[valid_read_bit] : valid_ram_bit);
+        assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && pending_match)) && valid_group_q[valid_read_bit];
 
         // Sixteen banks preserve the old 16-line-per-clock clean scanner.
         // No serial walk is introduced for clean/test-and-clean. Each bank
@@ -902,7 +890,9 @@ end
 
 // The set the RAMs read: the next access in IDLE, else the walk's or line
 // operation's line (ARM925T: and its way, for that line's outputs).
-assign rd_set = state_ff == IDLE ? next_set : rd_flat_ff [SET_W-1:0];
+assign rd_set = state_ff == IDLE ?
+                i_address_nxt [`ARM925T_VA__CACHE_INDEX] :
+                rd_flat_ff [SET_W-1:0];
 
 assign rd_way = WAY_W'(rd_flat_ff >> SET_W);
 

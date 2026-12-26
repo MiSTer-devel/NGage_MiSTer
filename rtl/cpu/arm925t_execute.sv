@@ -444,14 +444,7 @@ module arm925t_execute #(
     wire a_needs_hit=(|a_w)||follow_load;
     wire a_ready=a_available&&(!a_needs_hit||a_load_hit);
     (* keep *) wire available_space=!a_valid||(a_available&&i_ready);
-    // W's hit is the last signal to arrive here. Work out beforehand
-    // what follows without it and what a hit would allow, so that it
-    // passes one gate on its way to A's selects.
-    wire hit_free=!a_valid||!a_needs_hit;
-    wire hit_counts=!hit_free&&(!(a.self_dep||follow_load)||i_load_trust);
-    (* keep *) wire a_space_free=available_space&&hit_free;
-    (* keep *) wire a_space_hit=available_space&&hit_counts;
-    (* keep, maxfan = 32 *) wire a_space=a_space_free||(a_space_hit&&i_load_hit);
+    (* keep, maxfan = 32 *) wire a_space=available_space&&(!a_valid||!a_needs_hit||a_load_hit);
     always_ff @(posedge i_clk)begin
         start_product<=a_space&&(i_kind==MUL||i_kind==MULL);
         save_product<=product_phase&&a.ins[21];
@@ -463,9 +456,7 @@ module arm925t_execute #(
     wire [3:0] early_w=s_w&i_early;
     wire s_ready=!(|early_w[3:1])&&!(|(s_block&i_early));
     (* keep *) wire s_available=i_admit&&!i_load_wait&&s_ready&&available_space;
-    (* keep *) wire prepare_free=s_available&&hit_free;
-    (* keep *) wire prepare_hit=s_available&&hit_counts;
-    wire can_prepare=prepare_free||(prepare_hit&&i_load_hit);
+    wire can_prepare=s_available&&(!a_valid||!a_needs_hit||a_load_hit);
     assign o_ready_payload=can_prepare&&!o_shift_wait;
     assign o_ready=o_ready_payload&&!i_flush&&!o_redirect;
     assign accept=i_valid&&o_ready;
