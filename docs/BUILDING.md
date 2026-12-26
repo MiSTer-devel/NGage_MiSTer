@@ -96,8 +96,7 @@ running build. A stalled DDR path can also prevent publication.
   counter wraps about every 41 seconds.
 
 The NGT3 format uses 64 KiB at `0x331f0000`, after the exception dumps
-and before PMM at `0x33200000`. The earlier core's diagnostic address
-falls inside CS0 here. At startup the recorder reads the retained session
+in DDR3. Only the debugger uses DDR3. At startup the recorder reads the retained session
 number once and increments it. A CPU reset preserves the session.
 The header publishes the last committed text sequence and drop count.
 There are 1,024 32-byte records at offset `0x100` and alternating snapshot
@@ -124,7 +123,7 @@ the individual benches. The board tests run sequentially and write to
 | `make -C sim save pmm-save pmm-date` | Flash writeback and date records on both phones |
 | `make -C sim flash-slots` | Clock enables and register holds for the three-cycle NOR paths in [NGage.sdc](../NGage.sdc). Requires sv2v and Yosys. |
 | `make -C sim flashcopy hps-read-test` | CPU flash copy and HPS disk reads. Requires ARM bare-metal binutils. |
-| `make scramble-check` | Python and C flash descramblers. The `ddrflash` bench checks the RTL. |
+| `make scramble-check` | Python and C flash descramblers. The `loader` bench checks the RTL. |
 | `make pmm-check` | Check both release ZIPs against the command-line tools and test overwrite protection. Requires Python 3. |
 
 ### CPU changes

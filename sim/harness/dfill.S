@@ -24,7 +24,7 @@
 @          of a fill the instructions behind the load can run under
 @   ifill  no loads: 1024 lines of straight code (16 KB) behind an
 @          invalidate of the I-cache, so every line is fetched from flash
-@          again (from the flash cache: the first run put the lines there).
+@          again.
 @          Clocks a code line = ticks * 3 / 1024, less 4 for its instructions
 @ Output on the STI window (kern.log): "dfill: NAME ticks", then
 @ "dfill: done" and "#END". Clocks a load = ticks * 3 / N; a fill's cost

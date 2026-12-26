@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Bench top for sim/harness/periph_main.cpp: the memory system (ngage_mem:
-// upp_bus behind the CPU / DMA arbiter, SDRAM, the flash chips and their DDR3
+// upp_bus behind the CPU / DMA arbiter, SDRAM, the flash chips and their
 // path) with the UPP peripherals (upp_periph) on its register bus and their
 // DMA master on its second port, and the board devices they drive: the
 // display module (lcd_panel), the MMC card (mmc_card) and the key matrix
 // (keypad_matrix), the Bluetooth module (bt_module, its reset BT_RESET_CLKS
 // long here) and the wall clock (rtc_wall, its second RTC_CLK_HZ clocks
 // long here), wired as in NGage.sv. The C++ side plays the CPU's
-// Wishbone master, the SDRAM chip, the DDRAM port and hps_io's SD interface,
+// Wishbone master, the SDRAM chip and hps_io's SD interface,
 // and watches the register bus.
 module periph_tb #(
 	parameter int MMC_DIV            = 4,
@@ -33,16 +33,6 @@ module periph_tb #(
 	output logic         wb_ack,
 	output logic         wb_err,
 	output logic [31:0]  wb_dat_o,
-
-	input  logic         ddram_busy,
-	output logic [7:0]   ddram_burstcnt,
-	output logic [28:0]  ddram_addr,
-	input  logic [63:0]  ddram_dout,
-	input  logic         ddram_dout_ready,
-	output logic         ddram_rd,
-	output logic [63:0]  ddram_din,
-	output logic [7:0]   ddram_be,
-	output logic         ddram_we,
 
 	output logic         sdram_cke,
 	output logic         sdram_cs_n,
@@ -128,11 +118,8 @@ module periph_tb #(
 		.mdi_be(mdi_be), .mdi_ack(mdi_ack), .mdi_err(mdi_err), .mdi_rdata(mdi_rdata),
 		.p_sel(p_sel), .p_we(p_we), .p_addr(p_addr), .p_wdata(p_wdata), .p_be(p_be), .p_rdata(p_rdata), .p_wait(p_wait),
 		.unmapped(),
-		.ld_rd(1'b0), .ld_valid(), .ld_data(), .ld_we(1'b0), .ld_addr(29'd0), .ld_din(64'd0), .ld_be(8'd0), .ld_busy(),
-		.save_mark(), .save_mark_blk(), .pmm_mark(), .pmm_mark_blk(), .save_rd(1'b0), .save_pmm(1'b0), .save_blk(14'd0), .save_taken(), .save_valid(), .save_data(),
-		.ddram_busy(ddram_busy), .ddram_burstcnt(ddram_burstcnt), .ddram_addr(ddram_addr), .ddram_dout(ddram_dout),
-		.ddram_dout_ready(ddram_dout_ready), .ddram_rd(ddram_rd), .ddram_din(ddram_din), .ddram_be(ddram_be),
-		.ddram_we(ddram_we),
+		.host_req(4'd0), .host_we(4'd0), .host_addr(96'd0), .host_wdata(128'd0), .host_be(16'd0), .host_ack(), .host_rdata(),
+		.save_mark(), .save_mark_blk(), .pmm_mark(), .pmm_mark_blk(), .c_blank(),
 		.sdram_cke(sdram_cke), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
 		.sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dqml(sdram_dqml),
 		.sdram_dqmh(sdram_dqmh), .sdram_dq_o(sdram_dq_o), .sdram_dq_oe(sdram_dq_oe), .sdram_dq_i(sdram_dq_i)

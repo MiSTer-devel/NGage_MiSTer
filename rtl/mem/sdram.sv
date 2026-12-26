@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// SDRAM controller for the MiSTer SDRAM module (16-bit, 32 MB or larger:
-// AS4C16M16SA, AS4C32M16SB, IS42S16320, W9825G6KH class). It holds the
-// N-Gage's 16 MB SDRAM in the first 16 MB; the rest is spare.
+// SDRAM controller for the MiSTer SDRAM module (16-bit, 64 MB or larger:
+// AS4C32M16SB, IS42S16320 class). It holds the N-Gage's RAM in the first
+// 32 MB and its flash in the second (rtl/upp/ngage_mem.sv has the map). Of a
+// 128 MB module only the first of its two chips is used.
 //
 // Derived from Sorgelig's MiSTer SDRAM controller (sdram.sv, Copyright (c)
 // 2015-2019 Sorgelig, GPL-3.0-or-later; copies in
@@ -33,8 +34,9 @@
 // a closed bank needs ACTIVE and tRCD; a conflict precharges only that bank,
 // waits tRP and the previous ACTIVE's tRC, then opens the new row. Per-bank
 // saturating ages enforce tRAS even across multiple accesses. The mapping
-// uses 1 KB rows with bank bits at byte address 13:12 (4 KB interleaving). No reordering or
-// overlapping accesses. All four rows close for each refresh.
+// uses bank bits at byte address 13:12 (4 KB interleaving). A 2 KB row is
+// 1 KB of each 32 MB half: address bit 25 is the highest column bit. No
+// reordering or overlapping accesses. All four rows close for each refresh.
 //
 // Mode: burst length 8 (sequential) for reads, single-location writes. A
 // line read wraps inside the 8-halfword block, requested word first. A pair
@@ -65,10 +67,10 @@
 // or tRC wait). Commands reach the pins one clock after the listed edge,
 // through the unchanged output stage. Capture includes that extra clock.
 //
-// Refresh: after REFRESH_CLKS (755 by default), block new requests, finish
+// Refresh: after REFRESH_CLKS (754 by default), block new requests, finish
 // the current access and tRAS, PRECHARGE ALL, wait tRP, AUTO REFRESH, wait
 // tRFC. The timer resets on AUTO REFRESH. Its interval reserves the worst
-// access (conservatively 23 clocks), close wait (8), due-flag latency (2),
+// access (conservatively 24 clocks), close wait (8), due-flag latency (2),
 // tRFC (8) and REFRESH_SLACK (16): even that bound is 788 clocks (7.58 us)
 // between refreshes, below tREFI (8192 rows in 64 ms = 7.81 us). Normally
 // closing and refreshing takes 3 + 8 = 11 clocks. Power-up: POWERUP_US of
@@ -91,10 +93,18 @@
 //   block in wdata[32k+31:32k]); a word write uses the word at addr only.
 //   Accesses are carried out in order.
 //
+// The second port (b_*) is for traffic that can wait: loading and saving the
+// flash images, and the flash chips' own program and erase accesses. It moves
+// one word at a time and is taken only in a clock the first port has no
+// request, in order with that port's. Its operands are registered before the
+// row is looked up (LOOK, one clock), so it adds nothing to the first port's
+// hit path. b_req and its operands hold until b_ack, which is high for one
+// clock: once a write is taken, or with a read's word on rdata.
+//
 // Unknowns, behind parameters: the module's chip and speed grade (timing
-// above, CAS_LATENCY 2: every MiSTer module's chip runs CL2 at 104 MHz), the
-// board delay that CAPTURE_CLKS assumes, the module size (only the first
-// 32 MB, 9 column bits, are used, which every module has).
+// above, CAS_LATENCY 2: every MiSTer module's chip runs CL2 at 104 MHz) and
+// the board delay that CAPTURE_CLKS assumes. The chip must have ten column
+// bits: a 32 MB module has nine, and its flash and RAM would overlap.
 module sdram #(
 	parameter int CLK_HZ          = 104_000_000,
 	parameter int CAS_LATENCY     = 2,
@@ -119,7 +129,7 @@ module sdram #(
 	input  logic         we,
 	input  logic         line,      // 1: 16 bytes, 0: one word
 	input  logic         pair,      // with line, a read: then the next 16 bytes of the row
-	input  logic [24:2]  addr,      // word address in the module
+	input  logic [25:2]  addr,      // word address in the module
 	input  logic [127:0] wdata,
 	input  logic [15:0]  wbe,
 	output logic         rvalid,
@@ -127,6 +137,13 @@ module sdram #(
 	output logic         rsecond,   // ... of a pair read's second block
 	output logic         rdrop,     // the rest of a pair read's second block will not come (refresh)
 	output logic [31:0]  rdata,
+
+	input  logic         b_req,     // the second port: one word, when the first is quiet
+	input  logic         b_we,
+	input  logic [25:2]  b_addr,
+	input  logic [31:0]  b_wdata,
+	input  logic [3:0]   b_be,
+	output logic         b_ack,
 
 	output logic         sdram_cke,
 	output logic         sdram_cs_n,
@@ -179,7 +196,8 @@ module sdram #(
 	// Conservative bounds even for an access accepted just after ACTIVE:
 	// finish tRAS, PRECHARGE, then respect both tRP and the previous tRC.
 	// (a pair read counts as a line read: a due refresh cuts its second block short)
-	localparam int LONGEST = imax(RAS + RP, RC) + imax(imax(END_RW, END_RL), imax(END_WW, END_WL));
+	// The second port's row lookup is one clock more.
+	localparam int LONGEST = imax(RAS + RP, RC) + imax(imax(END_RW, END_RL), imax(END_WW, END_WL)) + 1;
 	localparam int REF_CLOSE = RAS + RP;
 
 	localparam int REFI_CLKS     = T_REFI_NS * 1000 / T_PS;
@@ -220,7 +238,7 @@ module sdram #(
 	// t is the edge being prepared, relative to ACTIVE in ACCESS, or to
 	// PRECHARGE / REFRESH in the wait states. No request reordering.
 	typedef enum logic [2:0] { IDLE, PRE_WAIT, ACT_WAIT, ACCESS,
-	                           REF_PRE, REF_RP, REF_WAIT } state_t;
+	                           REF_PRE, REF_RP, REF_WAIT, LOOK } state_t;
 	state_t         state = IDLE;
 	logic [3:0]     row_open = '0;
 	logic [12:0]    row_addr [0:3];
@@ -235,10 +253,11 @@ module sdram #(
 	endgenerate
 	logic [12:0]    op_row;
 	logic           op_we, op_line, op_pair;
+	logic           op_b = 1'b0;          // the second port's access
 	logic [TW-1:0]  t;
 	logic [TW-1:0]  t_end;
 	logic [1:0]     op_ba = 2'b00;
-	logic [8:0]     op_col;
+	logic [9:0]     op_col;
 	logic [127:0]   wsh;                  // write halfwords, next at the bottom
 	logic [15:0]    wmask;                // their DQM, two bits each
 	logic [1:0]     word;                 // next read word of the block
@@ -273,10 +292,11 @@ module sdram #(
 		sdram_dq_oe <= p_dq_oe;
 	end
 
-	logic           rvalid_q = 1'b0;
+	logic           rvalid_q = 1'b0, b_ack_q = 1'b0;
 
 	assign ready     = ready_q;
 	assign rvalid    = rvalid_q;
+	assign b_ack     = b_ack_q;
 	assign busy      = !ready_q || !idle || ref_due;
 	assign sdram_cke = 1'b1;
 	assign sdram_cs_n = 1'b0;
@@ -288,14 +308,18 @@ module sdram #(
 
 	assign rdata = {dq_q, dq_hold};
 
-	// Physical halfword address: column 8:0, row 21:9, bank 23:22.
+	// Physical halfword address: column {24, 8:0}, row 21:9, bank 23:22.
 	// Move logical byte bits 13:12 to the bank; preserve every other bit.
-	// This is a bijective remap of all 32 MB; port addresses stay unchanged.
-	wire [23:0] h = {addr[13:12], addr[24:14], addr[11:10], addr[9:2], 1'b0};
+	// This is a bijective remap of all 64 MB; port addresses stay unchanged.
+	function automatic logic [24:0] physical(input logic [25:2] a);
+		return {a[25], a[13:12], a[24:14], a[11:10], a[9:2], 1'b0};
+	endfunction
+	wire [24:0] h = physical(addr);
+	wire [24:0] bh = physical(b_addr);
 	wire take = ready_q && idle && !ref_due && req;
 	wire hit = row_open[h[23:22]] && row_addr[h[23:22]] == h[21:9];
 	wire hit_start = take && hit;
-	wire [8:0] req_col = we && line ? {h[8:3], 3'b000} : h[8:0];
+	wire [9:0] req_col = {h[24], h[8:3], we && line ? 3'b000 : h[2:0]};
 	wire [127:0] req_wsh = line ? wdata : {96'd0, wdata[32 * addr[3:2] +: 32]};
 	wire [15:0] req_mask = line ? ~wbe : {12'hFFF, ~wbe[4 * addr[3:2] +: 4]};
 	// a pair read's second READ: eight clocks after the first, the next block's first halfword
@@ -303,7 +327,7 @@ module sdram #(
 	wire read_now = (hit_start && !we) || (state == ACCESS && !idle && !op_we && t == TW'(RCD)) || second_read;
 	wire write_now = (hit_start && we) || (state == ACCESS && !idle && op_we &&
 	                  t >= TW'(RCD) && t < TW'(RCD) + (op_line ? TW'(8) : TW'(2)));
-	wire [8:0] col_now = hit_start ? req_col : second_read ? {op_col[8:3] + 6'd1, 3'b000} : op_col;
+	wire [9:0] col_now = hit_start ? req_col : second_read ? {op_col[9], op_col[8:3] + 6'd1, 3'b000} : op_col;
 	wire [127:0] wsh_now = hit_start ? req_wsh : wsh;
 	wire [15:0] mask_now = hit_start ? req_mask : wmask;
 
@@ -326,9 +350,11 @@ module sdram #(
 		end
 
 		rvalid_q <= 1'b0;
+		b_ack_q  <= 1'b0;
 		rdrop    <= cut && ref_due && t != t_end;
 		if (cap_word && !cut) begin
-			rvalid_q <= 1'b1;
+			rvalid_q <= !op_b;
+			b_ack_q  <= op_b;
 			rword  <= word;
 			rsecond <= op_pair && tcap >= (TW + 1)'(8);
 			// the second block's words come in order from its word 0
@@ -392,6 +418,16 @@ module sdram #(
 		// ---- the access in progress ----
 		if (ready_q && !idle) begin
 			case (state)
+				LOOK: begin
+					// as a miss, from the latched operands; a hit's column
+					// command follows in the next clock
+					t <= TW'(RCD);
+					state <= ACCESS;
+					if (!row_open[op_ba]) begin
+						t <= TW'(RP);
+						state <= ACT_WAIT;
+					end else if (row_addr[op_ba] != op_row) state <= PRE_WAIT;
+				end
 				PRE_WAIT: if (pre_ok[op_ba]) begin
 					{p_ras_n, p_cas_n, p_we_n} <= CMD_PRECHARGE;
 					row_open[op_ba] <= 1'b0;
@@ -457,6 +493,7 @@ module sdram #(
 				p_ba     <= h[23:22];
 				op_ba    <= h[23:22];
 				op_row   <= h[21:9];
+				op_b     <= 1'b0;
 				op_we    <= we;
 				op_line  <= line;
 				op_pair  <= line && pair && !we;
@@ -490,6 +527,20 @@ module sdram #(
 						t <= TW'(1);
 					end
 				end
+			end else if (b_req && !b_ack_q) begin
+				op_b     <= 1'b1;
+				op_ba    <= bh[23:22];
+				op_row   <= bh[21:9];
+				op_we    <= b_we;
+				op_line  <= 1'b0;
+				op_pair  <= 1'b0;
+				t_end    <= b_we ? TW'(END_WW) : TW'(END_RW);
+				word     <= b_addr[3:2];
+				op_col   <= {bh[24], bh[8:0]};
+				wsh      <= 128'(b_wdata);
+				wmask    <= {12'hFFF, ~b_be};
+				b_ack_q  <= b_we;
+				state    <= LOOK;
 			end
 		end
 
@@ -498,22 +549,23 @@ module sdram #(
 		// at p_*, preserving the logic-free I/O register stage.
 		if (read_now) begin
 			{p_ras_n, p_cas_n, p_we_n} <= CMD_READ;
-			p_a[8:0] <= col_now;
+			p_a[9:0] <= col_now;
 		end
 		if (write_now) begin
 			{p_ras_n, p_cas_n, p_we_n} <= CMD_WRITE;
-			p_a <= {mask_now[1], mask_now[0], 2'b00, col_now};
+			p_a <= {mask_now[1], mask_now[0], 1'b0, col_now};
 			p_dqml <= mask_now[0];
 			p_dqmh <= mask_now[1];
 			p_dq_o <= wsh_now[15:0];
 			p_dq_oe <= 16'hFFFF;
 			wsh <= {16'h0000, wsh_now[127:16]};
 			wmask <= {2'b11, mask_now[15:2]};
-			op_col <= {col_now[8:3], col_now[2:0] + 3'd1};
+			op_col <= {col_now[9:3], col_now[2:0] + 3'd1};
 		end
 
 		if (init) begin
 			cut_ok  <= 1'b0;
+			b_ack_q <= 1'b0;
 			istate  <= I_WAIT;
 			icnt    <= '0;
 			ready_q <= 1'b0;

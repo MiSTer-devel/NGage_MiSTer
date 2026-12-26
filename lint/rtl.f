@@ -33,7 +33,7 @@ rtl/board/mmc_card.sv
 rtl/board/bt_module.sv
 rtl/mem/bram32.sv
 rtl/mem/sdram.sv
-rtl/mem/ddram_flash.sv
+rtl/mem/flash_store.sv
 rtl/upp/upp_bus.sv
 rtl/upp/upp_fifo.sv
 rtl/upp/upp_intc.sv
@@ -61,11 +61,12 @@ rtl/upp/upp_periph.sv
 rtl/upp/wb_arb2.sv
 rtl/upp/ngage_mem.sv
 rtl/mister/ngage_input.sv
-rtl/mister/ddram_loader.sv
+rtl/mister/flash_loader.sv
 rtl/mister/flash_save.sv
 rtl/mister/pmm_date.sv
 rtl/mister/rtc_wall.sv
 rtl/mister/dbg_trace.sv
+rtl/mister/dbg_ddram.sv
 rtl/mister/dbg_runtime.sv
 rtl/mister/dbg_counters.sv
 rtl/cpu/arm925t_gen.v

@@ -12,7 +12,12 @@
 //    and line writes with random byte enables, back to back and with gaps,
 //    against a reference memory: every word read is right and comes in the
 //    chip's order, the requests are taken in order;
-//  * the port: busy, one request a time, the latencies in the header.
+//  * the port: busy, one request a time, the latencies in the header;
+//  * the second port (b_*): random word reads and writes under the first
+//    port's traffic and alone, against the same reference, each answered
+//    once, never taken ahead of a waiting request of the first port and
+//    never delaying one by more than the access it has started;
+//  * all of it over both 32 MB halves of the module (column bit 9).
 // --expect-fail inverts the result: the build has a deliberate timing fault
 // (see sim/Makefile) that the chip model must report.
 #include "Vsdram.h"
@@ -125,15 +130,23 @@ struct Bench {
 	uint8_t  r_data[16];
 	uint16_t r_be = 0;
 
-	Bench(uint32_t seed, SdramTiming timing) : chip(seed * 7 + 1, timing), rng(seed), ref(32u << 20) {
+	// the second port: held until its ack
+	bool     b_on = false;      // random traffic there
+	bool     b_have = false;
+	uint32_t b_addr = 0;
+	int      b_gap = 0;
+	uint64_t b_since = 0, b_reads = 0, b_writes = 0, b_wait_max = 0, b_lat_min = ~0ull;
+
+	Bench(uint32_t seed, SdramTiming timing) : chip(seed * 7 + 1, timing), rng(seed), ref(64u << 20) {
 		// the chip's power-up contents are random; the reference follows them
-		for (uint32_t h = 0; h < (16u << 20); h++) {
+		for (uint32_t h = 0; h < (32u << 20); h++) {
 			uint16_t v = chip.lin(sdram_physical_halfword(2 * h));
 			ref[2 * h] = (uint8_t)v;
 			ref[2 * h + 1] = (uint8_t)(v >> 8);
 		}
 		t->clk = 0; t->init = 1; t->req = 0; t->we = 0; t->line = 0; t->pair = 0; t->addr = 0; t->wbe = 0;
 		for (int i = 0; i < 4; i++) t->wdata[i] = 0;
+		t->b_req = 0; t->b_we = 0; t->b_addr = 0; t->b_wdata = 0; t->b_be = 0;
 		t->sdram_dq_i = 0;
 		t->eval();
 	}
@@ -153,7 +166,50 @@ struct Bench {
 			sim::fail("A12:A11 = %d but DQM = %d during %s", (p.a >> 11) & 3, p.dqm, cmd == 5 ? "READ" : "WRITE");
 	}
 
+	void b_present(bool we, uint32_t addr, uint32_t data, uint8_t be) {
+		b_have = true; b_addr = addr & ~3u; b_since = cyc;
+		t->b_req = 1; t->b_we = we; t->b_addr = b_addr >> 2; t->b_wdata = data; t->b_be = be;
+	}
+	void b_step() {        // before the clock edge, from the last edge's outputs
+		if (t->b_ack) {
+			if (!b_have) { sim::fail("b_ack with no request (cycle %llu)", (unsigned long long)cyc); return; }
+			uint64_t lat = cyc - b_since;
+			b_wait_max = std::max(b_wait_max, lat);
+			if (t->b_we) {
+				b_writes++;
+				for (int i = 0; i < 4; i++)
+					if (t->b_be >> i & 1) ref[b_addr + i] = (uint8_t)(t->b_wdata >> (8 * i));
+			} else {
+				b_reads++;
+				b_lat_min = std::min(b_lat_min, lat);
+				uint32_t want = 0;
+				for (int i = 3; i >= 0; i--) want = want << 8 | ref[b_addr + i];
+				if (t->rdata != want)
+					sim::fail("second port read of 0x%07x: got %08x, want %08x (cycle %llu)", b_addr, t->rdata, want, (unsigned long long)cyc);
+			}
+			b_have = false;
+			b_gap = rng.chance(40) ? 0 : rng.range(1, 30);
+		}
+	}
+	void b_traffic() {     // after the clock edge: a requester's registers
+		if (b_have) return;
+		t->b_req = 0;
+		if (!b_on) return;
+		if (b_gap > 0) { b_gap--; return; }
+		b_present(rng.chance(50), rand_addr(), rng.u32(), rng.chance(50) ? 0xF : (uint8_t)(rng.u32() & 0xF));
+	}
+	// one access of the second port, and the clocks to its ack
+	uint64_t b_transfer(bool we, uint32_t addr, uint32_t data = 0, uint8_t be = 0xF) {
+		while (t->busy || b_have) tick();
+		b_present(we, addr, data, be);
+		uint64_t t0 = cyc;
+		while (b_have && cyc < t0 + 2000) tick();
+		CHECK(!b_have, "second port not answered");
+		return cyc - 1 - t0;
+	}
+
 	void tick() {
+		b_step();
 		t->sdram_dq_i = chip.sample(cyc + 1);
 		t->eval();           // busy follows req and we: a read may cut a pair short
 		bool take = have && t->req && !t->busy;
@@ -183,6 +239,8 @@ struct Bench {
 			for (auto &m : maps) m.refresh();
 		}
 		t->clk = 0;
+		t->eval();
+		b_traffic();
 		t->eval();
 	}
 	void ticks(uint64_t n) { while (n--) tick(); }
@@ -278,8 +336,8 @@ struct Bench {
 
 	uint32_t rand_addr() {
 		// mostly a few hot rows, sometimes anywhere in the module
-		if (rng.chance(60)) return (rng.u32() % 4) << 22 | (rng.u32() % 4) << 10 | (rng.u32() & 0x3FC);
-		return rng.u32() & 0x1FFFFFC;
+		if (rng.chance(60)) return (rng.u32() % 2) << 25 | (rng.u32() % 4) << 22 | (rng.u32() % 4) << 10 | (rng.u32() & 0x3FC);
+		return rng.u32() & 0x3FFFFFC;
 	}
 
 	void random_request() {
@@ -389,7 +447,7 @@ struct Bench {
 		// from every word, at a row's end (the second block is the row's
 		// first) and at the ends of banks and of the module; then every
 		// kind of access straight after a pair
-		for (uint32_t a : {0u, 0x3E0u, 0x3F0u, 0xFF0u, 0x3FF0u, 0x7FFFF0u, 0xFFFFF0u, 0x1FFFFF0u})
+		for (uint32_t a : {0u, 0x3E0u, 0x3F0u, 0xFF0u, 0x3FF0u, 0x7FFFF0u, 0xFFFFF0u, 0x1FFFFF0u, 0x20003F0u, 0x3FFFFF0u})
 			for (int word = 0; word < 4; word++) {
 				transfer(true, true, a, 0xFFFF);
 				transfer(true, true, (a & ~0x3F0u) | ((a + 16) & 0x3F0u), 0xFFFF);
@@ -432,6 +490,42 @@ struct Bench {
 		printf("pair reads: timing, every word, row ends, every following access and cuts passed\n");
 	}
 
+	// The second port: a read's word 8 clocks after it is asked on an open
+	// row, 11 on a closed one and 14 on a conflict; a request of the first
+	// port that comes with it goes first, and one that comes after it waits
+	// for that access only.
+	void second_port(bool exact) {
+		const uint64_t want[3] = {11, 8, 14};
+		for (int half = 0; half < 2; half++) {
+			uint32_t base = half << 25;
+			fresh_refresh();
+			for (int kind = 0; kind < 3; kind++) {
+				uint64_t lat = b_transfer(false, base + (kind == 2 ? 0x400 : 0x10));
+				if (exact) CHECK_EQ(lat, want[kind], "second port read clocks");
+			}
+			for (int word = 0; word < 4; word++) for (int mask = 0; mask < 16; mask++) {
+				b_transfer(true, base + 0x7FFFF0 + 4 * word, 0x01234567u * (mask + 1), (uint8_t)mask);
+				transfer(false, true, base + 0x7FFFF0);
+				b_transfer(false, base + 0x7FFFF0 + 4 * word);
+			}
+		}
+		for (int after = 0; after < 16; after++) for (int we = 0; we < 2; we++) for (uint32_t dest : {0x0u, 0x400u, 0x1000u}) {
+			while (t->busy || b_have) tick();
+			auto r0 = chip.refreshes;
+			b_present(we, dest, 0xA5A50000u + after, 0xF);
+			ticks(after);
+			uint8_t data[16] = {uint8_t(after)};
+			present(after & 1, true, dest ^ 0x20, 0xFFFF, data);
+			uint64_t t0 = cyc;
+			while (have) tick();
+			if (exact && chip.refreshes == r0) CHECK(cyc - t0 <= 14, "the first port waited %llu clocks", (unsigned long long)(cyc - t0));
+			if (after == 0) CHECK(b_have, "the second port went ahead of the first");
+			while (t->busy || b_have) tick();
+			transfer(false, true, dest);
+		}
+		printf("second port: timing, masks, both halves and priority passed\n");
+	}
+
 	void directed(bool exact) {
 		timing_cases(exact);
 		pair_cases(exact);
@@ -463,7 +557,7 @@ struct Bench {
 				transfer(false, true, dest);
 			}
 		}
-		for (uint32_t a : {0u, 0x3F0u, 0xFF0u, 0x1000u, 0x3FF0u, 0x4000u, 0x7FFFF0u, 0x800000u, 0xFFFFF0u, 0x1000000u, 0x1FFFFF0u}) {
+		for (uint32_t a : {0u, 0x3F0u, 0xFF0u, 0x1000u, 0x3FF0u, 0x4000u, 0x7FFFF0u, 0x800000u, 0xFFFFF0u, 0x1000000u, 0x1FFFFF0u, 0x2000000u, 0x3FFFFF0u}) {
 			for (int word = 0; word < 4; word++) {
 				transfer(true, true, a + 4 * word, 0x5AA5);
 				transfer(false, true, a + 4 * word);
@@ -473,6 +567,16 @@ struct Bench {
 				}
 			}
 		}
+
+		// Byte address bit 25 is a column bit: the same row in both halves.
+		fresh_refresh();
+		transfer(true, true, 0x5550);
+		acts = chip.activates;
+		transfer(true, true, 0x2005550);
+		transfer(false, true, 0x5550);
+		transfer(false, true, 0x2005550);
+		CHECK_EQ(chip.activates, acts, "both 32 MB halves share a row");
+		second_port(exact);
 
 		// Cover every phase of the refresh timer, including a request on
 		// the cycle the due flag is raised, and long conflict accesses.
@@ -536,6 +640,7 @@ int main(int argc, char **argv) {
 	for (auto &m : b.maps) m.hits = m.total = 0;
 
 	// random traffic: bursts back to back, gaps, and long idle stretches
+	b.b_on = !expect_fail;
 	uint64_t end = b.cyc + cycles;
 	while (b.cyc < end) {
 		if (!b.have) {
@@ -547,7 +652,8 @@ int main(int argc, char **argv) {
 		b.tick();
 		if (sim::failures() > 20) break;
 	}
-	while (b.have) b.tick();
+	b.b_on = false;
+	while (b.have || b.b_have) b.tick();
 	b.ticks(64);
 	CHECK(b.rd.empty(), "reads still outstanding at the end");
 
@@ -567,6 +673,9 @@ int main(int argc, char **argv) {
 	printf("latency from the request taken to rvalid: word %llu-%llu, line first word %llu-%llu, last word up to %llu clocks, a pair's up to %llu\n",
 		(unsigned long long)b.lat_word_min, (unsigned long long)b.lat_word_max, (unsigned long long)b.lat_line_min,
 		(unsigned long long)b.lat_line_max, (unsigned long long)b.lat_line_last_max, (unsigned long long)b.lat_pair_last_max);
+	printf("second port: %llu reads, %llu writes, fastest read %llu clocks, longest wait %llu\n", (unsigned long long)b.b_reads,
+		(unsigned long long)b.b_writes, (unsigned long long)b.b_lat_min, (unsigned long long)b.b_wait_max);
+	if (!expect_fail) CHECK(b.b_reads > 1000 && b.b_writes > 1000, "too little traffic on the second port");
 	double run_us = (b.cyc - b.ready_at) * b.chip.tm.tck / 1000;
 	CHECK(b.chip.refreshes - 8 + 2 > (uint64_t)(run_us / 7.8125), "too few refreshes");
 	CHECK(b.taken[0] && b.taken[1] && b.taken[2] && b.taken[3] && b.pairs && b.cuts, "not every kind of access was made");

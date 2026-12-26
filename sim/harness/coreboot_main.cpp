@@ -1,13 +1,13 @@
 // Boot bench for the whole core (module emu of NGage.sv, CPU included): the
 // N-Gage firmware runs on the RTL with the SDRAM chip model on the SDRAM
-// pins, the DDRAM port model behind DDR3, hps_io stood in for (sim/stubs)
-// and, as on the MiSTer, the flash images in DDR3, an MMC image on SD slot 0
-// and MiSTer's RTC.
+// pins, hps_io stood in for (sim/stubs) and, as on the MiSTer, the flash
+// images in the SDRAM, an MMC image on SD slot 0 and MiSTer's RTC. The DDRAM
+// port model is there for the debug recorders of an NGAGE_DEBUG build.
 //
 //   Vemu --cs0 FILE --cs1 FILE [--mmc FILE] [--out DIR] [options]
 //
-// The images go into the DDRAM model's memory at 0x31000000 / 0x32000000 at
-// once, and then a one-word ioctl download of each (the word the image has)
+// The images go into the chip model at once, decoded as the loader leaves
+// them (sim/harness/flash_images.h), and then a one-word ioctl download of each (the word the image has)
 // marks it loaded as the OSD's load does; the CPU starts when both are in.
 // Options:
 //   --out DIR          logs and pictures (default .)
@@ -25,20 +25,17 @@
 //                      an instruction window (sim/cpu/boot/cmp_window.py)
 //   --progress N       a line every N clocks (with wall-clock time)
 //   --check-flash      compare every CPU read beat from CS0/CS1 with the
-//                      image in the DDRAM model (the flash contents, writes
+//                      image in the SDRAM (the flash contents, writes
 //                      included) when that chip was in read-array mode (no
 //                      command, program or erase) from before the beat
-//                      began; report the first mismatches and the count.
-//                      Words of the scrambled area the CS0 image names
-//                      (0x174 / 0x178) are compared decoded, as the core
-//                      has to answer them (model/hw/ngage_scramble.h)
+//                      began; report the first mismatches and the count
 //   --buslog FILE      one line per CPU beat to CS0/CS1/SDRAM: clock, R|W,
 //                      address, SEL, data, CTI
 //   --until TEXT       stop when the STI text ends with TEXT
 //   --stop-pc ADDRESS  stop when an instruction at this address retires
 //   --stop-pc-hits N   wait for N retirements at the address (default 1)
 //   --ddr-lat MIN:MAX, --ddr-busy PCT, --ddr-gap PCT, --ddr-stall PCT_X1000
-//                      the DDRAM port's timing (ddram_model.h's DdramProfile)
+//                      the debug recorders' DDRAM port (ddram_model.h's DdramProfile)
 //   --fault-history N  retain N retirements in memory; dump on D/P/U and
 //                      this ROM's Kern::Fault entry (0x5031e340), plus raw
 //                      SDRAM and the generated RTL state (including caches).
@@ -67,7 +64,7 @@
 #include "common.h"
 #include "ddram_model.h"
 #include "sdram_model.h"
-#include "../../model/hw/ngage_scramble.h"
+#include "flash_images.h"
 
 #include <chrono>
 #include <cinttypes>
@@ -208,7 +205,6 @@ struct Bench {
 	Vemu *t = new Vemu;
 	Vemu___024root *r;
 	uint64_t clocks = 0;
-	static constexpr uint32_t DDR_BASE = 0x31000000u;
 	// --check-window (2026-10-25): loads from the C: drive's two aliases
 	// (0x59200000 uncached, 0x59600000 cached) against the live flash image.
 	// --check-copy: every Mem::Copy (0x503A1BA8) out of those aliases: its
@@ -228,7 +224,7 @@ struct Bench {
 	uint8_t flash_byte(uint32_t va) {   // the live image behind a C: alias address
 		uint32_t base = va < 0x59600000u ? 0x59200000u : 0x59600000u;
 		uint32_t off = 0x400000u + (va - base);
-		return dm.mem[DDR_BASE + 0x01000000u + off - DdramModel::BASE];
+		return mem8(chip, FLASH_CS1 + off);
 	}
 	bool in_window(uint32_t va) { return va >= 0x59200000u && va < 0x59a00000u; }
 	bool in_buffer(uint32_t va) { return copy.n && va >= copy.dst && va < copy.dst + copy.n; }
@@ -635,7 +631,7 @@ struct Bench {
 	}
 
 	// --check-flash / --buslog: a completed beat on the CPU's port to the
-	// flash chips (and SDRAM for the log), against the DDRAM model's image
+	// flash chips (and SDRAM for the log), against the image in the SDRAM
 	void flash_watch() {
 		auto &h = *r;
 		// when the current beat began, and since when each chip has been in
@@ -669,18 +665,10 @@ struct Bench {
 		if (!array_prev[chip_n] || array_since[chip_n] >= beat_start) return;
 		uint32_t cs0_size = nem4 ? 8u << 20 : 16u << 20;
 		uint32_t off = a & ((chip_n ? 8u << 20 : cs0_size) - 1);
-		constexpr uint32_t chip_offsets[] = {0, 0x01000000u, 0x01800000u};
-		uint32_t base = DDR_BASE + chip_offsets[chip_n] + (off & ~3u) - DdramModel::BASE;
-		uint8_t word[4];
-		memcpy(word, &dm.mem[base], 4);
-		// the scrambled area of CS0 is read decoded
-		uint32_t scr_first = 0, scr_end = 0;
-		if (!chip_n && ngage_scr_window(&dm.mem[DDR_BASE - DdramModel::BASE], cs0_size, &scr_first, &scr_end) &&
-		    (off & ~3u) >= scr_first && (off & ~3u) < scr_end)
-			ngage_descramble_buf(word, off & ~3u, 4);
-		uint32_t want = 0, mask = 0;
-		for (int i = 0; i < 4; i++)
-			if (be >> i & 1) { want |= (uint32_t)word[i] << (8 * i); mask |= 0xFFu << (8 * i); }
+		constexpr uint32_t chip_at[] = {FLASH_CS0, FLASH_CS1, FLASH_CS2};
+		uint32_t mask = 0;
+		for (int i = 0; i < 4; i++) if (be >> i & 1) mask |= 0xFFu << (8 * i);
+		uint32_t want = mem32(chip, chip_at[chip_n] + (off & ~3u)) & mask;
 		flash_checked[chip_n]++;
 		if ((d & mask) != want) {
 			if (flash_bad < 20)
@@ -848,7 +836,7 @@ struct Bench {
 		fflush(stdout);
 	}
 
-	// Signal the last word of the image already preloaded in the DDRAM model.
+	// Signal the last word of the image already placed in the SDRAM.
 	void mark_loaded(int index, const std::vector<uint8_t> &data) {
 		auto &h = *r;
 		h.emu__DOT__hps_io__DOT__sim_index = index;
@@ -1007,12 +995,11 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "expected an 8 + 16 MiB NEM-4 pair or a 16 + 8 MiB QD pair\n");
 		return 2;
 	}
-	memcpy(&b.dm.mem[b.DDR_BASE - DdramModel::BASE], cs0.data(), cs0.size());
-	memcpy(&b.dm.mem[b.DDR_BASE + 0x01000000u - DdramModel::BASE], cs1.data(), cs1.size());
+	flash_images_put(b.chip, cs0, cs1);
 	b.mark_loaded(3, cs0);
 	b.mark_loaded(4, cs1);
 	start = b.clocks;
-	printf("flash images in DDR3; the CPU starts at clock %" PRIu64 "\n", start);
+	printf("flash images in the SDRAM; the CPU starts at clock %" PRIu64 "\n", start);
 	fflush(stdout);
 	}
 

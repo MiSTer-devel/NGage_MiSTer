@@ -1,18 +1,18 @@
 // Bench for the CS1 save path (rtl/mister/flash_save.sv with ngage_mem and
-// ddram_flash's marks and block reads; sim/harness/save_tb.sv): a scripted
-// CPU drives the AMD command set on CS1 through the bus, with the DDRAM port
-// model behind the flash arrays and a model of hps_io's SD slot holding the
-// 4 MB C: file or legacy 8 MB save file.
+// flash_store's marks and MiSTer-side port; sim/harness/save_tb.sv): a
+// scripted CPU drives the AMD command set on CS1 through the bus, with the
+// SDRAM chip model behind the flash arrays and a model of hps_io's SD slot
+// holding the 4 MB C: file or legacy 8 MB save file.
 //
 //   Vsave_tb [--seed N]
 //
 //  * a mount of a file that is not 4 or 8 MB is refused (note 2) and loads nothing;
-//  * mounting either file copies only C: into DDR3 at 0x32400000 in 4 KB
+//  * mounting either file copies only C: into the SDRAM in 4 KB
 //    requests while the memory system is held, byte for byte, and the CPU
 //    reads it through the flash;
-//  * writes stay in DDR3 until an OSD opening or a manual save, then each
+//  * writes stay in the SDRAM until an OSD opening or a manual save, then each
 //    changed 4 KiB page reaches the file once in first-change order;
-//  * writes during the DDR3 reads, during a delayed HPS transfer, and at
+//  * writes during the page's reads, during a delayed HPS transfer, and at
 //    completion are saved too, even when the page queue overflows;
 //  * unsaved changes survive a core reset;
 //  * after a detach (an ioctl load of CS1) nothing is written back;
@@ -20,8 +20,8 @@
 #include "Vsave_tb.h"
 #include "verilated.h"
 #include "common.h"
-#include "ddram_model.h"
 #include "sdram_model.h"
+#include "sdram_address.h"
 
 #include <cstring>
 #include <map>
@@ -31,8 +31,8 @@
 namespace {
 
 constexpr uint32_t CS1_BYTES = 8u << 20;
-constexpr uint32_t CS1_DDR = 0x32000000u;
-constexpr uint32_t PMM_DDR = 0x33200000u;
+// in the module (rtl/mem/flash_store.sv)
+constexpr uint32_t CS0_AT = 0x2000000u, CS1_AT = 0x3000000u, PMM_AT = 0x3FF0000u;
 constexpr int IDLE_CLOCKS = 1000000;
 constexpr int PAGE_BLOCKS = 8;
 
@@ -49,16 +49,17 @@ struct Hps {
 	bool held = false;
 	uint32_t finish_lba = ~0u;       // finish this write when the next program starts
 	bool manual_on_program = false;  // request a save when the next program starts
+	int skew = 0;                    // ... and this many clocks after it
 };
 
 struct Bench {
 	Vsave_tb *t = new Vsave_tb;
 	SdramChip chip;
-	DdramModel ddr;
 	Hps hps;
 	sim::Rng rng;
 	uint64_t cyc = 0;
 	uint64_t last_mark = 0, marks = 0;
+	bool seen_write = false;         // the awaited program has reached the SDRAM port
 	int notes[4] = {0, 0, 0, 0};
 	uint64_t first_wr_req = 0;       // the clock of the first write request seen since cleared
 
@@ -66,11 +67,10 @@ struct Bench {
 	const uint32_t pmm_first;
 
 	explicit Bench(uint32_t seed, bool pmm = false, bool nem4 = false)
-		: chip(seed * 5 + 3), ddr(51u << 20, seed * 11 + 7), rng(seed), pmm(pmm), pmm_first(nem4 ? 0x3F8000u : 0x7F8000u) {
-		ddr.prof.busy_pct = 10;
+		: chip(seed * 5 + 3), rng(seed), pmm(pmm), pmm_first(nem4 ? 0x3F8000u : 0x7F8000u) {
 		t->clk = 0; t->nem4 = nem4; t->por = 1; t->reset = 1; t->sdram_init = 1;
 		t->wb_cyc = 0; t->wb_stb = 0; t->wb_we = 0; t->wb_adr = 0; t->wb_dat_i = 0; t->wb_sel = 0; t->wb_cti = 7; t->wb_bte = 0;
-		t->ddram_busy = 0; t->ddram_dout = 0; t->ddram_dout_ready = 0; t->sdram_dq_i = 0;
+		t->sdram_dq_i = 0;
 		t->img_mounted = 0; t->img_readonly = 0; t->img_size = 0; t->sd_ack = 0; t->sd_buff_addr = 0;
 		t->sd_buff_dout = 0; t->sd_buff_wr = 0; t->detach = 0; t->save_now = 0;
 		t->eval();
@@ -83,16 +83,19 @@ struct Bench {
 	}
 	~Bench() { t->final(); delete t; }
 
+	uint16_t mem16(uint32_t at) { return chip.lin(sdram_physical_halfword(at)); }
+	uint8_t mem8(uint32_t at) { return (uint8_t)(mem16(at & ~1u) >> (8 * (at & 1))); }
+
 	void hps_step() {
 		Hps &h = hps;
 		t->save_now = 0;
 		t->sd_buff_wr = 0;
 		switch (h.st) {
 		case Hps::IDLE:
-			if (h.manual_on_program && t->ddram_we) {
+			if (h.manual_on_program && t->chip_write) seen_write = true;
+			if (h.manual_on_program && seen_write && h.skew-- <= 0) {
 				t->save_now = 1;
-				ddr.busy = true;
-				h.manual_on_program = false;
+				h.manual_on_program = seen_write = false;
 			}
 			if (t->sd_rd || t->sd_wr) {
 				if (t->sd_rd && t->sd_wr) sim::fail("sd_rd and sd_wr together");
@@ -135,11 +138,12 @@ struct Bench {
 				h.word++;
 			} else {
 				if (h.wr && h.lba == h.finish_lba) {
-					if (!t->ddram_we) { h.gap = 1; break; }
-					// End the SD transfer now. One DDR wait state commits the
-					// new program on the following completion check.
-					ddr.busy = true;
+					// End the SD transfer around the clocks in which the new
+					// program is carried out and marked.
+					if (t->chip_write) seen_write = true;
+					if (!seen_write || h.skew-- > 0) { h.gap = 1; break; }
 					h.finish_lba = ~0u;
+					seen_write = false;
 				}
 				t->sd_ack = 0;
 				if (h.wr) { h.writes++; h.written.push_back(h.lba); } else h.reads++;
@@ -154,15 +158,11 @@ struct Bench {
 	}
 
 	void tick() {
-		t->ddram_busy = ddr.busy;
-		t->ddram_dout = ddr.dout;
-		t->ddram_dout_ready = ddr.dout_ready;
 		t->sdram_dq_i = chip.sample(cyc + 1);
 		t->eval();
-		if (t->mark && t->bk_taken) sim::fail("a mark and a block read in the same clock");
+		if (t->mark && t->rd_ack) sim::fail("a mark and a read's ack in the same clock");
 		if (t->mark) { last_mark = cyc; marks++; }
 		if (t->note) notes[t->note]++;
-		ddr.step(t->ddram_rd, t->ddram_we, t->ddram_addr, t->ddram_burstcnt, t->ddram_din, t->ddram_be);
 		t->clk = 1;
 		t->eval();
 		cyc++;
@@ -200,8 +200,8 @@ struct Bench {
 	void unlock() { w16(0x555, 0xAA); w16(0x2AA, 0x55); }
 
 	uint16_t chip_word(uint32_t word) {
-		if (pmm && t->present && word >= pmm_first) return ddr.half(PMM_DDR + 2 * (word - pmm_first));
-		return ddr.half((pmm ? 0x31000000u : CS1_DDR) + 2 * word);
+		if (pmm && t->present && word >= pmm_first) return mem16(PMM_AT + 2 * (word - pmm_first));
+		return mem16((pmm ? CS0_AT : CS1_AT) + 2 * word);
 	}
 	// program a word with the bits of v that are 1 in it now cleared as v
 	// says (a program can only clear bits; asking for a 0-to-1 is DQ5's error)
@@ -214,17 +214,25 @@ struct Bench {
 		CHECK_EQ(chip_word(word), want, "programmed word");
 	}
 	// Hold the last word of this write until the guest changes flash.
-	void program_at_completion(uint32_t lba, uint32_t word, uint16_t value) {
+	bool program_at_completion(uint32_t lba, uint32_t word, uint16_t value, int skew) {
 		hps.finish_lba = lba;
+		hps.skew = skew;
 		uint64_t end = cyc + 1000000;
 		while (!(t->sd_ack && hps.lba == lba && hps.word == 256 * PAGE_BLOCKS) && cyc < end) tick();
 		CHECK(cyc < end, "last write waiting for completion");
-		const int busy_pct = ddr.prof.busy_pct;
-		ddr.prof.busy_pct = 0;
 		program(word, value);
-		ddr.prof.busy_pct = busy_pct;
 		CHECK_EQ(hps.finish_lba, ~0u, "program released the write");
+		return save_pending();
+	}
+	// Wait for the save in progress. A change marked after its last check
+	// must still be pending: another save then takes it. True if so.
+	bool save_pending() {
+		uint64_t end = cyc + 1000000;
+		for (int quiet = 0; quiet < 100 && cyc < end; tick()) quiet = t->active || hps.st != Hps::IDLE ? 0 : quiet + 1;
+		const bool pending = t->unsaved;
+		if (pending) request_save();
 		settle(1000000);
+		return pending;
 	}
 	void erase_sector(uint32_t word) {
 		unlock(); w16(0x555, 0x80); unlock(); w16(word, 0x30);
@@ -247,8 +255,8 @@ struct Bench {
 		int bad = 0;
 		uint32_t base = hps.img.size() == CS1_BYTES ? 0x400000 : 0;
 		for (uint32_t i = base; i < hps.img.size(); i++)
-			if (hps.img[i] != ddr.byte((pmm ? PMM_DDR : CS1_DDR + 0x400000) + i - base) && bad++ < 3)
-				sim::fail("file byte 0x%06x is %02x, the chip has %02x", i, hps.img[i], ddr.byte((pmm ? PMM_DDR : CS1_DDR + 0x400000) + i - base));
+			if (hps.img[i] != mem8((pmm ? PMM_AT : CS1_AT + 0x400000) + i - base) && bad++ < 3)
+				sim::fail("file byte 0x%06x is %02x, the chip has %02x", i, hps.img[i], mem8((pmm ? PMM_AT : CS1_AT + 0x400000) + i - base));
 		return bad;
 	}
 	// until nothing is left to save and no transfer is on
@@ -342,7 +350,7 @@ int check_pmm(uint32_t seed, bool nem4) {
 		b.program(first + block * 256 + 1, 0xA000 + block);
 	CHECK(b.hps.written.empty(), "all 128 PMM blocks dirty before write-back");
 	b.request_save();
-	b.program_at_completion(120, first + 2, 0x4321);
+	b.program_at_completion(120, first + 2, 0x4321, 12);
 	CHECK_EQ(b.hps.written.size(), 17, "revisit page zero after bitmap scan");
 	CHECK(!b.hps.written.empty() && b.hps.written.back() == 0, "late PMM block");
 	CHECK_EQ(b.file_mismatches(), 0, "file after the last bitmap check");
@@ -356,7 +364,7 @@ int check_pmm(uint32_t seed, bool nem4) {
 	reloaded.request_save();
 	reloaded.run(IDLE_CLOCKS);
 	CHECK_EQ(reloaded.hps.writes, 0, "read-only PMM never writes back");
-	CHECK_EQ(b.ddr.protocol_errors + reloaded.ddr.protocol_errors, 0, "PMM DDR port protocol errors");
+	CHECK_EQ(b.chip.errors + reloaded.chip.errors, 0, "SDRAM chip model errors");
 	if (nem4) {
 		// The C: halves each end in four 16 KiB sectors. Exercise the
 		// interior group at CS1 + 0x5f0000, where QD has a 64 KiB sector.
@@ -408,29 +416,30 @@ int main(int argc, char **argv) {
 	CHECK(!b.t->loading && !b.t->saving_on, "not mounted");
 	CHECK_EQ(b.hps.reads, 0, "nothing read");
 
-	// mount: the file into DDR3, the memory system held meanwhile
+	// mount: the file into the SDRAM, the memory system held meanwhile
 	printf("mount of the 8 MB file\n");
 	std::vector<uint8_t> img = pattern(seed * 7 + 1);
 	std::vector<uint8_t> firmware(4u << 20);
-	for (uint32_t i=0;i<firmware.size();i++) firmware[i]=b.ddr.byte(CS1_DDR+i);
+	for (uint32_t i=0;i<firmware.size();i++) firmware[i]=b.mem8(CS1_AT + i);
 	uint64_t t0 = b.cyc;
 	b.mount(&img, CS1_BYTES, false);
 	CHECK(b.t->loading, "loading after the mount");
 	CHECK_EQ(b.notes[1], 1, "note 1: mounted");
 	while (b.t->loading && b.cyc < t0 + 60000000) b.tick();
 	CHECK(!b.t->loading, "the load finished");
+	b.run(20);                   // the last word is on its way into the chip
 	printf("  loaded in %llu clocks, %llu requests\n", (unsigned long long)(b.cyc - t0), (unsigned long long)b.hps.reads);
 	CHECK_EQ(b.hps.reads, 1024, "4 KB requests");
 	int bad = 0;
 	for (uint32_t i = 0x400000; i < CS1_BYTES; i++)
-		if (b.ddr.byte(CS1_DDR + i) != img[i] && bad++ < 3) sim::fail("DDR3 byte 0x%06x is %02x, want %02x", i, b.ddr.byte(CS1_DDR + i), img[i]);
+		if (b.mem8(CS1_AT + i) != img[i] && bad++ < 3) sim::fail("SDRAM byte 0x%06x is %02x, want %02x", i, b.mem8(CS1_AT + i), img[i]);
 	CHECK_EQ(bad, 0, "loaded bytes wrong");
 	for (int i = 0; i < 64; i++) {
 		uint32_t w = 0x200000 | (b.rng.u32() & 0x1FFFFF);
 		CHECK_EQ(b.r16(w), img[2 * w] | img[2 * w + 1] << 8, "CS1 word through the bus");
 	}
 	CHECK(b.t->saving_on, "saving on");
-	for (uint32_t i=0;i<firmware.size();i++) CHECK_EQ(b.ddr.byte(CS1_DDR+i),firmware[i],"legacy save must not overwrite firmware");
+	for (uint32_t i=0;i<firmware.size();i++) CHECK_EQ(b.mem8(CS1_AT + i),firmware[i],"legacy save must not overwrite firmware");
 
 	// nothing changed: nothing is written back
 	printf("idle\n");
@@ -452,20 +461,24 @@ int main(int argc, char **argv) {
 	check_written(b, {0x2000, 0x2FF0, 0x3A00, 0x3F80, 0x3F88}, "programs and erase");
 	CHECK_EQ(b.file_mismatches(), 0, "file bytes wrong after the write-back");
 
-	// Write to the first block after the first DDR read, before the final
-	// burst. Clearing the dirty bit on every burst would lose this change.
-	printf("change during DDR reads\n");
-	b.hps.written.clear();
-	b.program(0x310000, 0x0FFF);
-	b.request_save();
-	while (!b.t->bk_taken && b.cyc < b.last_mark + 10000) b.tick();
-	CHECK(b.t->bk_taken && b.t->bk_blk == 0x3100, "first DDR burst of page");
-	b.tick();
-	b.program(0x310000, 0);
-	CHECK(b.hps.written.empty() && !b.t->sd_wr, "changed during DDR readout");
-	b.settle(1000000);
-	CHECK(b.hps.written == std::vector<uint32_t>({0x3100, 0x3100}), "revisit the page after DDR reads");
-	CHECK_EQ(b.file_mismatches(), 0, "file after a change during DDR reads");
+	// Change the page while it is read for the write-back: a word already
+	// read, right after the first read's ack and later. Clearing the dirty
+	// bit again after the first word would lose this change.
+	printf("change during the page's reads\n");
+	for (uint32_t after : {0u, 1u, 2u, 3u, 40u, 700u}) {
+		const uint32_t page = 0x3100 + 8 * (after % 7), word = page << 8;
+		b.hps.written.clear();
+		b.program(word, 0x0FFF);
+		b.request_save();
+		while (!b.t->rd_ack && b.cyc < b.last_mark + 10000) b.tick();
+		CHECK(b.t->rd_ack && b.t->rd_addr << 2 == CS1_AT + 2 * word, "first read of the page");
+		b.run(after);
+		b.program(word, 0);
+		CHECK(b.hps.written.empty() && !b.t->sd_wr, "changed during the page's reads");
+		b.settle(1000000);
+		CHECK(b.hps.written == std::vector<uint32_t>({page, page}), "revisit the page after its reads");
+		CHECK_EQ(b.file_mismatches(), 0, "file after a change during the page's reads");
+	}
 
 	// a block written again while its write-back is on its way
 	printf("change during the write-back\n");
@@ -490,12 +503,16 @@ int main(int argc, char **argv) {
 	// A new mark on the last queue check must keep the drive dirty until
 	// that block reaches the file, even if the guest makes no more writes.
 	printf("change at the end of write-back\n");
-	b.hps.written.clear();
-	b.program(0x3F0100, 0x1234);
-	b.request_save();
-	b.program_at_completion(0x3F00, 0x3F0A00, 0x5678);
-	check_written(b, {0x3F00, 0x3F08}, "change at the end of write-back");
-	CHECK_EQ(b.file_mismatches(), 0, "file after the last queue check");
+	int later = 0;
+	for (int skew = 0; skew < 24; skew++) {
+		b.hps.written.clear();
+		b.program(0x3F0100 + skew, 0x1234);
+		b.request_save();
+		later += b.program_at_completion(0x3F00, 0x3F0A00 + skew, 0x5678, skew);
+		CHECK(b.hps.written == std::vector<uint32_t>({0x3F00, 0x3F08}), "change %d clocks before the end of write-back", skew);
+		CHECK_EQ(b.file_mismatches(), 0, "file after the last queue check");
+	}
+	CHECK(later > 0 && later < 24, "%d of 24 changes came after the last queue check", later);
 
 	// Save C: now
 	printf("save now\n");
@@ -505,7 +522,7 @@ int main(int argc, char **argv) {
 	b.first_wr_req = 0;
 	b.request_save();
 	b.settle(1000000);
-	CHECK(b.first_wr_req && b.first_wr_req < ts + 10000, "save now starts promptly");
+	CHECK(b.first_wr_req && b.first_wr_req < ts + 20000, "save now starts promptly");
 	check_written(b, {0x3800}, "save now");
 	b.request_save();
 	b.run(100);
@@ -523,14 +540,18 @@ int main(int argc, char **argv) {
 	check_written(b, {0x3800}, "save now as write-back ends");
 
 	// A save requested as the first program commits must include it.
-	b.hps.manual_on_program = true;
-	const int busy_pct = b.ddr.prof.busy_pct;
-	b.ddr.prof.busy_pct = 0;
-	b.program(0x380200, 0x4444);
-	b.ddr.prof.busy_pct = busy_pct;
-	CHECK(!b.hps.manual_on_program && b.t->unsaved, "first program starts a save");
-	b.settle(1000000);
-	CHECK_EQ(b.file_mismatches(), 0, "file after a save coincident with the first change");
+	// (One that comes before the change is marked finds nothing to save.)
+	int started = 0;
+	for (int skew = 0; skew < 24; skew++) {
+		b.hps.manual_on_program = true;
+		b.hps.skew = skew;
+		b.hps.written.clear();
+		b.program(0x380200 + skew, 0x4444);
+		CHECK(!b.hps.manual_on_program, "save requested as the program commits");
+		started += !b.save_pending();
+		CHECK_EQ(b.file_mismatches(), 0, "file after a save coincident with the first change");
+	}
+	CHECK(started > 0 && started < 24, "%d of 24 saves requested as a program commits took it", started);
 
 	// The phone can keep writing for as long as the OSD stays closed.
 	printf("stream of changes\n");
@@ -587,7 +608,7 @@ int main(int argc, char **argv) {
 	CHECK_EQ(b.notes[3], 1, "note 3: read-only");
 	while (b.t->loading && b.cyc < b.last_mark + 60000000) b.tick();
 	CHECK_EQ(b.hps.reads, 1024, "the read-only image loads");
-	CHECK_EQ(b.ddr.byte(CS1_DDR + 0x523456), img2[0x523456], "the read-only image is in DDR3");
+	CHECK_EQ(b.mem8(CS1_AT + 0x523456), img2[0x523456], "the read-only image is in the SDRAM");
 	b.program(0x3D0000, 0x0003);
 	b.request_save();
 	b.run(IDLE_CLOCKS);
@@ -602,6 +623,7 @@ int main(int argc, char **argv) {
 	uint64_t load_end = b.cyc + 30000000;
 	while (b.t->loading && b.cyc < load_end) b.tick();
 	CHECK(!b.t->loading, "4 MB C: load finished");
+	b.run(20);
 	CHECK_EQ(b.hps.reads, 1024, "4 MB read requests");
 	CHECK_EQ(b.file_mismatches(), 0, "4 MB mapping");
 	b.program(0x200000, 0x1234); b.program(0x3FFFFF, 0x5678);
@@ -611,10 +633,9 @@ int main(int argc, char **argv) {
 	check_written(b, {0, 8184}, "4 MB first/last page offsets");
 	CHECK_EQ(b.file_mismatches(), 0, "4 MB saved C:");
 	for (uint32_t i=0;i<firmware.size();i++)
-		if (i < 0x2000 || i >= 0x2002) CHECK_EQ(b.ddr.byte(CS1_DDR+i),firmware[i],"firmware preserved across mounts");
+		if (i < 0x2000 || i >= 0x2002) CHECK_EQ(b.mem8(CS1_AT + i),firmware[i],"firmware preserved across mounts");
 
 	CHECK_EQ(b.chip.errors, 0, "SDRAM chip model errors");
-	CHECK_EQ(b.ddr.protocol_errors, 0, "DDRAM port protocol errors");
 	printf("save: %llu clocks, %llu marks\n", (unsigned long long)b.cyc, (unsigned long long)b.marks);
 	return sim::finish("flash_save");
 }

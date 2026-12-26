@@ -5,19 +5,26 @@
 //   upp_bus      the UPP_WD2 map (flash, EMIF registers, SDRAM, on-chip RAM,
 //                the peripheral register bus)
 //   nor_flash    QD CS0 and CS1, or three 8 MiB NEM-4 dies
-//   ddram_flash  their arrays in DDR3 (the images the OSD loads), shared
-//                with the image loader
-//   sdram        the MiSTer module's SDRAM for guest main RAM and private banks
+//   flash_store  the chips' own accesses to their arrays, and the MiSTer
+//                side's: the images the OSD loads, the save files, the date
+//   sdram        the MiSTer module's SDRAM: guest main RAM, private banks and
+//                the flash images (64 MB; the map is below)
 // The peripheral register bus leaves this module for the UPP peripheral
 // models (rtl/upp/upp_periph.sv); the DMA master port comes back from them.
 //
 // Clocks and resets: one clock (clk_sys). sdram_init restarts the SDRAM's
-// power-up (tie it to the power-on reset only: the guest's RAM survives a
-// core reset). reset holds the bus, the flash chips and the DDR3 path; hold
+// power-up (tie it to the power-on reset only: the guest's RAM and the flash
+// images survive a core reset). reset holds the bus and the flash chips; hold
 // it while sdram_ready is low and while an image loads. flash_rst_n is the
 // chips' RP# pin.
+//
+// The module's byte addresses:
+//   0x0000000  main RAM, 16 MB
+//   0x1000000  on-chip RAM and the MDI rings
+//   0x2000000  flash (rtl/mem/flash_store.sv has the parts)
 module ngage_mem #(
 	parameter int CLK_HZ                  = 104_000_000,
+	parameter int HOSTS                   = 4,       // MiSTer-side users of the flash images
 	// the flash chips' busy times (nor_flash's defaults)
 	parameter int FLASH_PROGRAM_CLKS      = CLK_HZ / 100_000,      // 10 us
 	parameter int FLASH_SECTOR_ERASE_CLKS = CLK_HZ / 10 * 7,       // 0.7 s
@@ -78,38 +85,21 @@ module ngage_mem #(
 	output logic         unmapped,
 `endif
 
-	// the image loader's DDRAM side
-	input  logic         ld_we,
-	input  logic         ld_rd,
-	input  logic [28:0]  ld_addr,
-	input  logic [63:0]  ld_din,
-	input  logic [7:0]   ld_be,
-	output logic         ld_busy,
-	output logic         ld_valid,
-	output logic [63:0]  ld_data,
+	// The MiSTer side's accesses to the flash images (rtl/mem/flash_store.sv)
+	input  logic [HOSTS-1:0]       host_req,
+	input  logic [HOSTS-1:0]       host_we,
+	input  logic [HOSTS-1:0][25:2] host_addr,
+	input  logic [HOSTS-1:0][31:0] host_wdata,
+	input  logic [HOSTS-1:0][3:0]  host_be,
+	output logic [HOSTS-1:0]       host_ack,
+	output logic [31:0]            host_rdata,
 
-	// Dirty blocks and shared C:/PMM block reads.
+	// 512-byte blocks the guest has written
 	output logic         save_mark,
 	output logic [13:0]  save_mark_blk,
 	output logic         pmm_mark,
 	output logic [6:0]   pmm_mark_blk,
 	output logic         c_blank,       // CS1's C: area starts erased (HLE 0x0C1F0104)
-	input  logic         save_rd,
-	input  logic         save_pmm,
-	input  logic [13:0]  save_blk,
-	output logic         save_taken,
-	output logic         save_valid,
-	output logic [63:0]  save_data,
-
-	input  logic         ddram_busy,
-	output logic [7:0]   ddram_burstcnt,
-	output logic [28:0]  ddram_addr,
-	input  logic [63:0]  ddram_dout,
-	input  logic         ddram_dout_ready,
-	output logic         ddram_rd,
-	output logic [63:0]  ddram_din,
-	output logic [7:0]   ddram_be,
-	output logic         ddram_we,
 
 	output logic         sdram_cke,
 	output logic         sdram_cs_n,
@@ -125,47 +115,30 @@ module ngage_mem #(
 	input  logic [15:0]  sdram_dq_i
 );
 
-	// flash chips: bus side from upp_bus, array side to DDR3
-	logic        fl0_req, fl0_we, fl0_ack, fl1_req, fl1_we, fl1_ack;
+	// flash chips: bus side from upp_bus, array side to flash_store
+	logic        fl0_req, fl0_we, fl0_ack, fl0_array, fl1_req, fl1_we, fl1_ack, fl1_array;
+	logic        fl2_req, fl2_we, fl2_ack, fl2_array;
 	logic [22:0] fl0_addr;
-	logic [21:0] fl1_addr;
-	logic [15:0] fl0_wdata, fl0_rdata, fl1_wdata, fl1_rdata;
-	logic        fl0_array, fl0_lreq, fl0_ltaken, fl0_lrvalid, fl0_lrbeat;
-	logic [22:2] fl0_laddr;
-	logic [63:0] fl0_lrdata;
-	logic        fl1_array, fl1_lreq, fl1_ltaken, fl1_lrvalid, fl1_lrbeat;
-	logic [21:2] fl1_laddr;
-	logic [63:0] fl1_lrdata;
-	logic        fl2_req, fl2_we, fl2_ack;
-	logic [21:0] fl2_addr;
-	logic [15:0] fl2_wdata, fl2_rdata;
-	logic        fl2_array, fl2_lreq, fl2_ltaken, fl2_lrvalid, fl2_lrbeat;
-	logic [21:2] fl2_laddr;
-	logic [63:0] fl2_lrdata;
-	logic        m0_req, m0_we, m0_ack, m1_req, m1_we, m1_ack;
-	logic [22:0] m0_addr;
-	logic [21:0] m1_addr;
-	logic [15:0] m0_wdata, m0_rdata, m1_wdata, m1_rdata;
-	logic        m0_lreq, m0_ltaken, m0_lrvalid, m0_lrbeat;
-	logic [22:2] m0_laddr;
-	logic [63:0] m0_lrdata;
-	logic        m1_lreq, m1_ltaken, m1_lrvalid, m1_lrbeat;
-	logic [21:2] m1_laddr;
-	logic [63:0] m1_lrdata;
-	logic        m2_req, m2_we, m2_ack;
-	logic [21:0] m2_addr;
-	logic [15:0] m2_wdata, m2_rdata;
-	logic        m2_lreq, m2_ltaken, m2_lrvalid, m2_lrbeat;
-	logic [21:2] m2_laddr;
-	logic [63:0] m2_lrdata;
+	logic [21:0] fl1_addr, fl2_addr;
+	logic [15:0] fl0_wdata, fl0_rdata, fl1_wdata, fl1_rdata, fl2_wdata, fl2_rdata;
+	logic [2:0]       m_req, m_we, m_ack;
+	logic [22:0]      m0_addr;
+	logic [21:0]      m1_addr, m2_addr;
+	logic [2:0][15:0] m_wdata;
+	logic [15:0]      m_rdata;
 
 	// SDRAM controller port
 	logic         sdr_req, sdr_we, sdr_line, sdr_pair, sdr_busy, sdr_rvalid, sdr_rsecond, sdr_rdrop;
-	logic [24:2]  sdr_addr;
+	logic [25:2]  sdr_addr;
 	logic [127:0] sdr_wdata;
 	logic [15:0]  sdr_wbe;
 	logic [1:0]   sdr_rword;
 	logic [31:0]  sdr_rdata;
+	// ... and its second port, flash_store's
+	logic         st_req, st_we, st_ack;
+	logic [25:2]  st_addr;
+	logic [31:0]  st_wdata;
+	logic [3:0]   st_be;
 
 	// the masters onto the bus
 	logic        b_cyc, b_stb, b_we, b_ack, b_err, b_idle;
@@ -266,6 +239,7 @@ module ngage_mem #(
 		.flash_ce(flash_ce),
 		.clk(clk),
 		.nem4(nem4),
+		.pmm_overlay(pmm_overlay),
 		.reset(reset),
 		.wb_cyc(bus_cycle), .wb_stb(b_stb), .wb_we(b_we), .wb_adr(b_adr), .wb_dat_i(b_dat_w),
 		.wb_sel(b_sel), .wb_cti(b_cti), .wb_bte(b_bte), .wb_ack(b_ack), .wb_err(b_err), .wb_dat_o(b_dat_r),
@@ -273,14 +247,11 @@ module ngage_mem #(
         .decode_cpu_adr(wb_adr), .decode_dma_adr(dev_adr_q),
         .decode_dma_owner(dbg_dma_owner),
 		.fl0_req(fl0_req), .fl0_we(fl0_we), .fl0_addr(fl0_addr), .fl0_wdata(fl0_wdata), .fl0_rdata(fl0_rdata), .fl0_ack(fl0_ack),
-		.fl0_array(fl0_array), .fl0_lreq(fl0_lreq), .fl0_laddr(fl0_laddr), .fl0_ltaken(fl0_ltaken),
-		.fl0_lrvalid(fl0_lrvalid), .fl0_lrbeat(fl0_lrbeat), .fl0_lrdata(fl0_lrdata),
+		.fl0_array(fl0_array),
 		.fl1_req(fl1_req), .fl1_we(fl1_we), .fl1_addr(fl1_addr), .fl1_wdata(fl1_wdata), .fl1_rdata(fl1_rdata), .fl1_ack(fl1_ack),
-		.fl1_array(fl1_array), .fl1_lreq(fl1_lreq), .fl1_laddr(fl1_laddr), .fl1_ltaken(fl1_ltaken),
-		.fl1_lrvalid(fl1_lrvalid), .fl1_lrbeat(fl1_lrbeat), .fl1_lrdata(fl1_lrdata),
+		.fl1_array(fl1_array),
 		.fl2_req(fl2_req), .fl2_we(fl2_we), .fl2_addr(fl2_addr), .fl2_wdata(fl2_wdata), .fl2_rdata(fl2_rdata), .fl2_ack(fl2_ack),
-		.fl2_array(fl2_array), .fl2_lreq(fl2_lreq), .fl2_laddr(fl2_laddr), .fl2_ltaken(fl2_ltaken),
-		.fl2_lrvalid(fl2_lrvalid), .fl2_lrbeat(fl2_lrbeat), .fl2_lrdata(fl2_lrdata),
+		.fl2_array(fl2_array),
 		.sdr_req(sdr_req), .sdr_we(sdr_we), .sdr_line(sdr_line), .sdr_pair(sdr_pair), .sdr_addr(sdr_addr), .sdr_wdata(sdr_wdata),
 		.sdr_wbe(sdr_wbe), .sdr_busy(sdr_busy), .sdr_ready(sdram_ready), .sdr_rvalid(sdr_rvalid), .sdr_rword(sdr_rword), .sdr_rsecond(sdr_rsecond), .sdr_rdrop(sdr_rdrop),
 		.sdr_rdata(sdr_rdata),
@@ -307,24 +278,12 @@ module ngage_mem #(
 		.bus_rdata(fl0_rdata),
 		.bus_ack(fl0_ack),
 		.bus_array(fl0_array),
-		.bus_lreq(fl0_lreq),
-		.bus_laddr({nem4 || fl0_laddr[22], fl0_laddr[21:2]}),
-		.bus_ltaken(fl0_ltaken),
-		.bus_lrvalid(fl0_lrvalid),
-		.bus_lrbeat(fl0_lrbeat),
-		.bus_lrdata(fl0_lrdata),
-		.mem_req(m0_req),
-		.mem_we(m0_we),
+		.mem_req(m_req[0]),
+		.mem_we(m_we[0]),
 		.mem_addr(m0_addr),
-		.mem_wdata(m0_wdata),
-		.mem_rdata(m0_rdata),
-		.mem_ack(m0_ack),
-		.mem_lreq(m0_lreq),
-		.mem_laddr(m0_laddr),
-		.mem_ltaken(m0_ltaken),
-		.mem_lrvalid(m0_lrvalid),
-		.mem_lrbeat(m0_lrbeat),
-		.mem_lrdata(m0_lrdata),
+		.mem_wdata(m_wdata[0]),
+		.mem_rdata(m_rdata),
+		.mem_ack(m_ack[0]),
 		.busy()
 	);
 
@@ -344,24 +303,12 @@ module ngage_mem #(
 		.bus_rdata(fl1_rdata),
 		.bus_ack(fl1_ack),
 		.bus_array(fl1_array),
-		.bus_lreq(fl1_lreq),
-		.bus_laddr(fl1_laddr),
-		.bus_ltaken(fl1_ltaken),
-		.bus_lrvalid(fl1_lrvalid),
-		.bus_lrbeat(fl1_lrbeat),
-		.bus_lrdata(fl1_lrdata),
-		.mem_req(m1_req),
-		.mem_we(m1_we),
+		.mem_req(m_req[1]),
+		.mem_we(m_we[1]),
 		.mem_addr(m1_addr),
-		.mem_wdata(m1_wdata),
-		.mem_rdata(m1_rdata),
-		.mem_ack(m1_ack),
-		.mem_lreq(m1_lreq),
-		.mem_laddr(m1_laddr),
-		.mem_ltaken(m1_ltaken),
-		.mem_lrvalid(m1_lrvalid),
-		.mem_lrbeat(m1_lrbeat),
-		.mem_lrdata(m1_lrdata),
+		.mem_wdata(m_wdata[1]),
+		.mem_rdata(m_rdata),
+		.mem_ack(m_ack[1]),
 		.busy()
 	);
 	nor_flash #(.AW(22), .DEVICE_ID(16'h22FA), .CLK_HZ(CLK_HZ),
@@ -380,48 +327,28 @@ module ngage_mem #(
 		.bus_rdata(fl2_rdata),
 		.bus_ack(fl2_ack),
 		.bus_array(fl2_array),
-		.bus_lreq(fl2_lreq),
-		.bus_laddr(fl2_laddr),
-		.bus_ltaken(fl2_ltaken),
-		.bus_lrvalid(fl2_lrvalid),
-		.bus_lrbeat(fl2_lrbeat),
-		.bus_lrdata(fl2_lrdata),
-		.mem_req(m2_req),
-		.mem_we(m2_we),
+		.mem_req(m_req[2]),
+		.mem_we(m_we[2]),
 		.mem_addr(m2_addr),
-		.mem_wdata(m2_wdata),
-		.mem_rdata(m2_rdata),
-		.mem_ack(m2_ack),
-		.mem_lreq(m2_lreq),
-		.mem_laddr(m2_laddr),
-		.mem_ltaken(m2_ltaken),
-		.mem_lrvalid(m2_lrvalid),
-		.mem_lrbeat(m2_lrbeat),
-		.mem_lrdata(m2_lrdata),
+		.mem_wdata(m_wdata[2]),
+		.mem_rdata(m_rdata),
+		.mem_ack(m_ack[2]),
 		.busy()
 	);
 
-	ddram_flash ddram_flash (
+	flash_store #(.HOSTS(HOSTS)) flash_store (
 		.clk(clk),
+		.reset(reset),
 		.nem4(nem4),
 		.pmm_overlay(pmm_overlay),
-		.reset(reset),
-		.cs0_req(m0_req), .cs0_we(m0_we), .cs0_addr(m0_addr), .cs0_wdata(m0_wdata), .cs0_rdata(m0_rdata), .cs0_ack(m0_ack),
-		.cs0_lreq(m0_lreq), .cs0_laddr(m0_laddr), .cs0_ltaken(m0_ltaken),
-		.cs0_lrvalid(m0_lrvalid), .cs0_lrbeat(m0_lrbeat), .cs0_lrdata(m0_lrdata),
-		.cs1_req(m1_req), .cs1_we(m1_we), .cs1_addr(m1_addr), .cs1_wdata(m1_wdata), .cs1_rdata(m1_rdata), .cs1_ack(m1_ack),
-		.cs1_lreq(m1_lreq), .cs1_laddr(m1_laddr), .cs1_ltaken(m1_ltaken),
-		.cs1_lrvalid(m1_lrvalid), .cs1_lrbeat(m1_lrbeat), .cs1_lrdata(m1_lrdata),
-		.cs2_req(m2_req), .cs2_we(m2_we), .cs2_addr(m2_addr), .cs2_wdata(m2_wdata), .cs2_rdata(m2_rdata), .cs2_ack(m2_ack),
-		.cs2_lreq(m2_lreq), .cs2_laddr(m2_laddr), .cs2_ltaken(m2_ltaken),
-		.cs2_lrvalid(m2_lrvalid), .cs2_lrbeat(m2_lrbeat), .cs2_lrdata(m2_lrdata),
-		.ld_we(ld_we), .ld_rd(ld_rd), .ld_valid(ld_valid), .ld_data(ld_data), .ld_addr(ld_addr), .ld_din(ld_din), .ld_be(ld_be), .ld_busy(ld_busy),
+		.chip_req(m_req), .chip_we(m_we), .cs0_addr(m0_addr), .cs1_addr(m1_addr), .cs2_addr(m2_addr),
+		.chip_wdata(m_wdata), .chip_rdata(m_rdata), .chip_ack(m_ack),
+		.host_req(host_req), .host_we(host_we), .host_addr(host_addr), .host_wdata(host_wdata), .host_be(host_be),
+		.host_rdata(host_rdata), .host_ack(host_ack),
 		.mark(save_mark), .mark_blk(save_mark_blk), .pmm_mark(pmm_mark), .pmm_mark_blk(pmm_mark_blk),
-		.c_blank(c_blank), .bk_req(save_rd), .bk_pmm(save_pmm), .bk_blk(save_blk),
-		.bk_taken(save_taken), .bk_valid(save_valid), .bk_data(save_data),
-		.ddram_busy(ddram_busy), .ddram_burstcnt(ddram_burstcnt), .ddram_addr(ddram_addr), .ddram_dout(ddram_dout),
-		.ddram_dout_ready(ddram_dout_ready), .ddram_rd(ddram_rd), .ddram_din(ddram_din), .ddram_be(ddram_be),
-		.ddram_we(ddram_we)
+		.c_blank(c_blank),
+		.sdr_req(st_req), .sdr_we(st_we), .sdr_addr(st_addr), .sdr_wdata(st_wdata), .sdr_be(st_be),
+		.sdr_ack(st_ack), .sdr_rdata(sdr_rdata)
 	);
 
 	sdram #(.CLK_HZ(CLK_HZ)) sdram (
@@ -441,6 +368,12 @@ module ngage_mem #(
 		.rsecond(sdr_rsecond),
 		.rdrop(sdr_rdrop),
 		.rdata(sdr_rdata),
+		.b_req(st_req),
+		.b_we(st_we),
+		.b_addr(st_addr),
+		.b_wdata(st_wdata),
+		.b_be(st_be),
+		.b_ack(st_ack),
 		.sdram_cke(sdram_cke),
 		.sdram_cs_n(sdram_cs_n),
 		.sdram_ras_n(sdram_ras_n),

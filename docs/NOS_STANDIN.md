@@ -55,7 +55,7 @@ It accepts the date only when both values match and are nonzero
 When setting the clock, the phone first writes dates a minute apart.
 It waits for UEM interrupts 15 and 12 before making them equal.
 The core lacks those interrupts. At boot, [pmm_date](../rtl/mister/pmm_date.sv)
-sets both existing records in DDR3 to midnight on MiSTer's current
+sets both existing records in SDRAM to midnight on MiSTer's current
 date. [rtc_wall](../rtl/mister/rtc_wall.sv) supplies the time of day.
 A blank PMM has neither record, so the phone still asks for the time
 and date on first boot.

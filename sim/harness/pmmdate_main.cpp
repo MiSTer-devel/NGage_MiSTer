@@ -9,22 +9,21 @@
 //    day the HPS clock can give, and random dates;
 //  * images: an erased PMM and one with only the first-start record (nothing
 //    is written), one as the firmware leaves it (replaced records, the alarm
-//    record, records at every byte offset of a beat, a second sector in use),
+//    record, records at every byte offset of a word, a second sector in use),
 //    a record whose data would run off its sector, chains that go backward,
 //    stand still or leave the sector, and random bytes behind a sector mark;
-//  * the loader port holds commands back at random and answers reads late;
-//    every write must be one byte of a date record, and after the walk the
+//  * the memory port answers after a random wait; a request is held
+//    unchanged until then, and every write must be one byte of a date record; after the walk the
 //    image must be the model's.
 #include "Vpmm_date.h"
 #include "verilated.h"
 #include "common.h"
 
 #include <cstring>
-#include <deque>
 
 namespace {
 
-constexpr uint32_t PMM_BASE = 0x06640000;
+constexpr uint32_t PMM_BASE = 0x3FF0000;     // in the SDRAM module
 constexpr size_t SECTOR = 0x2000, SIZE = 8 * SECTOR;
 constexpr uint64_t DAY_US = 86400000000ull;
 
@@ -94,14 +93,15 @@ struct Bench {
 	Vpmm_date *t = new Vpmm_date;
 	sim::Rng rng;
 	std::vector<uint8_t> mem;
-	std::deque<std::pair<int, uint64_t>> answers;   // clocks to go, beat
 	uint64_t clocks = 0;
 	int writes = 0, reads = 0;
 	std::vector<size_t> written;
 	int busy_pct = 30;
+	bool held = false;
+	uint32_t h_addr = 0, h_data = 0, h_be = 0;
 
 	explicit Bench(uint32_t seed) : rng(seed) {
-		t->clk = 0; t->reset = 1; t->start = 0; t->nem4 = 0; t->date = 0; t->ld_busy = 1; t->ld_valid = 0; t->ld_data = 0;
+		t->clk = 0; t->reset = 1; t->start = 0; t->nem4 = 0; t->date = 0; t->mem_ack = 0; t->mem_rdata = 0;
 		for (int i = 0; i < 4; i++) tick();
 		t->reset = 0;
 		tick();
@@ -109,33 +109,32 @@ struct Bench {
 	~Bench() { t->final(); delete t; }
 
 	void tick() {
-		// the port's answer to this clock's command, decided before the edge
-		bool busy = rng.chance(busy_pct);
-		t->ld_busy = busy;
-		t->ld_valid = 0;
-		if (!answers.empty() && --answers.front().first <= 0) {
-			t->ld_valid = 1;
-			t->ld_data = answers.front().second;
-			answers.pop_front();
-		}
+		// the port's answer in this clock, decided before the edge
+		t->mem_ack = 0;
+		t->mem_rdata = rng.u32();
 		t->eval();
-		CHECK(!(t->ld_rd && t->ld_we), "a read and a write in one clock");
-		if (!busy && (t->ld_rd || t->ld_we)) {
-			uint32_t beat = t->ld_addr - PMM_BASE;
-			CHECK(t->ld_addr >= PMM_BASE && beat < SIZE / 8, "a command outside the PMM window: 0x%x", (unsigned)t->ld_addr);
-			if (beat < SIZE / 8) {
-				if (t->ld_rd) {
-					uint64_t v;
-					memcpy(&v, &mem[beat * 8], 8);
-					answers.push_back({rng.range(1, 6), v});
+		if (held) CHECK(t->mem_req && t->mem_addr == h_addr && (!t->mem_we || (t->mem_wdata == h_data && t->mem_be == h_be)), "a waiting request changed");
+		held = t->mem_req;
+		h_addr = t->mem_addr; h_data = t->mem_wdata; h_be = t->mem_be;
+		if (t->mem_req && !rng.chance(busy_pct)) {
+			held = false;
+			t->mem_ack = 1;
+			uint32_t at = t->mem_addr * 4 - PMM_BASE;
+			CHECK(t->mem_addr * 4 >= PMM_BASE && at < SIZE, "a request outside the PMM window: 0x%x", (unsigned)t->mem_addr * 4);
+			if (at < SIZE) {
+				if (!t->mem_we) {
+					uint32_t v;
+					memcpy(&v, &mem[at], 4);
+					t->mem_rdata = v;
 					reads++;
 				} else {
-					CHECK(__builtin_popcount(t->ld_be) == 1, "a write of %d bytes", __builtin_popcount(t->ld_be));
-					for (int i = 0; i < 8; i++)
-						if (t->ld_be >> i & 1) { mem[beat * 8 + i] = (uint8_t)(t->ld_din >> (8 * i)); written.push_back(beat * 8 + i); }
+					CHECK(__builtin_popcount(t->mem_be) == 1, "a write of %d bytes", __builtin_popcount(t->mem_be));
+					for (int i = 0; i < 4; i++)
+						if (t->mem_be >> i & 1) { mem[at + i] = (uint8_t)(t->mem_wdata >> (8 * i)); written.push_back(at + i); }
 					writes++;
 				}
 			}
+			t->eval();
 		}
 		t->clk = 1; t->eval();
 		t->clk = 0; t->eval();
@@ -155,7 +154,7 @@ struct Bench {
 		while (t->busy && clocks < t0 + 12000000) tick();
 		CHECK(!t->busy, "%s: the walk does not end", what);
 		for (int i = 0; i < 8; i++) tick();
-		CHECK(answers.empty() && !t->ld_rd && !t->ld_we, "%s: a command after the walk", what);
+		CHECK(!t->mem_req, "%s: a command after the walk", what);
 
 		std::vector<uint8_t> want = img;
 		int n = model(want, ttime(y, m, d), nem4 ? 2 * SECTOR : SECTOR);
@@ -184,7 +183,7 @@ int main(int argc, char **argv) {
 	// an erased PMM, and a phone before its first start
 	Pmm erased;
 	CHECK_EQ(b.walk(erased.b, 2026, 11, 26, "an erased PMM"), 0, "an erased PMM");
-	CHECK_EQ(b.reads, 16, "an erased PMM: two beats a sector");
+	CHECK_EQ(b.reads, 24, "an erased PMM: three words a sector");
 	Pmm first;
 	first.catalogue(0); first.catalogue(6, 0x00020000);
 	for (int s : {1, 2, 3, 4, 5, 7}) first.spare(s);
@@ -194,7 +193,7 @@ int main(int argc, char **argv) {
 	// A link can cross the 8 KiB midpoint on NEM-4. The same bytes on the
 	// QD describe a different chain, with a real catalogue at the midpoint.
 	CHECK_EQ(b.walk(erased.b, 2026, 12, 13, "NEM-4 erased", true), 0, "NEM-4 erased");
-	CHECK_EQ(b.reads, 8, "NEM-4 has four sectors");
+	CHECK_EQ(b.reads, 12, "NEM-4 has four sectors");
 	{
 		Pmm p;
 		p.catalogue(1);
