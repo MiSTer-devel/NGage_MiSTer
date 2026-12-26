@@ -90,7 +90,7 @@ module arm925t_execute #(
     input logic [2:0] i_ras_pointer,
     input logic [3:0] i_ras_count,
     input logic [1:0][1:0][31:0] i_mw_value,
-    input logic [31:0] i_w_result, i_w_word,
+    input logic [31:0] i_w_word,
     input logic [1:0][1:0][5:0] i_mw_tag,
     input logic [1:0][1:0] i_mw_valid,
     input logic i_ready,
@@ -155,7 +155,7 @@ module arm925t_execute #(
         logic self_dep;
         logic byte_move;
         logic signed [7:0] wb_offset;
-        logic [3:0][6:0] take;             // FREE_SELECT: one-hot late selects (take_of)
+        logic [3:0][1:0] take;             // FREE_SELECT: the late selects (take_of)
     } a_t;
     (* dont_retime *) a_t a;
     (* dont_retime *) logic a_valid,prepared,holding;
@@ -171,7 +171,6 @@ module arm925t_execute #(
     (* dont_retime *) logic [3:0][31:0] held;
     (* dont_retime *) logic [7:0] held_amount;
     (* dont_retime *) logic [4:0] held_rot;      // SHIFT_PRE: held_amount's rotate amount
-    (* dont_retime *) logic [31:0] block_base;
     // DSP_PRODUCT: the partial products have no reset (they are read only
     // after product_phase writes them), so Quartus keeps them in the DSP
     // blocks' output registers, which take only an asynchronous clear.
@@ -319,28 +318,27 @@ module arm925t_execute #(
     // synthesis translate_on
     // Late data bypass: tag comparisons were captured at S/A, and are
     // refreshed each held edge. Only registered M/W words enter A.
-    // Keep the W hit word separate from the ALU result right into
-    // the one-hot mux. When the producer pair advances, today's M
-    // identifies tomorrow's W owner. A hold keeps today's W owner.
-    function automatic logic [6:0] take_of(input logic [1:0][1:0] late,
-                                           input logic block,load);
-        take_of=0;
-        if(block)take_of[5]=1;
-        else if(late[0][1])take_of[3]=1;   // M lane 1, the newest
-        else if(late[0][0])take_of[2]=1;   // M lane 0
-        else if(late[1][1])take_of[1]=1;   // W lane 1
-        else if(late[1][0]&&load)take_of[6]=1;
-        else if(late[1][0])take_of[0]=1;   // W lane 0
-        else take_of[4]=1;                 // the record's own operand
+    // S takes a result in M or W with its operands, and a held A saves
+    // the operand it selected. So an ALU result or a base update that has
+    // reached W is in A's own register already. What is left are the two
+    // results in M and a load's word in W: four sources, one LUT a bit.
+    // When the producer pair advances, today's M identifies tomorrow's
+    // W owner. A hold keeps today's W owner.
+    localparam logic [1:0] OWN=0, M_FIRST=1, M_SECOND=2, W_WORD=3;
+    function automatic logic [1:0] take_of(input logic [1:0][1:0] late,
+                                           input logic load);
+        if(late[0][1])take_of=M_SECOND;    // the newest
+        else if(late[0][0])take_of=M_FIRST;
+        else if(late[1][0]&&!late[1][1]&&load)take_of=W_WORD;
+        else take_of=OWN;
     endfunction
     logic [3:0][31:0] late_own,late_value;
     always_comb begin
         late_own={a.store_data,a.special,a.right,a.left};
         for(int src=0;src<4;src++)
-            late_value[src]=({32{a.take[src][4]}}&late_own[src])|({32{a.take[src][0]}}&i_w_result)|
-                ({32{a.take[src][6]}}&i_w_word)|
-                ({32{a.take[src][1]}}&i_mw_value[1][1])|({32{a.take[src][2]}}&i_mw_value[0][0])|
-                ({32{a.take[src][3]}}&i_mw_value[0][1])|({32{a.take[src][5]}}&block_base);
+            late_value[src]=a.take[src][1]?
+                (a.take[src][0]?i_w_word:i_mw_value[0][1]):
+                (a.take[src][0]?i_mw_value[0][0]:late_own[src]);
     end
     always_comb begin
         left_a=late_value[0];right_a=late_value[1];special_a=late_value[2];store_a=late_value[3];
@@ -348,9 +346,9 @@ module arm925t_execute #(
     end
     // S rotates shifted offsets. An unshifted register offset can
     // take a bypass in A like an arithmetic operand. The address
-    // adder takes the same forwarded Rn as write-back, including the
-    // saved block base and any correction after a miss. A post-indexed
-    // transfer or swap adds zero for the access itself.
+    // adder takes the same forwarded Rn as write-back, including any
+    // correction after a miss. A post-indexed transfer or swap adds
+    // zero for the access itself.
     (* dont_retime *) logic indexed,subtract;
     wire [31:0] delta = {32{indexed}} & (right_a ^ {32{subtract}});
     wire [31:0] cache_address = left_a + delta + {31'b0,subtract};
@@ -577,8 +575,8 @@ module arm925t_execute #(
     endfunction
     (* keep *) logic [1:0][3:0][2:0] hold_track;
     (* keep *) logic [2:0][3:0][2:0] enter_track;
-    (* keep *) logic [1:0][3:0][6:0] hold_pick;
-    (* keep *) logic [2:0][3:0][6:0] enter_pick;
+    (* keep *) logic [1:0][3:0][1:0] hold_pick;
+    (* keep *) logic [2:0][3:0][1:0] enter_pick;
     wire [1:0] transition=!i_next_advance ? STAY[1:0] : i_advance_live ? MOVE[1:0] : BUBBLE[1:0];
     always_comb for(int src=0;src<4;src++)begin
         logic use_s;
@@ -590,22 +588,24 @@ module arm925t_execute #(
         enter_match[BUBBLE][src]={enter_match[STAY][src][0],2'b0};
         for(int k=0;k<2;k++)begin
             hold_track[k][src]=wait_mask(hold_match[k][src]);
-            hold_pick[k][src]=take_of(hold_match[k][src],src==0&&a.kind==BLOCK&&!a.first,
+            hold_pick[k][src]=take_of(hold_match[k][src],
                 k==STAY?i_load_owner[1]:i_load_owner[0]);
         end
         for(int k=0;k<3;k++)begin
             enter_track[k][src]=wait_mask(enter_match[k][src]);
-            enter_pick[k][src]=take_of(enter_match[k][src],src==0&&i_kind==BLOCK&&!i_first,
+            enter_pick[k][src]=take_of(enter_match[k][src],
                 k==STAY?i_load_owner[1]:i_load_owner[0]);
         end
     end
     // synthesis translate_off
     always @(posedge i_clk) if(!DIRECT_PORTS&&!i_reset&&!i_flush&&!o_redirect) begin
         if(a_valid)for(int src=0;src<4;src++)begin
-            assert ($onehot(a.take[src])) else $fatal(1,"A lost its bypass owner");
-            if(a.take[src][6]||a.take[src][0])
-                assert(a.take[src][6]==i_load_owner[1]&&late_value[src]==i_mw_value[1][0])
-                    else $fatal(1,"Held W word and ALU result disagree");
+            // The newest matching producer, whether or not A has saved it.
+            assert (late_value[src]==(a.match[src][0][1]?i_mw_value[0][1]:
+                    a.match[src][0][0]?i_mw_value[0][0]:
+                    a.match[src][1][1]?i_mw_value[1][1]:
+                    a.match[src][1][0]?i_mw_value[1][0]:late_own[src]))
+                else $fatal(1,"A lost a result that left M");
         end
         for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)begin
             if(a_valid)assert(a.match[src][prod][lane]==(a.late_used[src]&&
@@ -657,7 +657,7 @@ module arm925t_execute #(
             a_valid<=0;holding<=0;prepared<=0;s_pending<=0;
             o_redirect<=0;o_btb_pc<=0;o_btb_thumb<=0;
             o_btb_update<=0;o_btb_taken<=0;o_btb_hit<=0;o_btb_target<=0;o_btb_state<=0;o_btb_kind<=0;
-            flags<=i_cpsr[31:28];interrupt_mask<=i_cpsr[7:6];o_serial_continue<=0;a<=a_t'(0);held<=0;held_amount<=0;held_rot<=0;block_base<=0;
+            flags<=i_cpsr[31:28];interrupt_mask<=i_cpsr[7:6];o_serial_continue<=0;a<=a_t'(0);held<=0;held_amount<=0;held_rot<=0;
             product_saved<=0;
             o_redirect_thumb<=0;o_redirect_target<=0;
             o_redirect_link<=0;o_redirect_pointer<=0;o_redirect_count<=0;o_redirect_action<=0;
@@ -713,7 +713,6 @@ module arm925t_execute #(
             if(finish)begin
                 a_valid<=0;flags<=next_flags;
                 o_serial_continue<=a.kind==MSR&&!a.ins[22]&&a.ins[16]&&msr_same_mode&&!a.fault;
-                if(a.kind==BLOCK&&a.first)block_base<=left_a;
                 o_btb_update<=(a.kind==BR||a.kind==BX||(a.kind==SUFFIX&&a.direct))&&!a.fault&&!(accept&&can_skip);
                 o_redirect<=wrong_prediction&&!(accept&&annul);
                 o_redirect_target<={actual_target[31:1],1'b0};o_redirect_thumb<=actual_thumb;
@@ -733,7 +732,10 @@ module arm925t_execute #(
                 a.direct<=i_direct;a.predicted<=i_predicted;a.match_taken<=i_match_taken;
                 a.match_fallthrough<=i_match_fallthrough;a.pred_hit<=i_pred_hit;a.pred_state<=i_pred_state;a.ras_pointer<=i_ras_pointer;a.ras_count<=i_ras_count;
                 a.byte_move<=i_kind==DP&&!i_early[1]&&!i_instruction[25]&&i_instruction[11:10]!=0;
-                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
+                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.dest<=i_dest;a.writes<=planned_writes;a.right<=shifted;
+                // A block keeps its first base here through every later
+                // transfer, also while no transfer is in A.
+                if(i_valid&&(i_kind!=BLOCK||i_first))a.left<=operand[0];
                 a.store_data<=operand[3];a.special<=operand[2];a.cpsr_read<=tag_psr[2];
                 a.op<=i_instruction[24:21];a.set_flags<=i_instruction[20]||(i_kind==DP&&i_instruction[24:23]==2'b10);
                 a.shift_carry<=shift_carry;a.carry_preserve<=carry_preserve;a.rrx<=rrx;a.wb_offset<=i_writeback_offset;
@@ -755,7 +757,7 @@ module arm925t_execute #(
                     if(i_instruction[27:26]==0&&i_instruction[22])begin a.right<={24'd0,i_instruction[11:8],i_instruction[3:0]};a.rrx<=0;end
                 end
                 if(i_kind==BLOCK)begin
-                    a.op<=4;a.left<=operand[0];a.right<={{24{i_offset[7]}},i_offset};a.rrx<=0;
+                    a.op<=4;a.right<={{24{i_offset[7]}},i_offset};a.rrx<=0;
                 end
                 if(i_kind==BX||i_kind==SWP)begin a.right<=operand[1];a.rrx<=0;end
                 if(i_kind==SUFFIX)begin a.op<=4;a.right<={20'd0,i_instruction[10:0],1'b0};a.rrx<=0;end
@@ -763,7 +765,7 @@ module arm925t_execute #(
                 // (BX/SWP Rm and the first block base) on this same edge.
                 for(int src=0;src<4;src++)begin
                     for(int port=0;port<2;port++)
-                        if(i_used[src]&&!i_early[src]&&repair_s[src]&&s_return_match[src][port])begin
+                        if(i_valid&&i_used[src]&&!i_early[src]&&repair_s[src]&&s_return_match[src][port])begin
                             case(src)
                                 0:a.left<=i_return_data[port];1:a.right<=i_return_data[port];
                                 2:a.special<=i_return_data[port];3:a.store_data<=i_return_data[port];
