@@ -29,17 +29,6 @@ if {[get_collection_size $ll_gate] == 1} {
 }
 derive_clock_uncertainty
 
-# The fitter stops improving a path once it meets its requirement, and in
-# this design the last few paths end just short of it. Ask the fitter, and
-# only the fitter, for 0.25 ns more on clk_sys. The timing analysis that
-# decides whether a build passes keeps the real 104 MHz requirement
-# (tools/report_timing.tcl checks the uncertainty it used).
-if {[info exists ::quartus(nameofexecutable)] && $::quartus(nameofexecutable) eq "quartus_fit"} {
-    set fit_clk [get_clocks {*|pll|pll_inst|altera_pll_i|*[0].*|divclk}]
-    set_clock_uncertainty -add -setup -from $fit_clk -to $fit_clk 0.25
-    post_message -type info "clk_sys: 0.25 ns of extra setup margin for the fitter"
-}
-
 # core specific constraints
 
 # The UPP peripheral bus (rtl/upp/upp_bus.sv header): p_addr, p_be, p_wdata

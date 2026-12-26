@@ -565,7 +565,7 @@ module arm925t_cache_tag_ram (
 	reg [WAYS - 1:0] valid_write_way;
 	reg valid_write_data;
 	reg [SET_W - 1:0] dirty_write_set;
-	reg [SET_W - 5:0] dirty_read_group;
+	wire [SET_W - 5:0] dirty_read_group;
 	reg [3:0] dirty_read_bit_ff;
 	wire [WAYS - 1:0] dirty_s1_raw;
 	wire [WAYS - 1:0] valid_s1_raw;
@@ -943,12 +943,12 @@ module arm925t_cache_tag_ram (
 		dirty_write_set = pend_addr;
 		if (tag_ram_clean || line_clear)
 			dirty_write_set = rd_flat_ff[SET_W - 1:0];
-		dirty_read_group = rd_set[SET_W - 1:4];
-		if ((state_ff == 13'b0000000000001) && i_cache_clean_req)
-			dirty_read_group = 1'sb0;
-		else if ((!line_mode_ff && (state_ff != 13'b0000000000001)) && (state_ff != 13'b0000001000000))
-			dirty_read_group = blk_ctr_nxt[SET_W - 5:0];
 	end
+	wire dirty_read_next = (state_ff == 13'b0000000000001) && !i_cache_clean_req;
+	wire dirty_read_scan = (!line_mode_ff && (state_ff != 13'b0000000000001)) && (state_ff != 13'b0000001000000);
+	(* keep *) wire [SET_W - 5:0] dirty_read_other = (state_ff == 13'b0000000000001 ? {(((SET_W - 5) >= 0 ? SET_W - 4 : 6 - SET_W) >= ((SET_W - 1) >= 4 ? SET_W - 4 : 6 - SET_W) ? ((SET_W - 5) >= 0 ? SET_W - 4 : 6 - SET_W) : ((SET_W - 1) >= 4 ? SET_W - 4 : 6 - SET_W)) {1'sb0}} : (dirty_read_scan ? blk_ctr_nxt[SET_W - 5:0] : rd_flat_ff[SET_W - 1:4]));
+	wire [SET_W - 1:0] next_set = i_address_nxt[($clog2(CACHE_LINE) + $clog2((32'd32768 / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)];
+	assign dirty_read_group = ({SET_W - 4 {dirty_read_next}} & next_set[SET_W - 1:4]) | dirty_read_other;
 	function automatic [WAY_W - 1:0] sv2v_cast_4BDF2;
 		input reg [WAY_W - 1:0] inp;
 		sv2v_cast_4BDF2 = inp;
@@ -1056,7 +1056,8 @@ module arm925t_cache_tag_ram (
 				end
 				always @(posedge i_clk) valid_flags[r] <= selected;
 			end
-			wire [VALID_GROUP - 1:0] valid_group_q;
+			wire [VALID_GROUP - 1:0] valid_collision;
+			wire [VALID_GROUP - 1:0] valid_forward;
 			reg [VG_W - 1:0] valid_read_bit;
 			always @(posedge i_clk) begin
 				if ((i_reset || tag_ram_clear) || !i_cache_en)
@@ -1087,7 +1088,6 @@ module arm925t_cache_tag_ram (
 			genvar _gv_b_2;
 			for (_gv_b_2 = 0; _gv_b_2 < VALID_GROUP; _gv_b_2 = _gv_b_2 + 1) begin : g_valid_bank
 				localparam b = _gv_b_2;
-				wire read_bit;
 				reg collision;
 				reg forward_bit;
 				wire selected = pend_addr[VG_W - 1:0] == b[VG_W - 1:0];
@@ -1098,16 +1098,18 @@ module arm925t_cache_tag_ram (
 				if (1) begin : g_packed
 					assign valid_lane_we[b] = write_bank;
 					assign valid_lane_wd[b] = write_bit;
-					assign read_bit = valid_lane_q[b];
 				end
 				always @(posedge i_clk)
 					if ((!i_hold || tag_ram_clear) || line_clear) begin
 						collision <= write_bank;
 						forward_bit <= write_bit;
 					end
-				assign valid_group_q[b] = (collision && write_match ? forward_bit : read_bit);
+				assign valid_collision[b] = collision;
+				assign valid_forward[b] = forward_bit;
 			end
-			assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && pending_match)) && valid_group_q[valid_read_bit];
+			(* keep *) wire valid_ram_bit = valid_lane_q[valid_read_bit];
+			wire valid_forwarded = valid_collision[valid_read_bit] && write_match;
+			assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && pending_match)) && (valid_forwarded ? valid_forward[valid_read_bit] : valid_ram_bit);
 			if (TRACK_DIRTY) begin : g_dirty
 				(* dont_retime *) reg [(LINES / 16) - 1:0] dirty_initialized;
 				reg dirty_held;
@@ -1227,7 +1229,7 @@ module arm925t_cache_tag_ram (
 			line_done_ff <= line_done_nxt;
 			state_ff <= state_nxt;
 		end
-	assign rd_set = (state_ff == 13'b0000000000001 ? i_address_nxt[($clog2(CACHE_LINE) + $clog2((32'd32768 / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] : rd_flat_ff[SET_W - 1:0]);
+	assign rd_set = (state_ff == 13'b0000000000001 ? next_set : rd_flat_ff[SET_W - 1:0]);
 	assign rd_way = sv2v_cast_4BDF2(rd_flat_ff >> SET_W);
 	assign take = i_wb_ack && o_wb_stb_ff;
 	assign adr_ctr_inc = adr_ctr_ff + {{ZERO_WDT - 1 {1'd0}}, 1'd1};
@@ -5744,9 +5746,9 @@ module arm925t_dcache (
 			wire sel = (WAYS > 1) && raw_cache_word_sel;
 			wire [31:0] mask = ld_transform(byte_mask, i_ldfmt_check);
 			wire [31:0] store = ld_transform(i_dat, i_ldfmt_check);
-			(* keep *) wire [3:0] replace_byte;
-			assign replace_byte = (same_word && (cache_write_way == sel) ? {&mask[31:24], &mask[23:16], &mask[15:8], &mask[7:0]} : 4'b0000);
-			wire [31:0] cached = formatted[(sel ? WAYS - 1 : 0) * 32+:32];
+			wire [3:0] store_byte = {&mask[31:24], &mask[23:16], &mask[15:8], &mask[7:0]};
+			(* keep *) wire [3:0] replace_way0 = (same_word && !cache_write_way ? store_byte : 4'b0000);
+			(* keep *) wire [3:0] replace_way1 = (same_word && cache_write_way ? store_byte : 4'b0000);
 			assign tr_cache_word = cached_ff;
 			always @(posedge i_clk)
 				if (!hold && !i_stall) begin
@@ -5764,7 +5766,7 @@ module arm925t_dcache (
 					begin : sv2v_autoblock_5
 						reg signed [31:0] b;
 						for (b = 0; b < 4; b = b + 1)
-							cached_ff[8 * b+:8] <= (replace_byte[b] ? store[8 * b+:8] : cached[8 * b+:8]);
+							cached_ff[8 * b+:8] <= (sel ? (replace_way1[b] ? store[8 * b+:8] : formatted[((WAYS - 1) * 32) + (8 * b)+:8]) : (replace_way0[b] ? store[8 * b+:8] : formatted[0 + (8 * b)+:8]));
 					end
 				end
 		end
@@ -7928,7 +7930,11 @@ module arm925t_execute (
 	wire a_needs_hit = |a_w || follow_load;
 	wire a_ready = a_available && (!a_needs_hit || a_load_hit);
 	(* keep *) wire available_space = !a_valid || (a_available && i_ready);
-	(* keep, maxfan = 32 *) wire a_space = available_space && ((!a_valid || !a_needs_hit) || a_load_hit);
+	wire hit_free = !a_valid || !a_needs_hit;
+	wire hit_counts = !hit_free && (!(a[37] || follow_load) || i_load_trust);
+	(* keep *) wire a_space_free = available_space && hit_free;
+	(* keep *) wire a_space_hit = available_space && hit_counts;
+	(* keep, maxfan = 32 *) wire a_space = a_space_free || (a_space_hit && i_load_hit);
 	always @(posedge i_clk) begin
 		start_product <= a_space && ((i_kind == MUL) || (i_kind == MULL));
 		save_product <= product_phase && a[427];
@@ -7936,7 +7942,9 @@ module arm925t_execute (
 	wire [3:0] early_w = s_w & i_early;
 	wire s_ready = !(|early_w[3:1]) && !(|(s_block & i_early));
 	(* keep *) wire s_available = ((i_admit && !i_load_wait) && s_ready) && available_space;
-	wire can_prepare = s_available && ((!a_valid || !a_needs_hit) || a_load_hit);
+	(* keep *) wire prepare_free = s_available && hit_free;
+	(* keep *) wire prepare_hit = s_available && hit_counts;
+	wire can_prepare = prepare_free || (prepare_hit && i_load_hit);
 	assign o_ready_payload = can_prepare && !o_shift_wait;
 	assign o_ready = (o_ready_payload && !i_flush) && !o_redirect;
 	assign accept = i_valid && o_ready;
