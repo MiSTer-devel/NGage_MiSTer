@@ -8,9 +8,9 @@
 #   make run       run every test on the model, at several bus latencies
 #   make qemu      run the tests on QEMU (needs qemu-system-arm and GDB)
 #   make diff      compare signatures and traces of RTL and QEMU
-#   make remote    bins here, then model and run on $(REMOTE) (the Verilator
-#                  machine), and fetch the results back
-#   make all       bins, remote, qemu, diff
+#   make remote REMOTE=host   build tests here, run the RTL over SSH,
+#                             then fetch the results
+#   make all       bins, run (remote if REMOTE is set), qemu, diff
 #   make T=alu ... restrict to some tests
 #   VEXTRA=..      extra Verilator options (with MODEL_DIR=... for a model
 #                  of its own)
@@ -34,8 +34,7 @@ CROSS     ?= arm-none-eabi-
 QEMU      ?= qemu-system-arm
 GDB       ?= $(CROSS)gdb
 PY        := python3 -I
-REMOTE    ?= ubuntu
-RDIR      ?= dev/mister/ngage-cpu
+RDIR      ?= .cache/NGage_MiSTer/cpu
 LATS      ?= 0:0 0:3 2:9
 JOBS      ?= 8
 SHELL     := bash
@@ -63,7 +62,9 @@ ASFLAGS := -mcpu=arm9tdmi -mfloat-abi=soft -I $(HERE)/tests
 
 .PHONY: all bins model run qemu diff remote boot-model clean units units-frontend units-decode units-execute units-proofs
 .SECONDARY:
-all: bins remote qemu diff
+all: bins
+	$(MAKE) $(if $(REMOTE),remote,run) qemu
+	$(MAKE) diff
 
 # Pipeline component checks use the core's sources and parameters, without QEMU.
 units: units-frontend units-decode units-execute units-proofs
@@ -230,8 +231,12 @@ diff:
 	[ $$bad = 0 ]
 
 # ---------------------------------------------------------------- remote
-# The Verilator machine has no ARM toolchain: binaries are built here.
-remote: bins
+# Only the local machine needs the ARM toolchain.
+.PHONY: require-remote
+require-remote:
+	@test -n "$(REMOTE)" || { echo 'Set REMOTE to the SSH host.' >&2; exit 2; }
+
+remote: require-remote bins
 	ssh $(REMOTE) 'mkdir -p $(RDIR)/rtl/cpu $(RDIR)/sim/cpu $(RDIR)/sim/stubs'
 	rsync -a $(SIM) $(ROOT)/sim/verilator.image $(REMOTE):$(RDIR)/sim/
 	rsync -a $(RAM_MODELS) $(REMOTE):$(RDIR)/sim/stubs/
@@ -251,7 +256,7 @@ remote: bins
 # too). It is what a boot of the whole core (make -C sim coreboot with
 # --devlog) is compared with: boot/cmp_flow.py, and boot/cmp_dev.py as far
 # as the two run in step.
-#   make boot-model
+#   make boot-model REMOTE=host
 # The bench that ran the boot code on the CPU alone against tb/ngage.h (the
 # machine of main.cpp's --machine ngage, a copy of the model's devices as
 # they were in October 2026) is gone with the stand-in for the cellular
@@ -262,14 +267,14 @@ BOOT_CS1    ?= $(ROOT)/research/firmware/images/nor/rh29-4.10-cs1.bin
 BOOT        := $(BUILD)/boot
 BOOT_C      ?= $(BOOT)/new/boot0.vhd
 BOOT_PMM    ?= $(BOOT)/new/boot1.vhd
-MDIR        ?= dev/mister/ngage-model
+MDIR        ?= .cache/NGage_MiSTer/model
 MODEL_SECS  ?= 120
 MODEL_TRACE ?= start=0,count=100000000000,insns=0
 $(BOOT)/new/boot0.vhd:
 	python3 -I $(ROOT)/tools/mkphone.py $(BOOT)/new
 $(BOOT)/new/boot1.vhd: $(BOOT)/new/boot0.vhd
 	@test -s $@
-boot-model: $(BOOT_C) $(BOOT_PMM)
+boot-model: require-remote $(BOOT_C) $(BOOT_PMM)
 	@mkdir -p $(BOOT)/model
 	ssh $(REMOTE) 'mkdir -p $(MDIR)/src $(MDIR)/run'
 	git -C $(ROOT) archive HEAD model | ssh $(REMOTE) 'rm -rf $(MDIR)/src/model && tar -x -C $(MDIR)/src'

@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Quartus 17.0.2 trial of the CPU or a pipeline component
-# in the Docker image on the build server.
+# in Docker on an SSH server. Set BUILD_HOST to its host name.
 #   sim/cpu/quartus/run.sh            full compile, summary and worst paths
 #   TRIAL=arm925t_execute sim/cpu/quartus/run.sh   F1/F2/D1/D2/S/A with registered producers
 #   TRIAL=arm925t_decode sim/cpu/quartus/run.sh   F1/F2/D1/D2 and register file
 #   TRIAL=arm925t_frontend sim/cpu/quartus/run.sh   F1/F2 component only
 #   SEED=3 MHZ=96 sim/cpu/quartus/run.sh   another fitter seed / clock
-# Results land in sim/cpu/build/quartus[-SEED-MHZ]/. At most four Quartus
-# builds may run globally, with at most two unit-trial builds.
-# Check docker ps before launching.
+# Results land in sim/cpu/build/quartus[-SEED-MHZ]/. As in sweep.sh, limit
+# concurrent Quartus builds on the server to two.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-host=${BUILD_HOST:-ubuntu}
+host=${BUILD_HOST:?Set BUILD_HOST to the SSH host}
 seed=${SEED:-1}
 mhz=${MHZ:-104}
 trial=${TRIAL:-cpu}
@@ -26,22 +25,15 @@ case "$trial" in
 esac
 sfx="$trial_suffix"
 [[ $seed == 1 && $mhz == 104 ]] || sfx="$trial_suffix-$seed-$mhz"
-dir=${BUILD_DIR:-dev/mister/ngage-cpu-quartus$sfx}
+dir=${BUILD_DIR:-.cache/NGage_MiSTer/cpu-trial$sfx}
 image=theypsilon/quartus-lite-c5:17.0.2.docker0
 out=${TRIAL_OUT:-$root/sim/cpu/build/quartus$sfx}
 mkdir -p "$out"
 
 running=$(ssh "$host" "docker ps --format '{{.Image}}' | grep -c quartus || true")
-if (( running >= 4 )); then
-	echo "four Quartus builds are already running on $host; try later" >&2
+if (( running >= 2 )); then
+	echo "two Quartus builds are already running on $host; try later" >&2
 	exit 1
-fi
-if [[ $trial == arm925t_* || $dir == *-unit-* ]]; then
-    ours=$(ssh "$host" "docker ps -q --filter ancestor=$image | xargs -r docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' | grep -ic arm9v2 || true")
-    if (( ours >= 2 )); then
-        echo "two unit-trial Quartus containers already run on $host; try later" >&2
-        exit 1
-    fi
 fi
 ssh "$host" "mkdir -p \$HOME/$dir/rtl/cpu"
 rsync -a --delete --include='*.sv' --include='*.svh' --include='arm925t.qip' --exclude='*' \
@@ -50,9 +42,11 @@ if [[ $trial == arm925t_execute ]]; then
     rsync -a "$root/sim/cpu/units/front_execute.sv" "$host:$dir/rtl/cpu/"
 fi
 rsync -a "$here/${trial}_trial.sv" "$host:$dir/cpu_trial.sv"
-rsync -a "$here"/cpu_trial.{sdc,qpf,qsf} "$here/report.tcl" "$host:$dir/"
 period=$(awk -v m="$mhz" 'BEGIN { printf "%.3f", 1000 / m }')
-ssh "$host" "cd $dir && sed -i 's/^set_global_assignment -name SEED .*/set_global_assignment -name SEED $seed/' cpu_trial.qsf && sed -i 's/-period [0-9.]*/-period $period/' cpu_trial.sdc"
+sed "s/^set_global_assignment -name SEED .*/set_global_assignment -name SEED $seed/" \
+    "$here/cpu_trial.qsf" > "$out/cpu_trial.qsf"
+sed "s/-period [0-9.]*/-period $period/" "$here/cpu_trial.sdc" > "$out/cpu_trial.sdc"
+rsync -a "$out"/cpu_trial.{sdc,qsf} "$here/cpu_trial.qpf" "$here/report.tcl" "$host:$dir/"
 docker_run="docker run --rm --user \$(id -u):\$(id -g) -e HOME=/tmp -v \$HOME/$dir:/project -w /project $image"
 ssh "$host" "$docker_run /opt/intelFPGA_lite/quartus/bin/quartus_sh --flow compile cpu_trial" > "$out/compile.log" 2>&1 || { tail -40 "$out/compile.log"; exit 1; }
 ssh "$host" "$docker_run /opt/intelFPGA_lite/quartus/bin/quartus_sta -t report.tcl" > "$out/sta.log" 2>&1 || { tail -40 "$out/sta.log"; exit 1; }

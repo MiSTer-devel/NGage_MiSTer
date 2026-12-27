@@ -164,8 +164,15 @@ The bench runs the same SystemVerilog as Quartus. Extra bus latency varies over 
 reporting simulated results. The first setting produces signatures and
 traces in `sim/cpu/build/rtl/`. A full run can write several GiB.
 Use `T` for focused runs and remove the traces after comparison.
-The Verilator model runs in [Docker](BUILDING.md#tests). For a remote
-run, the build machine also needs Docker. The ARM tools stay local.
+The Verilator model runs in [Docker](BUILDING.md#tests). Use
+`make -C sim/cpu all` for the full local run with QEMU comparison.
+To run the RTL over SSH, add `REMOTE=myserver`. The server needs Docker
+and Make. The ARM tools and QEMU stay local. Use a dedicated directory
+for the remote copy (`RDIR`, default `~/.cache/NGage_MiSTer/cpu`).
+
+The standalone scripts in [sim/cpu/quartus](../sim/cpu/quartus) take
+`BUILD_HOST` for the SSH host and an optional `BUILD_DIR` relative to
+its home directory.
 
 | Change | Relevant [tests](../sim/cpu/tests/) |
 | --- | --- |
