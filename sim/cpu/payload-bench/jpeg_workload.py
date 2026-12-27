@@ -1,5 +1,8 @@
+import hashlib
+import random
+import struct
 from pathlib import Path
-import struct, random, hashlib
+
 from PIL import Image
 
 BASE = 0x50500000
@@ -10,7 +13,7 @@ def words(v):
     return struct.pack('<%dI' % len(v), *(x & 0xFFFFFFFF for x in v))
 
 
-def make(jpeg, mode=10, width=8, height=8, random_input=False):
+def make(jpeg, video_base, mode=10, width=8, height=8, random_input=False):
     obj, conv, err, extra, src, dst = (
         0x80000100,
         0x80000200,
@@ -29,8 +32,10 @@ def make(jpeg, mode=10, width=8, height=8, random_input=False):
             crop = source.convert('RGB').crop((200, 180, 200 + width, 180 + height))
             pixels = [r | (g << 8) | (b << 16) for r, g, b in crop.get_flattened_data()]
     ob = bytearray(0xAC)
+    # The object tables and Thumb entry have the same offsets within
+    # MediaServerVideo.dll on both phones. Only the DLL's ROM address moves.
     for off, val in {
-        0: 0x505AF55C,
+        0: video_base + 0x715C,
         0x18: 0,
         0x1C: 0,
         0x20: 0,
@@ -78,7 +83,7 @@ def make(jpeg, mode=10, width=8, height=8, random_input=False):
     expected = bytearray(ob)
     struct.pack_into('<I', expected, 0xA4, width)
     guards = [0xA5A5A5A5] * 4
-    vtable = {10: 0x505AF604, 8: 0x505AF670}[mode]
+    vtable = video_base + {10: 0x7204, 8: 0x7270}[mode]
     writes = [
         (obj, bytes(ob)),
         (conv, words([vtable])),
@@ -98,7 +103,7 @@ def make(jpeg, mode=10, width=8, height=8, random_input=False):
     return dict(
         id=f'diffuse_m{mode}_{width}x{height}' + ('_random' if random_input else '_jpeg'),
         module='ROM505',
-        entry=0xA9E0D,
+        entry=video_base + 0x1A0D - BASE,
         iterations=1,
         unit='pixels',
         operations=width * height,
@@ -112,16 +117,17 @@ def make(jpeg, mode=10, width=8, height=8, random_input=False):
 
 
 def oracle(c, rom):
-    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
+    from collections import Counter
+
+    from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
     from unicorn.arm_const import (
-        UC_ARM_REG_R0,
-        UC_ARM_REG_SP,
+        UC_ARM_REG_CPSR,
         UC_ARM_REG_LR,
         UC_ARM_REG_PC,
-        UC_ARM_REG_CPSR,
+        UC_ARM_REG_R0,
+        UC_ARM_REG_SP,
         UC_CPU_ARM_926,
     )
-    from collections import Counter
 
     u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     u.ctl_set_cpu_model(UC_CPU_ARM_926)

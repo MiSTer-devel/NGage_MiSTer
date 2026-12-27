@@ -15,9 +15,11 @@ import game
 import monkey
 import sega_scan
 import workloads
+from firmware import Firmware
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+DRIVERS = [*sorted(HERE.glob('*.py')), ROOT / 'tools/romhdr.py']
 # The Verilator project's own image: published for x86 and ARM hosts, so the
 # container is the host's kind. Fetched on first use; the runs are offline.
 IMAGE = (ROOT / 'sim/verilator.image').read_text().strip()
@@ -83,7 +85,8 @@ def build_guest(out, name, source, payload):
                 begin_pc=symbols['body_begin'], end_pc=symbols['body_end'])
 
 
-def prepare(out, selected, rom, spmark_dir, fixtures, jpeg_path):
+def prepare(out, selected, fw, spmark_dir, fixtures, jpeg_path):
+    rom = fw.data
     euser = rom[0x300000:0x400000]
     fbs = rom[0x500000:0x600000]
     for name, raw in (('euser', euser), ('fbs', fbs), ('empty', bytes(4))):
@@ -105,12 +108,7 @@ def prepare(out, selected, rom, spmark_dir, fixtures, jpeg_path):
         if module not in payloads:
             code = workloads.image(spmark_dir / module)
             if module == 'libGLES_CM.dll':
-                iat, ordinal, target = 0x199a0, 1514, 0x503a2f6c
-                export = 0x3cab7c + (ordinal - 1) * 4
-                if (struct.unpack_from('<I', code, iat)[0] != ordinal or
-                        struct.unpack_from('<I', rom, export)[0] != target):
-                    raise ValueError('GLES signed divide import differs')
-                struct.pack_into('<I', code, iat, target)
+                workloads.link_gles(code, fw)
             payloads[module] = code
         code = payloads[module]
         add(case, verify(case, code, euser), lambda bad: workloads.assembly(case, bad),
@@ -152,14 +150,14 @@ body_end:
             lambda symbols: bytes(entry) + code + struct.pack('<II', 0xe51ff004, symbols['loop_return']))
 
     if 'sega-scan' in selected:
-        case, code = sega_scan.fixture(rom, fixtures)
+        case, code = sega_scan.fixture(fw, fixtures)
         add(case, sega_scan.verify(case, code, fbs),
             lambda bad: sega_scan.assembly(case, bad, workloads.assembly),
-            lambda symbols: sega_scan.payload(code, symbols), 'fbs', helper_base=sega_scan.FBS_BASE)
+            lambda symbols: sega_scan.payload(case, code, symbols), 'fbs', helper_base=sega_scan.FBS_BASE)
 
     if JPEG in selected:
         import jpeg_workload
-        case = jpeg_workload.make(jpeg_path)
+        case = jpeg_workload.make(jpeg_path, fw.dlls['MediaServerVideo.dll'][0])
         oracle = jpeg_workload.oracle(case, rom)
         pcs = {int(pc, 16): count for pc, count in oracle['pcs'].items()}
         suffixes = {}
@@ -229,7 +227,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true', help='list available workload IDs and exit')
     parser.add_argument('--name', help='unique output name under build/cpu-payload')
-    parser.add_argument('--rom', type=Path, help='local decoded NEM-4 factory core.bin')
+    parser.add_argument('--rom', type=Path, help='decoded NEM-4 core.bin or QD 4.10 boot0.rom')
     parser.add_argument('--spmark-dir', type=Path, help='local SPMark DLLs and TEST.JPG')
     parser.add_argument('--fixtures', type=Path, help='root of the three local game fixture directories')
     parser.add_argument('--case', choices=(*SPMARK, *GAMES, JPEG), action='append')
@@ -256,10 +254,9 @@ def main():
     result = dict(status='INCOMPLETE', rows=[], qualification=[])
     save(out / 'result.json', result)
     try:
-        rom = args.rom.read_bytes()
-        if sha(rom) != workloads.ROM_SHA:
-            raise ValueError('ROM does not match the qualified decoded factory image')
-        prepared = prepare(out, selected, rom, args.spmark_dir, args.fixtures,
+        fw = Firmware(args.rom)
+        print(f'Firmware: {fw.model}', flush=True)
+        prepared = prepare(out, selected, fw, args.spmark_dir, args.fixtures,
                            args.spmark_dir / 'TEST.JPG' if args.spmark_dir else None)
         assert prepared.keys() == selected
         print('Original-code oracles passed. Compiling the ARM925T model.', flush=True)
@@ -288,8 +285,8 @@ def main():
         result['manifest'] = dict(
             format='arm925t-payload-check-v3', commit=subprocess.check_output(
                 ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(), source_sha256=inputs,
-            driver_sha256={path.name: sha(path.read_bytes()) for path in sorted(HERE.glob('*.py'))},
-            rom_sha256=sha(rom), image_id=image_id,
+            driver_sha256={path.name: sha(path.read_bytes()) for path in DRIVERS},
+            rom_sha256=fw.sha256, firmware=fw.model, image_id=image_id,
             executable_sha256=sha((out / 'obj/Vbench').read_bytes()),
             programs={name: data[2] for name, data in prepared.items()},
             oracles={name: data[1] for name, data in prepared.items()})
