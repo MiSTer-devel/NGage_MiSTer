@@ -28,7 +28,8 @@
 // may change what the word is made from).
 //
 // The bus side (upp_cbus) gives `rd` only in a clock in which `busy` is
-// low; `wr` at any time.
+// low; `wr` at any time. A write acts the clock after `wr`, with its
+// length limits worked out on the way; `busy` covers that clock.
 module bt_module #(
 	parameter int CLK_HZ        = 104_000_000,
 	parameter int RESET_CLKS    = CLK_HZ / 100,          // reset request to "reset": 10 ms, a guess
@@ -171,28 +172,45 @@ module bt_module #(
 	// ------------------------------------------------------------------
 	// A command, decoded when the phone says its packet is written
 	// ------------------------------------------------------------------
+	// The write in hand, with what follows from its data alone: the command
+	// length clamped to the buffer, less the five-byte header.
+	logic        wr_q;
+	logic [4:0]  wn;
+	logic [15:0] wd;
+	logic [9:0]  c_room;
+	always_ff @(posedge clk) begin
+		wr_q   <= wr && !reset;
+		wn     <= rn;
+		wd     <= wdata;
+		c_room <= ((wdata[13:0] > {4'd0, BUF_SIZE}) ? BUF_SIZE : wdata[9:0]) - 10'd5;
+	end
+
 	wire [8:0]  tx_w   = tx_cnt[9:1];
-	wire        w_data = wr && !in_reset && rn == R_DATA && tx_cnt < BUF_SIZE;
+	wire        w_data = wr_q && !in_reset && wn == R_DATA && tx_cnt < BUF_SIZE;
 	logic [6:0]  name_ra;
 	logic [15:0] name_q;
 	logic        par_we;
 	logic [31:0] par_q;
 
-	wire        w_reg0   = wr && !in_reset && rn == R_REG0;
-	wire        w_room   = w_reg0 && wdata[15:14] == 2'b10;
-	wire        w_done   = w_reg0 && wdata[15:14] == 2'b11;
-	wire [9:0]  c_len    = (wdata[13:0] > {4'd0, BUF_SIZE}) ? BUF_SIZE : wdata[9:0];
+	wire        w_reg0   = wr_q && !in_reset && wn == R_REG0;
+	wire        w_room   = w_reg0 && wd[15:14] == 2'b10;
+	wire        w_done   = w_reg0 && wd[15:14] == 2'b11;
 	// Compare the raw command length and the buffer limit in parallel.
 	// Reaching either one covers the clamped length. Both limits must
 	// allow a five-byte header, and BUF_SIZE always does.
-	wire        c_filled = tx_cnt >= BUF_SIZE || {4'd0, tx_cnt} >= wdata[13:0];
-	wire        c_valid  = w_done && c_filled && wdata[13:0] >= 14'd5 && is_cmd;
-	wire [9:0]  c_room   = c_len - 10'd5;
+	wire        c_filled = tx_cnt >= BUF_SIZE || {4'd0, tx_cnt} >= wd[13:0];
+	wire        c_valid  = w_done && c_filled && wd[13:0] >= 14'd5 && is_cmd;
 	wire [7:0]  c_plen   = ({2'd0, plen} > c_room) ? c_room[7:0] : plen;
 	wire [5:0]  c_ogf    = op[15:10];
-	wire [8:0]  c_fix    = fix_entry(op);
-	wire [4:0]  c_rd     = par_entry(op[9:0]);
-	wire [4:0]  c_wr     = par_entry(op[9:0] - 10'd1);
+	// The opcode's table entries, a clock after it. It is the packet's second
+	// word, and a command has at least a third before its length is written.
+	logic [8:0]  c_fix;
+	logic [4:0]  c_rd, c_wr;
+	always_ff @(posedge clk) begin
+		c_fix <= fix_entry(op);
+		c_rd  <= par_entry(op[9:0]);
+		c_wr  <= par_entry(op[9:0] - 10'd1);
+	end
 	wire        c_parhit = c_ogf == 6'd3 && !c_fix[8] && (c_rd[4] || c_wr[4]);
 	wire        c_wr_bad = {5'd0, par_size(c_wr[3:0])} > c_plen || (c_wr[3:0] == 4'd13 && hold[7:0] != 8'd1);
 	wire        c_inq_bad = c_plen < 8'd5 || hold[31:24] < 8'd1 || hold[31:24] > 8'h30;
@@ -262,7 +280,7 @@ module bt_module #(
 		.clk(clk),
 		.we(w_data && op == 16'h0C13 && tx_w >= 9'd2 && tx_w <= 9'd126),
 		.waddr(tx_w[6:0]),
-		.wdata(wdata),
+		.wdata(wd),
 		.raddr(name_ra),
 		.rdata(name_q)
 	);
@@ -355,11 +373,11 @@ module bt_module #(
 		end
 	end
 
-	assign busy = fst != 3'd0;
+	assign busy = fst != 3'd0 || wr_q;
 
 	wire r_data  = rd && !in_reset && rn == R_DATA && rx_kind != RX_NONE;
 	wire r_last  = r_data && rx_idx + 9'd2 >= rx_len;
-	wire w_reset = wr && rn == R_STATUS && wdata[0];
+	wire w_reset = wr_q && wn == R_STATUS && wd[0];
 	wire inq_end = inq_left == 6'd1 && inq_cnt == UW'(INQ_UNIT_CLKS - 1);
 
 	always_ff @(posedge clk) begin
@@ -408,35 +426,35 @@ module bt_module #(
 		end
 
 		// ---- writes ----
-		if (wr && !in_reset) begin
+		if (wr_q && !in_reset) begin
 			// what a held packet is made from may change: make its word again
 			if (rx_kind != RX_NONE) fst <= 3'd1;
 
 			if (w_data) begin
 				tx_cnt <= tx_cnt + 10'd2;
 				case (tx_w)
-					9'd0: is_cmd <= wdata[15:8] == 8'h01;
-					9'd1: op     <= {wdata[7:0], wdata[15:8]};
-					9'd2: begin plen <= wdata[15:8]; hold[7:0] <= wdata[7:0]; end
-					9'd3: hold[23:8]  <= {wdata[7:0], wdata[15:8]};
-					9'd4: hold[31:24] <= wdata[15:8];
+					9'd0: is_cmd <= wd[15:8] == 8'h01;
+					9'd1: op     <= {wd[7:0], wd[15:8]};
+					9'd2: begin plen <= wd[15:8]; hold[7:0] <= wd[7:0]; end
+					9'd3: hold[23:8]  <= {wd[7:0], wd[15:8]};
+					9'd4: hold[31:24] <= wd[15:8];
 					default: ;
 				endcase
 			end
-			if (rn == R_START && wdata[15]) begin
+			if (wn == R_START && wd[15]) begin
 				reg0   <= {6'd0, BUF_SIZE};
 				ev_ack <= 1'b1;
 				v_ev   = 1'b1;
 			end
 			if (w_room) begin
 				tx_cnt <= 10'd0;
-				reg0   <= {2'b00, wdata[13:0]};
+				reg0   <= {2'b00, wd[13:0]};
 				ev_ack <= 1'b1;
 				v_ev   = 1'b1;
 			end
 			if (w_done) begin
 				tx_cnt <= 10'd0;
-				reg0   <= {2'b01, wdata[13:0]};
+				reg0   <= {2'b01, wd[13:0]};
 				ev_ack <= 1'b1;
 				v_ev   = 1'b1;
 			end

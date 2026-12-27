@@ -46,6 +46,7 @@ struct Bench {
 	BtChip c;
 	long now = 0, reset_dl = -1, inq_dl = -1;
 	bool want_irq = false;
+	Op held_wr{Op::IDLE, 0, 0, -1};     // the write the module acts on in this clock
 	uint64_t reads = 0, writes = 0, irqs = 0, data_reads = 0, held = 0;
 	uint64_t n_cc = 0, n_cs = 0, n_inq = 0, n_name = 0, n_par = 0, n_fix = 0, n_resets = 0, n_dropped = 0;
 
@@ -88,7 +89,10 @@ struct Bench {
 					}
 				}
 			}
-		} else if (op.kind == Op::WR) {
+		}
+		// the module acts on a write the clock after it
+		std::swap(op, held_wr);
+		if (op.kind == Op::WR) {
 			bool had = c.rx_kind == BT_RX_REPLY;
 			bt_chip_write(&c, op.reg, op.val);
 			writes++;
@@ -125,6 +129,7 @@ struct Bench {
 		bt_chip_init(&c);
 		reset_dl = inq_dl = -1;
 		want_irq = false;
+		held_wr = {Op::IDLE, 0, 0, -1};
 		now += 2;
 	}
 };
