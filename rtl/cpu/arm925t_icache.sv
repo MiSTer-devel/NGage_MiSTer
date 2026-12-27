@@ -105,32 +105,32 @@ module arm925t_icache #(  // INSTRUCTION CACHE
 	localparam [1:0] SELECT_TLB = 2'b10;
 
 	logic [1:0] state_ff, state_nxt;
-	logic [                       1:0]       wb_cyc;
-	logic [                      31:0]       wb_adr                        [1:0];
-	logic [                       2:0]       cache_cti;
-	logic [                       1:0]       cache_bte;
-	logic [                      31:0]       tlb_phy_addr;
-	logic [                       7:0]       tlb_fsr;
-	logic [                      31:0]       tlb_far;
-	logic                                    tlb_fault;
-	logic                                    tlb_cacheable;
-	logic                                    tlb_busy;
+	logic [1:0]       wb_cyc;
+	logic [31:0]       wb_adr                        [1:0];
+	logic [2:0]       cache_cti;
+	logic [1:0]       cache_bte;
+	logic [31:0]       tlb_phy_addr;
+	logic [7:0]       tlb_fsr;
+	logic [31:0]       tlb_far;
+	logic tlb_fault;
+	logic tlb_cacheable;
+	logic tlb_busy;
 	logic [                  WAYS-1:0][31:0] tr_cache_words;  // ARM925T
-	logic                                    tr_cache_word_sel;  // ARM925T
+	logic tr_cache_word_sel;  // ARM925T
 	logic [          CACHE_LINE*8-1:0]       cf_cache_line;
 	logic [            CACHE_LINE-1:0]       cf_cache_line_ben;
-	logic                                    cf_cache_tag_wr_en;
+	logic cf_cache_tag_wr_en;
 	logic [`ARM925T_CACHE_TAG_WDT-1:0]       cf_cache_tag;
-	logic                                    tr_cache_hit;  // ARM925T
+	logic tr_cache_hit;  // ARM925T
 	logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] tr_cache_way, cf_cache_way;  // ARM925T
 
 	logic [WAYS-1:0][31:0] raw_cache_words;
 	logic raw_cache_word_sel, raw_cache_hit;
 	logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] raw_cache_way;
-	logic                                     cf_cache_inv_req;
-	logic                                     tr_cache_inv_done;
-	logic [                             31:0] cache_address;
-	logic                                     hold;
+	logic cf_cache_inv_req;
+	logic tr_cache_inv_done;
+	logic [31:0] cache_address;
+	logic hold;
 	logic idle, tlb_fill_ok;
 	assign o_dbg_icache[2] = o_dbg_icache[1] && state_ff == SELECT_CCH;
 	assign o_dbg_icache[3] = state_ff == SELECT_TLB && o_wb_cyc && o_wb_stb && (i_wb_ack || i_wb_err);

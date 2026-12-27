@@ -159,17 +159,17 @@ module arm925t_dcache #(
 	logic tlb_busy, tlb_hit_ok, tlb_hit_ok_short;
 	logic tlb_hit_ready, tlb_idle_store_ok;
 	logic [CACHE_LINE*8-1:0] tr_cache_line;  // the victim's line: chosen behind the registers, see way_line_ff
-	logic [            31:0] tr_cache_word;  // ARM925T: the short response's formatted hit word
+	logic [31:0] tr_cache_word;  // ARM925T: the short response's formatted hit word
 	logic [CACHE_LINE*8-1:0] cf_cache_line;
 	logic [  CACHE_LINE-1:0] cf_cache_line_ben;
-	logic                    cf_cache_tag_wr_en;
+	logic cf_cache_tag_wr_en;
 	logic [`ARM925T_CACHE_TAG_WDT-1:0] tr_cache_tag, cf_cache_tag;
 	logic tr_cache_tag_valid;
 	logic tr_cache_hit_early;
 	// Keep W's hit at the same register boundary as its TLB permission.
 	// Retiming it into the individual way comparisons puts a second OR
 	// tree on the path to the issue enables.
-	(* dont_retime, preserve *)logic tr_cache_hit;
+	(* dont_retime, preserve *) logic tr_cache_hit;
 	logic tr_cache_hit_dirty;  // ARM925T
 	logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] tr_cache_way, cf_cache_way;  // ARM925T
 	logic tr_cache_tag_dirty, cf_cache_tag_dirty;
@@ -233,6 +233,7 @@ module arm925t_dcache #(
 	assign lookup_address = i_address_nxt;
 	logic [3:0] wb_err;
 	logic       unused;
+	logic post_push, post_full, post_busy, victim_writeback_busy;
 
 	// Selection 2 of Wishbone CTI[2x3] is always on all CPU supported modes.
 	assign wb_cti[2] = CTI_EOB;
@@ -360,7 +361,6 @@ module arm925t_dcache #(
 	// Buffered write misses have their own bus source. While entries remain,
 	// no later fill, page-table read or maintenance write may pass them. An
 	// already launched bus beat is held to completion by the existing arbiter.
-	logic post_push, post_full, post_busy, victim_writeback_busy;
 	assign o_writeback_busy = victim_writeback_busy || post_busy;
 	// A first push is an IDLE store with a completed translation. It
 	// cannot also request a fill, tag clean or walk. The registered queue

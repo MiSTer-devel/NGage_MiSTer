@@ -66,10 +66,10 @@ module arm925t_register_file (
 
 			// Each writer owns a bank. Four replicas per bank provide four reads.
 			// Reset invalidates only the owner table. RAM contents need no reset.
-			(* dont_retime, ramstyle="logic" *)logic [39:0][ 1:0] latest;
+			(* dont_retime, ramstyle="logic" *) logic [39:0][ 1:0] latest;
 
-			(* dont_retime *)logic [ 3:0][ 5:0] ram_index;
-			(* dont_retime *)logic [ 3:0][31:0] previous_value;
+			(* dont_retime *) logic [ 3:0][ 5:0] ram_index;
+			(* dont_retime *) logic [ 3:0][31:0] previous_value;
 			logic [ 3:0][31:0] read_value;
 			wire  [ 3:0][ 5:0] read_index = {i_rd_addr_d, i_rd_addr_c, i_rd_addr_b, i_rd_addr_a};
 			always_ff @(posedge i_clk) begin

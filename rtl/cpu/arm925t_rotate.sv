@@ -13,17 +13,12 @@ module arm925t_rotate (
 	output logic [31:0] o_value,
 	output logic o_carry, o_preserve, o_rrx
 );
-	wire [31:0] stage[0:4];
-	assign stage[0] = i_value;
-	genvar sa_rot_stage, sa_rot_bit;
-	generate
-		for (sa_rot_stage = 0; sa_rot_stage < 4; sa_rot_stage++) begin : g_rotate
-			for (sa_rot_bit = 0; sa_rot_bit < 32; sa_rot_bit++) begin : g_bit
-				assign stage[sa_rot_stage+1][sa_rot_bit] = i_rot[sa_rot_stage] ?
-					stage[sa_rot_stage][(sa_rot_bit+(1<<sa_rot_stage))%32] : stage[sa_rot_stage][sa_rot_bit];
-			end
-		end
-	endgenerate
+	// Keep the four feed-forward rotates distinct. Older Verilator versions
+	// treat reads and writes of different elements of one array as a loop.
+	wire [31:0] rot1 = i_rot[0] ? {i_value[0], i_value[31:1]} : i_value;
+	wire [31:0] rot2 = i_rot[1] ? {rot1[1:0], rot1[31:2]} : rot1;
+	wire [31:0] rot4 = i_rot[2] ? {rot2[3:0], rot2[31:4]} : rot2;
+	wire [31:0] rot8 = i_rot[3] ? {rot4[7:0], rot4[31:8]} : rot4;
 	wire [31:0] left_mask = 32'hffffffff << i_amount[4:0];
 	wire [31:0] right_mask = 32'hffffffff >> i_amount[4:0];
 	// Prepare the output mask in parallel with the barrel shifter.
@@ -46,7 +41,7 @@ module arm925t_rotate (
 	wire [31:0] straight = mask & {32{!i_rot[4]}};
 	wire [31:0] swap = mask & {32{i_rot[4]}};
 	wire [31:0] fill = ({32{i_type == 2 && i_value[31]}} & ~mask) | ({32{o_rrx}} & {i_carry, i_value[31:1]});
-	assign o_value = (stage[4] & straight) | ({stage[4][15:0], stage[4][31:16]} & swap) | fill;
+	assign o_value = (rot8 & straight) | ({rot8[15:0], rot8[31:16]} & swap) | fill;
 
 	// The shifted-out bit is the low end for LSL and the high
 	// end for LSR/ASR/ROR. Decode boundary shifts separately.
@@ -56,6 +51,6 @@ module arm925t_rotate (
 	wire take_zero = o_rrx || (i_type == 0 && i_amount == 32);
 	wire take_sign = !o_preserve && i_type != 3 && full && (i_type == 2 || zero || (i_type == 1 && i_amount == 32));
 	assign o_carry = (o_preserve && i_carry) || (take_zero && i_value[0]) || (take_sign && i_value[31]) ||
-		(take_low && !i_rot[4] && stage[4][0]) || (take_low && i_rot[4] && stage[4][16]) ||
-		(take_high && !i_rot[4] && stage[4][31]) || (take_high && i_rot[4] && stage[4][15]);
+		(take_low && !i_rot[4] && rot8[0]) || (take_low && i_rot[4] && rot8[16]) ||
+		(take_high && !i_rot[4] && rot8[31]) || (take_high && i_rot[4] && rot8[15]);
 endmodule

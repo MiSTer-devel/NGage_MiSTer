@@ -120,7 +120,7 @@ module arm925t_fetch #(
 	// packet bits. Only stored queue data appears at this boundary.
 	packet_t next_packet, pushed, head_next;
 	packet_t head_ff;
-	(* dont_retime *)packet_t front_ff;
+	(* dont_retime *) packet_t front_ff;
 	(* dont_retime *) logic pushed_head, redirected_head;
 	wire [7:0] next_select = {head_select[6:0], head_select[7]};
 	always_comb begin
@@ -144,7 +144,7 @@ module arm925t_fetch #(
 	// If the queue is empty or its single entry is popping, F2 is
 	// already at the next head. Neither case can see a full queue.
 	// Keep both variable-index head selects off the bypass enable.
-	(* keep *)wire bypass_slot = f2.valid && f2.epoch == epoch && !killed && !i_redirect && (count == 0 || (count == 1 && pop));
+	(* keep *) wire bypass_slot = f2.valid && f2.epoch == epoch && !killed && !i_redirect && (count == 0 || (count == 1 && pop));
 	wire bypass_head = bypass_slot && i_ack && !i_retry;
 	// synthesis translate_off
 	always @(posedge i_clk)

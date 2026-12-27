@@ -244,18 +244,10 @@ module arm925t_tlb #(
 	// -----------------------------------------------------------------------------
 
 	localparam [31:0] W = max(
-		20 + $clog2(
-			SECTION_TLB_ENTRIES
-		),
-		16 + $clog2(
-			LPAGE_TLB_ENTRIES
-		),
-		12 + $clog2(
-			SPAGE_TLB_ENTRIES
-		),
-		10 + $clog2(
-			FPAGE_TLB_ENTRIES)
-	);
+		20 + $clog2(SECTION_TLB_ENTRIES),
+		16 + $clog2(LPAGE_TLB_ENTRIES),
+		12 + $clog2(SPAGE_TLB_ENTRIES),
+		10 + $clog2(FPAGE_TLB_ENTRIES));
 
 	assign unused = |{i_address_nxt[9:0], tlb_address[9:0], i_address_nxt[31:W], tlb_address[31:W], u0, u1, u2, u3, u4,
 					  u5, setlb_ren, sptlb_ren, lptlb_ren, fptlb_ren};
@@ -340,7 +332,7 @@ module arm925t_tlb #(
 			// The walker's address a clock late (it does not change during a
 			// walk): the compare and the pointer read load this copy, not the
 			// register the walker's bus address is made from.
-			(* preserve, dont_retime *)logic [31:12] sp_page;
+			(* preserve, dont_retime *) logic [31:12] sp_page;
 
 			wire          sp_again_nxt = sp_last_valid && (sp_page == sp_last_page);
 

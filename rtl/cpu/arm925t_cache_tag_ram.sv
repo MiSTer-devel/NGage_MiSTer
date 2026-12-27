@@ -238,14 +238,14 @@ module arm925t_cache_tag_ram #(
 	logic [                 SET_W-1:0] hit_upd_set;
 	logic [                 WAY_W-1:0] hit_upd_way;
 	logic [`ARM925T_CACHE_TAG_WDT-1:0] tag_ram_wr_data;
-	logic                              tag_ram_wr_en;
+	logic tag_ram_wr_en;
 	logic [                 SET_W-1:0] tag_ram_wr_addr;  // The set written.
 	logic [                  WAYS-1:0] wr_sel;  // ARM925T: the way written, one-hot (none: no write).
 	logic [                 SET_W-1:0] rd_set;  // The set read, in every way.
 	logic [FLAT_W-1:0] rd_flat_ff, rd_flat_nxt;  // ARM925T: the clean walk's or line operation's line.
 	logic [             WAY_W-1:0] rd_way;  // ARM925T: its way.
 	logic [             SET_W-1:0] lk_set;  // ARM925T: the lookup's set.
-	logic                          take;  // ARM925T: a write-back beat is acknowledged
+	logic take;  // ARM925T: a write-back beat is acknowledged
 	logic [$clog2(CACHE_LINE/4):0] adr_ctr_inc;  // ARM925T: the next beat, from registers
 	logic beat_cur_ok, beat_inc_ok;
 	logic [2:0] cti_cur, cti_inc;
@@ -283,11 +283,11 @@ module arm925t_cache_tag_ram #(
 	assign lk_tag   = i_lookup_address[31-:TAG_W];
 	assign line_tag = i_line_addr[31-:TAG_W];
 
-	logic                                                   unused;
+	logic unused;
 	logic [    BLK_CTR_PAD-1:0]                             dummy;
 	logic [CACHE_LINE*8-32-1:0]                             line_dummy;
-	logic                                                   cache_unused0;
-	logic                                                   cache_unused1;
+	logic cache_unused0;
+	logic cache_unused1;
 	logic [           WAYS-1:0][          CACHE_LINE*8-1:0] w_dummy;
 	logic [           WAYS-1:0][`ARM925T_CACHE_TAG_WDT-1:0] w_dummy_1;
 
@@ -298,13 +298,8 @@ module arm925t_cache_tag_ram #(
 		else $fatal(2, "arm925t_cache_tag_ram: VALID_GROUP must be a power of two below the sets of a way.");
 	end
 
-	assign cache_unused0 = |{i_address[31:$clog2(
-		CACHE_LINE
-	)+SET_W], i_address[$clog2(
-		CACHE_LINE
-	)-1:0], i_lookup_address[$clog2(
-		CACHE_LINE
-	)-1:0]};
+	assign cache_unused0 = |{i_address[31:$clog2(CACHE_LINE)+SET_W], i_address[$clog2(CACHE_LINE)-1:0],
+		i_lookup_address[$clog2(CACHE_LINE)-1:0]};
 	assign cache_unused1 = |{i_address_nxt[31:$clog2(CACHE_LINE)+SET_W], i_address_nxt[$clog2(CACHE_LINE)-1:0]};
 	assign unused = |{dummy, line_dummy, i_wb_dat, cache_unused0, cache_unused1, w_dummy, w_dummy_1,
 					  pend_dirty};  // (read by the dirty RAMs only, which the I-cache has not)
@@ -803,8 +798,8 @@ module arm925t_cache_tag_ram #(
 				wire writing_back = state_ff == CACHE_CLEAN_WRITE;
 				wire clear_ack = writing_back && !(o_wb_stb_ff ? beat_inc_ok : beat_cur_ok);
 				wire clear_wait = writing_back && !beat_cur_ok;
-				(* keep *)wire write_ack = (line_clear || clear_ack) ? walk_here : pend_here;
-				(* keep *)wire write_wait = (line_clear || clear_wait) ? walk_here : pend_here;
+				(* keep *) wire write_ack = (line_clear || clear_ack) ? walk_here : pend_here;
+				(* keep *) wire write_wait = (line_clear || clear_wait) ? walk_here : pend_here;
 				wire dirty_write_here = i_wb_ack ? write_ack : write_wait;
 				// synthesis translate_off
 				always @(posedge i_clk)

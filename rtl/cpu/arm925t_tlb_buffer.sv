@@ -74,13 +74,13 @@ module arm925t_tlb_buffer #(
 	generate
 		if (1) begin : g_short
 			localparam int GEN_W = $clog2(DEPTH);
-			wire              invalidate = i_reset || i_inv;
+			wire invalidate = i_reset || i_inv;
 			logic [GEN_W-1:0] gen = '0;
 			logic [  GEN_W:0] stamps                                              [0:DEPTH-1];
 			logic [  GEN_W:0] gen_q;  // the entry read: {written, its generation}
-			logic             fwd;  // the read's own edge wrote its entry ...
-			logic             fresh;  // no invalidation since the read
-			wire              en = READ_THROUGH || i_clken;
+			logic fwd;  // the read's own edge wrote its entry ...
+			logic fresh;  // no invalidation since the read
+			wire en = READ_THROUGH || i_clken;
 			arm925t_ram #(
 				.WIDTH(WIDTH),
 				.DEPTH(DEPTH)
@@ -97,8 +97,11 @@ module arm925t_tlb_buffer #(
 			// The written bit starts clear. Colliding reads use fwd, so we
 			// never consume the RAM result of a simultaneous write.
 			initial for (int i = 0; i < DEPTH; i++) stamps[i] = '0;
-			always_ff @(posedge i_clk) begin
+			// The initialization above also writes this memory.
+			always @(posedge i_clk)
 				if (invalidate || (en && i_wen)) stamps[invalidate ? gen : i_waddr] <= {!invalidate, gen};
+
+			always_ff @(posedge i_clk) begin
 				if (en) gen_q <= stamps[i_raddr];
 				if (invalidate) gen <= gen == GEN_W'(DEPTH - 1) ? '0 : gen + 1'b1;
 				if (en) fwd <= i_wen && i_waddr == i_raddr;

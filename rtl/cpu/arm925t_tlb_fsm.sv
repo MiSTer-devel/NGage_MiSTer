@@ -140,7 +140,7 @@ module arm925t_tlb_fsm #(
 	logic wb_stb_nxt, wb_stb_ff;
 	logic wb_cyc_nxt, wb_cyc_ff;
 	logic [31:0] wb_adr_ff;
-	(* dont_retime *)logic [31:0] request_address_ff;
+	(* dont_retime *) logic [31:0] request_address_ff;
 	logic [31:0] address;
 	logic [3:0] wb_sel_nxt, wb_sel_ff;
 	logic [31:0] dff, dnxt;
@@ -208,10 +208,10 @@ module arm925t_tlb_fsm #(
 	(* dont_retime *) logic section_match, page_match;
 	// Compare both possible FAR values in parallel. A late cache hold
 	// selects two bits after the compares instead of steering 22 inputs.
-	(* keep *)wire next_section = i_next_far[31:20] == address[31:20];
-	(* keep *)wire held_section = i_far[31:20] == address[31:20];
-	(* keep *)wire next_page = next_section && i_next_far[19:10] == address[19:10];
-	(* keep *)wire held_page = held_section && i_far[19:10] == address[19:10];
+	(* keep *) wire next_section = i_next_far[31:20] == address[31:20];
+	(* keep *) wire held_section = i_far[31:20] == address[31:20];
+	(* keep *) wire next_page = next_section && i_next_far[19:10] == address[19:10];
+	(* keep *) wire held_page = held_section && i_far[19:10] == address[19:10];
 	always_ff @(posedge i_clk) begin
 		section_match <= i_hold_far ? held_section : next_section;
 		page_match    <= i_hold_far ? held_page : next_page;

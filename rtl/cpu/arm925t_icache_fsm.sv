@@ -140,17 +140,19 @@ module arm925t_icache_fsm #(
 	logic cache_inv_req_nxt, cache_inv_req_ff;
 	logic [$clog2(CACHE_LINE/4):0] adr_ctr_ff, adr_ctr_nxt;  // Needs to take on 0,1,2,3, ... CACHE_LINE/4
 
-	logic [                  31:0] address;
-	logic [                  31:0] phy_addr;
+	logic [31:0] address;
+	logic [31:0] phy_addr;
 
 	// ARM925T: a burst's next beat is chosen by the acknowledge between two
 	// candidates formed from registers, the current beat's and the next's,
 	// instead of being computed after it (timing).
-	logic                          take;
+	logic take;
 	logic [$clog2(CACHE_LINE/4):0] adr_ctr_inc;
 	logic beat_cur_ok, beat_inc_ok;
 	logic [2:0] cti_cur, cti_inc;
 	logic [31:0] fetch_adr_cur, fetch_adr_inc;  // the fill's beats
+	logic [$clog2(CACHE_LINE/4)-1:0] fetch_word_cur, fetch_word_inc;
+	wire install = state_ff == FILL_COMPLETE && !i_stall;
 
 	assign take          = o_wb_cyc_ff && (i_wb_ack | i_wb_err);
 	assign adr_ctr_inc   = adr_ctr_ff + {{$clog2(CACHE_LINE / 4) {1'd0}}, 1'd1};
@@ -163,7 +165,6 @@ module arm925t_icache_fsm #(
 	// ARM925T: rotate only the 16-byte demand fill's word index. The beat
 	// counter still counts from zero to three for EOB.
 	logic [$clog2(CACHE_LINE/4)-1:0] fetch_start_ff, fetch_start_nxt;
-	logic [$clog2(CACHE_LINE/4)-1:0] fetch_word_cur, fetch_word_inc;
 	logic fetch_wrap_ff, fetch_wrap_nxt;
 	assign fetch_word_cur = fetch_start_ff + adr_ctr_ff[$clog2(CACHE_LINE/4)-1:0];
 	assign fetch_word_inc = fetch_start_ff + adr_ctr_inc[$clog2(CACHE_LINE/4)-1:0];
@@ -219,7 +220,6 @@ module arm925t_icache_fsm #(
 	// permission and cacheability before using the translated address.
 	wire next_fill = CACHE_LINE == 16 && held_miss && i_fill_ok && i_rd && !i_busy && !i_fault && i_cache_en &&
 		i_cacheable && !i_cache_hit && fill_no_late_error_ff && !fill_fault_ff;
-	wire install = state_ff == FILL_COMPLETE && !i_stall;
 	assign o_dbg_icache[0] = state_ff == FETCH_SINGLE && take && o_wb_cti_ff == CTI_EOB;
 	assign o_dbg_icache[1] = state_ff == FETCH_SINGLE && o_wb_cyc_ff && !take;
 	// Pending means provisional execution, not physical bus occupancy. The

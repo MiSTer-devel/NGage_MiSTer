@@ -155,26 +155,16 @@ module arm925t_top #(
 	logic wb_cyc, wb_stb, wb_we;
 	logic [3:0] wb_sel;
 	logic [31:0] wb_dat, wb_idat;
-	logic [               31:0] wb_adr;
-	logic [                2:0] wb_cti;
-	logic                       wb_ack;
-	logic                       wb_err;
-	logic                       cpu_mmu_en;
-	logic                       cpu_mmu_en_d;  // ARM925T: its copy for the data side (arm925t_cp15)
+	logic [31:0] wb_adr;
+	logic [2:0] wb_cti;
+	logic wb_ack;
+	logic wb_err;
+	logic cpu_mmu_en;
+	logic cpu_mmu_en_d;  // ARM925T: its copy for the data side (arm925t_cp15)
 	logic [ARM925T_CPSR_MODE:0] cpu_cpsr;
-	logic                       cpu_mem_user;
+	logic cpu_mem_user;
 	logic [31:0] cpu_daddr, cpu_daddr_nxt, cpu_daddr_check;
 	logic [31:0] cpu_iaddr, cpu_iaddr_nxt, cpu_iaddr_check;
-	assign o_dbg_pc = cpu_iaddr; // ARM925T: debug overlay
-
-	// ARM925T: debug trace taps. A data access is done in a clock in which the
-	// data cache acks it and does not ask for it again (err2).
-	assign o_dbg_d_done  = cpu_dc_stb && data_ack && !dcache_err2;
-	assign o_dbg_d_we    = cpu_dc_we;
-	assign o_dbg_d_va    = cpu_daddr;
-	assign o_dbg_d_sel   = cpu_dc_sel;
-	assign o_dbg_d_wdata = cpu_dc_dat;
-	assign o_dbg_d_rdata = dc_data;
 	logic [ 7:0] dc_fsr;
 	logic [31:0] dc_far;
 	logic cpu_dc_en, cpu_ic_en, cpu_writebuffer_en;
@@ -245,6 +235,16 @@ module arm925t_top #(
 	logic instr_walk_ok;  // WALK_GATE
 	logic cpu_dwe_check, cpu_dre_check;
 	logic s_reset, s_fiq, s_irq;
+	assign o_dbg_pc = cpu_iaddr; // ARM925T: debug overlay
+
+	// ARM925T: debug trace taps. A data access is done in a clock in which the
+	// data cache acks it and does not ask for it again (err2).
+	assign o_dbg_d_done  = cpu_dc_stb && data_ack && !dcache_err2;
+	assign o_dbg_d_we    = cpu_dc_we;
+	assign o_dbg_d_va    = cpu_daddr;
+	assign o_dbg_d_sel   = cpu_dc_sel;
+	assign o_dbg_d_wdata = cpu_dc_dat;
+	assign o_dbg_d_rdata = dc_data;
 	logic cpu_align_fault;  // ARM925T
 	logic cpu_dline_req, cpu_dline_va, dc_line_done;  // ARM925T
 	logic [ 1:0] cpu_dline_op;  // ARM925T

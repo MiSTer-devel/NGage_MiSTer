@@ -153,7 +153,7 @@ module arm925t_tlb_check #(
 	end
 	// synthesis translate_on
 
-	logic   [               3:1]       match;
+	logic   [3:1]       match;
 
 	// 0: Small Page. ARM925T: one match and one set of results per way; the
 	// ways of a set never hold the same page (a page is installed only after

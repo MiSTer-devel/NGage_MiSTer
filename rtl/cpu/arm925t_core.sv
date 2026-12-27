@@ -17,7 +17,7 @@
 // candidate are registers of their own.
 // LOAD_CLASS: M, W and the skid record carry their load-ownership and
 // speculation classes as record bits (ld, sp), set where a record is formed
-// or changed, instead of decoding them from kind, last and dest every clock.
+// or changed, instead of decoding them from kind, last_uop and dest every clock.
 // W_CLASS: W's static completion terms (exception, coprocessor, SWP, block
 // writeback) are registers loaded from M's record when W takes it.
 // REDIRECT_EQ: W's redirect compares each load-word source with the
@@ -410,8 +410,8 @@ module arm925t_core #(
 		logic [5:0] format;
 		logic rd, wr;
 	} check_t;
-	(* dont_retime *)check_t check_ff;
-	(* dont_retime, maxfan = 32 *)logic   request_live;  // REQ_FF
+	(* dont_retime *) check_t check_ff;
+	(* dont_retime, maxfan = 32 *) logic   request_live;  // REQ_FF
 	(* dont_retime *) logic late_done, late_err, late_err2;  // REG_DONE
 	(* dont_retime *) logic [31:0] late_dat;
 	logic resp_err, resp_err2;
@@ -424,6 +424,11 @@ module arm925t_core #(
 	// the next state of both; it starts W's short-hit terms without
 	// w.memory's fanout. Equal to that term on every clock.
 	(* dont_retime *) logic w_hit_candidate;
+	logic wb_valid, wb_cfail, wb_pair, wb_last, wb_complete, wb_redirect;
+	logic wb_dabt, wb_pabt, wb_irq, wb_fiq, wb_swi, wb_und, wb_exception;
+	logic w_exception, w_serial, request, request_done, retry, defer_load, done;
+	logic [31:0] load_data;
+	logic quick_reload;
 	wire w_locked = i_dc_lock_owner;
 	// The query owner follows the exact W capture schedule. The cache
 	// checks the owner against the next lock, including a simultaneous clear
@@ -458,9 +463,9 @@ module arm925t_core #(
 	(* dont_retime *) logic wb_thumb;
 	(* dont_retime, maxfan = 32 *) logic predictor_clear;
 	(* dont_retime *) logic [31:0] wb_target, wb_repair_link;
-	(* dont_retime *)logic [2:0] wb_repair_pointer;
-	(* dont_retime *)logic [3:0] wb_repair_count;
-	(* dont_retime *)logic [1:0] wb_repair_action;
+	(* dont_retime *) logic [2:0] wb_repair_pointer;
+	(* dont_retime *) logic [3:0] wb_repair_count;
+	(* dont_retime *) logic [1:0] wb_repair_action;
 	(* dont_retime *) logic w_train, w_train_thumb, w_train_hit;
 	(* dont_retime *) logic [31:0] w_train_pc, w_train_target;
 	(* dont_retime *) logic [1:0] w_train_state, w_train_kind;
@@ -470,9 +475,6 @@ module arm925t_core #(
 	logic [31:0] f_address_nxt, f_address_check, f_address;
 	logic [31:0] cpsr, cpsr_next, wb_flags, wb_data0, wb_data1, return_target, psr_mask;
 	logic [5:0] wb_tag0, wb_tag1;
-	logic wb_valid, wb_cfail, wb_pair, wb_last, wb_complete, wb_redirect;
-	logic wb_dabt, wb_pabt, wb_irq, wb_fiq, wb_swi, wb_und, wb_exception;
-	logic w_exception, w_serial, request, request_done, retry, defer_load, done;
 	// ARMv4 indirect call: MOV LR, PC followed by LDR PC, [...].
 	// The MOV contributes PC+8, the address after the load. Remember
 	// it across stalls so the load's BTB entry pushes the same address
@@ -510,7 +512,6 @@ module arm925t_core #(
 	logic a_serial_continue;
 	(* dont_retime *) logic w_serial_continue;
 	wire cp_read = w.kind == CP && w.ins[20] && w.ins[19:16] != 7;
-	logic [31:0] load_data;
 	wire [31:0] vector_base = hivecs ? 32'hffff0000 : 32'd0;
 	function automatic [31:0] fcse(input logic [31:0] address);
 		return address[31:25] == 0 ? {o_pid[6:0], address[24:0]} : address;
@@ -525,7 +526,6 @@ module arm925t_core #(
 	// A registered PC return, like a completed hold, can skip the
 	// RAM restart when neither of the two saved records uses memory.
 	wire  resume_pair = memory_state == HOLD || memory_state == LOAD_RETURN;
-	logic quick_reload;
 	assign early_tag = {a_a_dest, d_dest};
 	assign early_valid = {a_a_write & {2{a_a_valid}}, a_s_write} &
 		{early_tag[3] != 15, early_tag[2] != 15, early_tag[1] != 15, early_tag[0] != 15};
@@ -554,7 +554,7 @@ module arm925t_core #(
 	// Move the tag comparisons and register exclusions out of the
 	// issue logic. On a flush or annul A's valid bit clears.
 	wire  d_spec = (d_kind == MEM || (d_kind == BLOCK && d_last)) && d_dest[0] != 15;
-	(* dont_retime *)logic a_spec;
+	(* dont_retime *) logic a_spec;
 	always_ff @(posedge i_clk) if (d_valid && a_execute_ready) a_spec <= d_spec;
 	assign load_valid = {
 		skid.valid && skid.ld,
@@ -1040,7 +1040,7 @@ module arm925t_core #(
 	// PC but still sees a new PID, exactly as a live FCSE lookup would.
 	logic [6:0] next_pid;
 	wire  [6:0] fetch_region = o_code_stall ? f_address[31:25] : f_address_check[31:25];
-	(* dont_retime *)logic [6:0] fetch_prefix;
+	(* dont_retime *) logic [6:0] fetch_prefix;
 	always_ff @(posedge i_clk)
 		if (i_reset) fetch_prefix <= 0;
 		else fetch_prefix <= fetch_region == 0 ? next_pid : fetch_region;
@@ -1169,7 +1169,7 @@ module arm925t_core #(
 	// eventual completion. A data abort is the only late class override.
 	// Architectural write enable, CPSR/exception control and trace remain
 	// qualified by completion in the original writeback control tree.
-	(* dont_retime *)logic [5:1] rf_static_class;
+	(* dont_retime *) logic [5:1] rf_static_class;
 	logic [5:0] rf_class;
 	// Classify M before it advances. Interrupt and exception identity
 	// remain unchanged through every cycle W holds the same instruction.

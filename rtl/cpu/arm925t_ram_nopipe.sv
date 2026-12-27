@@ -59,7 +59,8 @@ module arm925t_ram_nopipe #(
 	(* dont_retime *) logic [WIDTH-1:0] mem_rd_data;
 
 	always_ff @(posedge i_clk) if (i_rd_en) mem_rd_data <= mem[i_rd_addr];
-	always_ff @(posedge i_clk) if (i_wr_en) mem[i_wr_addr] <= i_wr_data;
+	// The initialization above also writes this memory.
+	always @(posedge i_clk) if (i_wr_en) mem[i_wr_addr] <= i_wr_data;
 
 	// A lookup and update of the same slot take a snapshot of the
 	// previous entry. Training is visible from the next lookup. This

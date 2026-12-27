@@ -158,8 +158,11 @@ module arm925t_execute #(
 		logic [3:0][1:0] take;  // FREE_SELECT: the late selects (take_of)
 	} a_t;
 	(* dont_retime *) a_t a;
+	(* keep, maxfan = 32 *) wire a_space;
 	(* dont_retime *) logic a_valid, prepared, holding;
 	(* dont_retime *) logic [3:0] flags;
+	logic [31:0] left_a, right_a, store_a, special_a, alu_result;
+	logic condition_pass, finish, accept, product_phase, mac_phase, will_write_flags;
 	// I/F follows executed same-mode MSRs, independently of retirement.
 	// Real bank/mode changes remain fenced until the W recovery.
 	(* dont_retime *) logic [1:0] interrupt_mask;
@@ -168,14 +171,14 @@ module arm925t_execute #(
 	assign msr_same_mode = !condition_pass || a.cpsr_low[4:0] == 5'h10 || right_a[4:0] == a.cpsr_low[4:0];
 	assign next_interrupt_mask = finish && a.kind == MSR && !a.ins[22] && a.ins[16] && condition_pass && !a.fault &&
 		a.cpsr_low[4:0] != 5'h10 && msr_same_mode ? right_a[7:6] : interrupt_mask;
-	(* dont_retime *)logic [ 3:0][31:0] held;
-	(* dont_retime *)logic [ 7:0]       held_amount;
-	(* dont_retime *)logic [ 4:0]       held_rot;  // SHIFT_PRE: held_amount's rotate amount
+	(* dont_retime *) logic [ 3:0][31:0] held;
+	(* dont_retime *) logic [ 7:0]       held_amount;
+	(* dont_retime *) logic [ 4:0]       held_rot;  // SHIFT_PRE: held_amount's rotate amount
 	// DSP_PRODUCT: the partial products have no reset (they are read only
 	// after product_phase writes them), so Quartus keeps them in the DSP
 	// blocks' output registers, which take only an asynchronous clear.
 	// No dont_retime here: it protects the registers from exactly that move.
-	(* dont_retime *)logic [63:0]       product_saved;
+	(* dont_retime *) logic [63:0]       product_saved;
 	logic [3:0][31:0] forwarded, operand;
 	(* dont_retime *) logic [3:0] s_pending;
 	logic [3:0] s_wait, a_wait;
@@ -245,12 +248,10 @@ module arm925t_execute #(
 	logic [ 1:0] shift_type;
 	logic [ 4:0] shift_rot;
 	logic shift_register, shift_carry, carry_preserve, rrx;
-	logic [31:0] left_a, right_a, store_a, special_a, alu_result;
 	// The only nonzero immediate register shifts admitted to A with
 	// Rm late are the byte moves selected in decode.
 	wire [31:0] byte_shifted = a.ins[5] ? (right_a >> {a.ins[11:10], 3'b000}) : (right_a << {a.ins[11:10], 3'b000});
 	logic [3:0] alu_flags, next_flags;
-	logic condition_pass, finish, accept, product_phase, mac_phase, will_write_flags;
 	logic [1:0] planned_writes;
 	logic [63:0] product, mac_result, mult_result;
 	logic [31:0] actual_target;
@@ -481,11 +482,11 @@ module arm925t_execute #(
 	// A late source can consume W on a hit. The owner picks the
 	// word independently of permission. If it misses, A retains
 	// the pending source and accepts only the corresponding return.
-	(* keep *)wire a_available = !(|a_block) && !writer_blocked && !start_product && !save_product;
+	(* keep *) wire a_available = !(|a_block) && !writer_blocked && !start_product && !save_product;
 	wire a_needs_hit = (|a_w) || follow_load;
 	wire a_ready = a_available && (!a_needs_hit || a_load_hit);
-	(* keep *)wire available_space = !a_valid || (a_available && i_ready);
-	(* keep, maxfan = 32 *)wire a_space = available_space && (!a_valid || !a_needs_hit || a_load_hit);
+	(* keep *) wire available_space = !a_valid || (a_available && i_ready);
+	assign a_space = available_space && (!a_valid || !a_needs_hit || a_load_hit);
 	always_ff @(posedge i_clk) begin
 		start_product <= a_space && (i_kind == MUL || i_kind == MULL);
 		save_product  <= product_phase && a.ins[21];

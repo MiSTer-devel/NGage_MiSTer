@@ -123,7 +123,7 @@ module arm925t_decode (
 		K_UND = 8, K_SWI = 9, K_BL_PREFIX = 10, K_BL_SUFFIX = 11, K_SWP = 12, K_MUL = 13, K_MULL = 14;
 	typedef struct packed {
 		logic [31:0] pc, ins, pc_base, next_pc, pred_target;
-		logic [15:0] raw, list, rest;
+		logic [15:0] raw, reg_mask, rest;
 		logic [4:0] mode, nregs;
 		logic [3:0] first_reg;
 		logic thumb, fault, und, align_pc, half_branch, paired;
@@ -208,9 +208,9 @@ module arm925t_decode (
 		d2.left = d2_q.first_uop ? fields.p.nregs : block_left;
 		d2.transfer_reg = d2_q.first_uop ? fields.p.first_reg : block_reg;
 	end
-	(* dont_retime *)logic [3:0][31:0] values;
-	(* dont_retime *)logic [3:0][ 3:0] write_through_match;
-	(* dont_retime *)logic [2:0][31:0] write_through_data;
+	(* dont_retime *) logic [3:0][31:0] values;
+	(* dont_retime *) logic [3:0][ 3:0] write_through_match;
+	(* dont_retime *) logic [2:0][31:0] write_through_data;
 	(* dont_retime *) logic matches_taken, matches_fallthrough;
 	(* dont_retime *) logic previous_prefix, prefix_valid;
 	(* dont_retime *) logic [31:0] previous_next_pc, prefix_target;
@@ -448,7 +448,7 @@ module arm925t_decode (
 		incoming.und = thumb_und;
 		incoming.align_pc = thumb_align;
 		incoming.half_branch = expanded[34];
-		incoming.list = reg_list;
+		incoming.reg_mask = reg_list;
 		incoming.rest = clear_first(reg_list);
 		incoming.nregs = popcount16(reg_list);
 		incoming.first_reg = first16(reg_list[14:0]);
@@ -497,10 +497,10 @@ module arm925t_decode (
 	assign front = (d1[0] & {$bits(packet_t) {head_select[0]}}) | (d1[1] & {$bits(packet_t) {head_select[1]}});
 	// Complete sums in parallel; instruction classification only selects a
 	// finished target and never selects the operands of its carry chain.
-	(* keep *)wire [31:0] arm_target = front.pc_base + {{6{front.ins[23]}}, front.ins[23:0], 2'b0};
-	(* keep *)wire [31:0] thumb_target = front.pc_base + {{7{front.ins[23]}}, front.ins[23:0], 1'b0};
-	(* keep *)wire [31:0] prefix_sum = front.pc_base + {{9{front.raw[10]}}, front.raw[10:0], 12'd0};
-	(* keep *)wire [31:0] suffix_sum = suffix_base + {20'd0, front.raw[10:0], 1'b0};
+	(* keep *) wire [31:0] arm_target = front.pc_base + {{6{front.ins[23]}}, front.ins[23:0], 2'b0};
+	(* keep *) wire [31:0] thumb_target = front.pc_base + {{7{front.ins[23]}}, front.ins[23:0], 1'b0};
+	(* keep *) wire [31:0] prefix_sum = front.pc_base + {{9{front.raw[10]}}, front.raw[10:0], 12'd0};
+	(* keep *) wire [31:0] suffix_sum = suffix_base + {20'd0, front.raw[10:0], 1'b0};
 	// A failed conditional LDM or STM has no transfers. Keep its first
 	// issue for the usual condition, fault and interrupt checks. Suppress
 	// the remaining beats only when the flags cannot change before A:
@@ -551,7 +551,7 @@ module arm925t_decode (
 		decoded.wb_offset = front.ins[23] ? $signed({1'b0, front.nregs, 2'b0}) : -$signed({1'b0, front.nregs, 2'b0});
 		decoded.offset = front.ins[23] ? (front.ins[24] ? 8'sd4 : 8'sd0) :
 			decoded.wb_offset + (front.ins[24] ? 8'sd0 : 8'sd4);
-		transfer_mode = front.ins[22] && !(front.ins[20] && front.list[15]) ? 5'h10 : front.mode;
+		transfer_mode = front.ins[22] && !(front.ins[20] && front.reg_mask[15]) ? 5'h10 : front.mode;
 		case (decoded.kind)
 			K_DP: begin
 				decoded.used[0] = front.ins[24:21] != 4'd13 && front.ins[24:21] != 4'd15;
@@ -616,7 +616,7 @@ module arm925t_decode (
 			K_MEM: decoded.writes = {front.ins[21] || !front.ins[24], front.ins[20]};
 			K_BLOCK:
 			decoded.writes = {
-				decoded.last_uop && front.ins[21] && !(front.ins[20] && front.list[front.ins[19:16]]), front.ins[20]
+				decoded.last_uop && front.ins[21] && !(front.ins[20] && front.reg_mask[front.ins[19:16]]), front.ins[20]
 			};
 			K_SWP: decoded.writes[0] = 1;
 			K_CP: decoded.writes[0] = front.ins[20] && front.ins[15:12] != 15;
@@ -661,7 +661,7 @@ module arm925t_decode (
 		end
 	end
 	assign o_early = issued.early;
-	(* dont_retime *)logic self_dep;
+	(* dont_retime *) logic self_dep;
 	logic d2_self_dep;
 	always_comb begin
 		d2_self_dep = 0;
@@ -862,7 +862,7 @@ module arm925t_decode (
 	wire allow_issue = !redirect_valid || redirect_in_d2;
 	wire d2_replace = !d2_valid || (d2.last_uop && allow_issue && (!out_valid || i_ready_payload));
 	wire head_ready = count != 0;
-	(* keep *)wire offer_head = head_ready && d2_replace;
+	(* keep *) wire offer_head = head_ready && d2_replace;
 	wire d2_load = offer_head && !o_hazard;
 	wire payload_en = !out_valid || i_ready_payload;
 	wire d1_load = count < 2;
@@ -992,7 +992,7 @@ module arm925t_decode (
 	// Prepare that choice alongside the issued MCR fence. A hazard
 	// suppresses the read enable for either kind of update.
 	wire offer_next = d2_valid && !d2.last_uop && allow_issue && (!out_valid || i_ready) && !i_flush && !i_reset;
-	(* keep *)wire offer_port3 = offer_next || (offer_head && (i_reset || (!mcr_hold && !keep_mcr)));
+	(* keep *) wire offer_port3 = offer_next || (offer_head && (i_reset || (!mcr_hold && !keep_mcr)));
 	wire update3 = offer_port3 && !o_hazard;
 	always_ff @(posedge i_clk) begin
 		if (d2_load) read_tag[2:0] <= o_rf_row[2:0];
@@ -1003,7 +1003,7 @@ module arm925t_decode (
 		if (!i_reset) begin
 			if (d2_valid && !d2.last_uop) begin
 				assert (|d2.remaining && next_bank == bank(
-					{1'b0, next_register}, d2.p.ins[22] && !(d2.p.ins[20] && d2.p.list[15]) ? 5'h10 : d2.p.mode
+					{1'b0, next_register}, d2.p.ins[22] && !(d2.p.ins[20] && d2.p.reg_mask[15]) ? 5'h10 : d2.p.mode
 				))
 				else $fatal(1, "Block read selected the wrong register bank");
 			end
@@ -1146,7 +1146,7 @@ module arm925t_decode (
 				if (((d2.kind == K_CP && (!d2.p.ins[20] || d2.p.ins[19:16] == 7 || d2.p.ins[15:12] == 15)) ||
 					 (d2.kind == K_MSR && (d2.p.ins[22] || d2.p.ins[16])) || d2.kind == K_SWP || d2.kind == K_SWI ||
 					 d2.kind == K_UND || d2.p.fault || (d2.kind == K_DP && d2.p.ins[20] && d2.dest[0] == 15) ||
-					 (d2.kind == K_BLOCK && d2.p.ins[22] && d2.p.ins[20] && d2.p.list[15] && d2.last_uop)))
+					 (d2.kind == K_BLOCK && d2.p.ins[22] && d2.p.ins[20] && d2.p.reg_mask[15] && d2.last_uop)))
 					fenced <= 1;
 				out_valid <= 1;
 				if (d2.kind == K_BL_PREFIX) prefix_valid <= !d2.p.fault;
@@ -1156,7 +1156,7 @@ module arm925t_decode (
 					d2_q.first_uop <= 0;
 					block_left <= d2.left - 1'b1;
 					d2_q.last_uop <= d2.left == 2 || end_next;
-					d2_q.writes[1] <= d2.left == 2 && d2.p.ins[21] && !(d2.p.ins[20] && d2.p.list[d2.p.ins[19:16]]);
+					d2_q.writes[1] <= d2.left == 2 && d2.p.ins[21] && !(d2.p.ins[20] && d2.p.reg_mask[d2.p.ins[19:16]]);
 					d2_q.remaining <= next_remaining;
 					block_reg <= next_register;
 					block_offset <= d2.offset + 8'sd4;

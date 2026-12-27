@@ -213,34 +213,34 @@ module arm925t_dcache_fsm #(
 	// Variables
 	// ----------------------------------------------------------------------------
 
-	logic                        cache_dirty;
-	logic                        defer_writeback;
-	wire                         victim_alias = i_victim_alias;
+	logic cache_dirty;
+	logic defer_writeback;
+	wire victim_alias = i_victim_alias;
 
 	// ARM925T: keep the one-hot control boundary. Retiming these bits through
 	// the output muxes reconnects cache writes to the whole next-state tree.
-	(* dont_retime *)logic [NUMBER_OF_STATES-1:0] state_ff;
+	(* dont_retime *) logic [NUMBER_OF_STATES-1:0] state_ff;
 	logic [NUMBER_OF_STATES-1:0] state_nxt;
-	logic [                31:0] buf_ff                        [(CACHE_LINE/4)-1:0];
-	logic [                31:0] buf_nxt                       [(CACHE_LINE/4)-1:0];
+	logic [31:0] buf_ff                        [(CACHE_LINE/4)-1:0];
+	logic [31:0] buf_nxt                       [(CACHE_LINE/4)-1:0];
 	logic cache_clean_req_nxt, cache_clean_req_ff;
 	logic cache_inv_req_nxt, cache_inv_req_ff;
 	logic line_req_nxt, line_req_ff;  // ARM925T
 	logic [$clog2(CACHE_LINE/4):0] adr_ctr_ff, adr_ctr_nxt;  // Needs to take on 0,1,2,3, ... CACHE_LINE/4
 
 	// From/to processor
-	logic [                      31:0] address;
-	logic                              wr;
-	logic [                      31:0] din;
-	logic [                       3:0] ben;  // Valid only for writes.
+	logic [31:0] address;
+	logic wr;
+	logic [31:0] din;
+	logic [3:0] ben;  // Valid only for writes.
 	logic [          CACHE_LINE*8-1:0] cache_line;
 	logic [`ARM925T_CACHE_TAG_WDT-1:0] cache_tag;  // Tag
-	logic [                      31:0] phy_addr;
+	logic [31:0] phy_addr;
 
 	// ARM925T: a burst's next beat is chosen by the acknowledge between two
 	// candidates formed from registers, the current beat's and the next's,
 	// instead of being computed after it (timing).
-	logic                              take;
+	logic take;
 	logic [    $clog2(CACHE_LINE/4):0] adr_ctr_inc;
 	logic beat_cur_ok, beat_inc_ok;
 	logic [2:0] cti_cur, cti_inc;
@@ -255,20 +255,17 @@ module arm925t_dcache_fsm #(
 	assign beat_inc_ok = {{ADR_PAD{1'd0}}, adr_ctr_inc} <= ((CACHE_LINE / 4) - 1);
 	assign cti_cur = ({{ADR_PAD{1'd0}}, adr_ctr_ff} != ((CACHE_LINE / 4) - 1)) ? CTI_BURST : CTI_EOB;
 	assign cti_inc = ({{ADR_PAD{1'd0}}, adr_ctr_inc} != ((CACHE_LINE / 4) - 1)) ? CTI_BURST : CTI_EOB;
-	assign fetch_word_cur = adr_ctr_ff[$clog2(
-		CACHE_LINE/4
-	)-1:0] + ((CACHE_LINE == 16) ? address[$clog2(
-		CACHE_LINE
-	)-1:2] : '0);
-	assign fetch_word_inc = adr_ctr_inc[$clog2(
-		CACHE_LINE/4
-	)-1:0] + ((CACHE_LINE == 16) ? address[$clog2(
-		CACHE_LINE
-	)-1:2] : '0);
+	assign fetch_word_cur = adr_ctr_ff[$clog2(CACHE_LINE/4)-1:0] +
+		((CACHE_LINE == 16) ? address[$clog2(CACHE_LINE)-1:2] : '0);
+	assign fetch_word_inc = adr_ctr_inc[$clog2(CACHE_LINE/4)-1:0] +
+		((CACHE_LINE == 16) ? address[$clog2(CACHE_LINE)-1:2] : '0);
 	assign fetch_adr_cur = {phy_addr[31:$clog2(CACHE_LINE)], fetch_word_cur, 2'b00};
 	assign fetch_adr_inc = {phy_addr[31:$clog2(CACHE_LINE)], fetch_word_inc, 2'b00};
 	assign o_wb_bte_nxt = (state_ff[FETCH_SINGLE] && CACHE_LINE == 16) ? 2'b01 : 2'b00;
 	logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] way;  // ARM925T: the line's way
+	localparam integer LINE_W = $clog2(CACHE_LINE);
+	localparam integer SET_W  = $clog2(`ARM925T_CACHE_BYTES / WAYS / CACHE_LINE);
+	logic        critical_take;
 	// ARM925T: there is only one background fill. Hit-under-miss
 	// accesses do not start another one. Keep its binary destination
 	// until the critical word returns and decode only the write port.
@@ -305,8 +302,7 @@ module arm925t_dcache_fsm #(
 	logic wt_hit, wt_dirty;  // ARM925T: write-through store.
 	logic [ 5:0] ldfmt;  // ARM925T: format of a background load.
 	logic [31:0] unc_dat_ff;  // ARM925T: registered bus response
-	(* dont_retime *)logic [31:0] reg_dat_ff;  // ARM925T: background load value
-	logic        critical_take;
+	(* dont_retime *) logic [31:0] reg_dat_ff;  // ARM925T: background load value
 	logic        unc_err_ff;  // ARM925T
 	logic        uncached_ff;  // excludes write-through stores
 
@@ -511,10 +507,9 @@ module arm925t_dcache_fsm #(
 	generate
 		for (k = 0; k < CACHE_LINE / 4; k++) begin : g_buffer_word
 			for (b = 0; b < 4; b++) begin : g_byte
-				assign buf_nxt[k][b*8+:8] = !state_ff[FETCH_SINGLE] ? buf_ff[k][b*8+:8] : (wr && address[$clog2(
-					CACHE_LINE
-				)-1:2] == k && ben[b]) ?
-					din[b*8+:8] : (take && fetch_word_cur == k) ? i_wb_dat[b*8+:8] : buf_ff[k][b*8+:8];
+				assign buf_nxt[k][b*8+:8] = !state_ff[FETCH_SINGLE] ? buf_ff[k][b*8+:8] :
+					(wr && address[$clog2(CACHE_LINE)-1:2] == k && ben[b]) ? din[b*8+:8] :
+					(take && fetch_word_cur == k) ? i_wb_dat[b*8+:8] : buf_ff[k][b*8+:8];
 			end
 		end
 	endgenerate
@@ -525,8 +520,6 @@ module arm925t_dcache_fsm #(
 	// fault-capable uncached/WT accesses and TLB walks never use these slots.
 	// Register the line exclusions one stage before the access; freeze
 	// them with the CPU. On the miss-accept edge use the live victim/context.
-	localparam integer LINE_W = $clog2(CACHE_LINE);
-	localparam integer SET_W  = $clog2(`ARM925T_CACHE_BYTES / WAYS / CACHE_LINE);
 	logic line_safe_ff, line_safe_nxt;
 	logic victim_safe_ff, victim_safe_nxt;
 	logic [1:0] install_delay_ff;
@@ -701,11 +694,8 @@ module arm925t_dcache_fsm #(
 	assign o_cache_way = way;
 	assign o_cache_tag[`ARM925T_CACHE_TAG__TAG] = o_live_lookup ? i_address[`ARM925T_VA__CACHE_TAG] :
 		address[`ARM925T_VA__CACHE_TAG];
-	assign o_cache_tag[`ARM925T_CACHE_TAG__PA] = o_live_lookup ? i_phy_addr[31:$clog2(
-		CACHE_LINE
-	)] : phy_addr[31:$clog2(
-		CACHE_LINE
-	)];
+	assign o_cache_tag[`ARM925T_CACHE_TAG__PA] = o_live_lookup ? i_phy_addr[31:$clog2(CACHE_LINE)] :
+		phy_addr[31:$clog2(CACHE_LINE)];
 	generate
 		for (k = 0; k < CACHE_LINE / 4; k++) begin : g_fill_line
 			assign fill_line[k*32+:32] = buf_ff[k];
@@ -736,13 +726,8 @@ module arm925t_dcache_fsm #(
 	// and data by source in parallel with the last-beat test. A write-back
 	// never crosses its line, so only the word index can change on ACK.
 	// UNLOCK_REG can start the first write-back beat during installation.
-	wire [$clog2(
-CACHE_LINE/4
-)-1:0] clean_word = take ? adr_ctr_inc[$clog2(
-		CACHE_LINE/4
-	)-1:0] : adr_ctr_ff[$clog2(
-		CACHE_LINE/4
-	)-1:0];
+	wire [$clog2(CACHE_LINE/4)-1:0] clean_word = take ?
+		adr_ctr_inc[$clog2(CACHE_LINE/4)-1:0] : adr_ctr_ff[$clog2(CACHE_LINE/4)-1:0];
 	wire [31:0] clean_address = {cache_tag[`ARM925T_CACHE_TAG__PA], clean_word, 2'b00};
 	wire [31:0] clean_data = take ? clean_single_d(cache_line, adr_ctr_inc) : clean_single_d(cache_line, adr_ctr_ff);
 	wire [31:0] first_address = {cache_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE) {1'b0}}};
