@@ -84,6 +84,11 @@ SPMark04 3D Game ran at 10.19 fps and Contacts was 6.75% slower than the
 QD. Both Super Monkey Ball loops ran 2.3% slower and triangle setup 5.6%
 slower. Sega Rally's span and Asphalt's double lookup were 1% faster.
 
+On 27 December 2026 SPMark04 and QDBench ran again with
+[NGage_20261227.rbf](../releases/NGage_20261227.rbf?raw=true). All 15
+QDBench loops were within 0.3% of the 26 December build. SPMark04's six
+graphics and image tests were within 0.4%. 3D Game ran at 10.21 fps.
+
 The repository includes the [QDBench](../tools/phonebench/results/)
 and [QDProbe](../tools/phoneprobe/results/) logs from several builds.
 The archived November QDProbe phone run predates the reset.
@@ -112,8 +117,23 @@ partial writes. An in-game timer alone also misses visible stalls.
 
 ## FPGA timing
 
-Both releases and the 26 December build met timing at 104 MHz in
+All three releases and the 26 December build met timing at 104 MHz in
 Quartus Prime Lite 17.0.2. The 13 December phone comparison used seed 6.
+
+### 27 December 2026
+
+[NGage_20261227.rbf](../releases/NGage_20261227.rbf?raw=true)
+used [fitter seed 5](https://github.com/MiSTer-devel/NGage_MiSTer/actions/runs/52052993488/job/160948253488).
+
+| Check | Worst slack across four corners |
+| --- | ---: |
+| Setup | +0.037 ns |
+| Hold | +0.078 ns |
+| Recovery | +3.633 ns |
+| Removal | +0.512 ns |
+
+The fit used 32,560 ALMs, 40,612 registers, 407 M10Ks and 46 DSP blocks.
+The RBF SHA-256 is `ddc4e57dbee6af1712b3544804d2b2d9148e2871bfd6029e1316400739cd07f5`.
 
 ### 26 December 2026
 
