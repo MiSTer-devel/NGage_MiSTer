@@ -1,4 +1,4 @@
-# A can use a W hit immediately. The shifter still waits for S.
+# A trusted W hit can supply operands to S and A on its first clock.
 # A blocked request now registers its response before a restart.
 # S captures the address adder inputs. Plain and post-indexed bases can arrive in A.
 # The S base can take a trusted hit directly into its register.
@@ -15,8 +15,8 @@ dp_regshift_pc 3 12
 ldr_independent 3 3
 ldr_alu 4 4
 ldr_base 4 4
-ldr_shift_amount 7 7
-ldr_shift_value 6 6
+ldr_shift_amount 6 6
+ldr_shift_value 5 5
 ldr_store 4 4
 ldrb 4 4
 ldrh 4 4

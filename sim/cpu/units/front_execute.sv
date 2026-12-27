@@ -307,7 +307,7 @@ module arm925t_front_execute #(
         .i_ras_pointer(d_ras_pointer),
         .i_ras_count(d_ras_count),
         .i_mw_value(mw_value),
-        .i_w_result(mw_value[1][0]),.i_w_word(32'd0),
+        .i_w_word(32'd0),
         .i_mw_tag(mw_tag),
         .i_mw_valid(mw_write&{{2{mw_valid[1]}},{2{mw_valid[0]}}}),
         .i_ready(i_ready),

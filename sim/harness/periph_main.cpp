@@ -61,6 +61,8 @@
 #include "sdram_model.h"
 #include "sdram_address.h"
 
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <cstring>
 #include <fstream>
@@ -516,7 +518,7 @@ void test_mdi(Bench &b) {
 		CHECK_EQ(b.rd16(d2m + 2 * ((248 + i) % 250)), reply[i], "wrapped RF version reply");
 	}
 
-	printf("Native E8 PCM over the MDI rings\n");
+	printf("Native F3 tones and E8 PCM over the MDI rings\n");
 	b.wr16(ctsi, 0x0600);
 	b.wr(m2d_ptr, 0);
 	b.wr(d2m_ptr, 0);
@@ -528,7 +530,7 @@ void test_mdi(Bench &b) {
 		}
 		b.wr16(m2d_ptr, input_head);
 		b.run(256);
-		CHECK_EQ(b.rd16(m2d_ptr + 2), input_head, "DSP consumed the PCM command");
+		CHECK_EQ(b.rd16(m2d_ptr + 2), input_head, "DSP consumed the audio command");
 	};
 	auto receive = [&](uint16_t command, uint16_t value) {
 		uint64_t deadline = b.cyc + 80000;
@@ -544,6 +546,71 @@ void test_mdi(Bench &b) {
 		b.wr16(d2m_ptr + 2, output_tail);
 		if (!queued()) b.wr16(ctsi, 0x0600);
 	};
+	auto tone = [&](uint16_t flags, uint16_t gain, uint16_t f1, uint16_t f2) {
+		send({0x127C, 0x00F3, 0x000C, 0x0029, 0, flags, gain, f1, f2});
+	};
+	auto capture = [&](unsigned count) {
+		std::vector<int16_t> samples;
+		for (unsigned i = 0; i < count; ++i) {
+			b.run(i % 3 == 2 ? 2166 : 2167); // 104 MHz / 48 kHz
+			CHECK_EQ(b.t->audio_l, b.t->audio_r, "tone reaches both channels");
+			samples.push_back((int16_t)b.t->audio_l);
+		}
+		return samples;
+	};
+	// Measure each component independently of the phase when sampling starts.
+	auto amplitude = [](const std::vector<int16_t> &samples, unsigned hz) {
+		double x = 0, y = 0;
+		for (unsigned i = 0; i < samples.size(); ++i) {
+			double angle = 2 * std::acos(-1.0) * hz * i / 48000;
+			x += samples[i] * std::cos(angle);
+			y += samples[i] * std::sin(angle);
+		}
+		return 2 * std::hypot(x, y) / samples.size();
+	};
+	// Key 5 in the General profile on NEM-4 4.03 and QD 4.10. Only
+	// byte 13 of the second frame changes with the keypad level.
+	auto volume = [&](uint16_t level, uint16_t mode, uint16_t path) {
+		send({0x127C, 0x00F3, 0x001A, 0x0129, 1, 0x050F, level, mode,
+		      0, path, 0, 0xFFFF, 0, 0, 0, 0});
+	};
+	auto key5 = [&]() {
+		send({0x127C, 0x00F3, 0x001A, 0x0129, 0, 0x00E1, 0x5FFF, 0x14E0,
+		      0x0C08, 0, 0, 0, 0xFF0A, 0xFF00, 0x000A, 0});
+	};
+	auto check_key = [&](int expected) {
+		auto key = capture(600);
+		for (unsigned hz : {770, 1336})
+			CHECK(std::abs(amplitude(key, hz) - expected) < expected * 0.06,
+			      "key 5 component at %u Hz, expected amplitude %d", hz, expected);
+	};
+	key5();
+	volume(0x0507, 0x0022, 1);
+	volume(0x0507, 0x0022, 1); // repeated writes must not compound
+	check_key(0x1800);
+	volume(0x050D, 0x0022, 1);
+	check_key(0x3000);
+	volume(0x0503, 0x0022, 1);
+	volume(0x050D, 0x0020, 1); // idle
+	volume(0x050D, 0x0022, 0x010A); // startup
+	send({0x127C, 0x00F3, 0x000C, 0x0129, 1, 0x050F, 0x050D, 0x0022, 0});
+	check_key(0x0C00);
+	tone(0x00E0, 0x5FFF, 0x14E0, 0x0C08);
+	volume(0x0504, 0x0020, 1); // NEM-4 after release
+	volume(0x0509, 0x0020, 1); // QD after release
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "release silences both oscillators");
+	send({0x127C, 0x00F3, 0x000A, 0x0029, 0, 0x00E1, 0x5FFF, 0x14E0});
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "short tone frame cannot reuse the last frequency");
+	tone(0x00E1, 0x2000, 0x1B80, 0);
+	auto beep = capture(600);
+	CHECK(std::abs(amplitude(beep, 1760) - 0x2000) < 100, "single beep uses the full requested gain");
+	tone(0x00E1, 0x2000, 0, 0);
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "zero frequency pair is silent");
+	CHECK_EQ(b.rd16(d2m_ptr), output_tail, "F3 commands have no reply");
+
 	constexpr uint32_t a0 = 0x0A061000, a1 = 0x0A063BC0;
 	for (unsigned i = 0; i < 64; ++i) {
 		b.sd_poke(a0 + i, i & 1 ? 0x20 : 0);
@@ -563,7 +630,16 @@ void test_mdi(Bench &b) {
 	b.run(65000);
 	CHECK_EQ((int16_t)b.t->audio_l, 0x2000, "first SDRAM buffer produces positive PCM");
 	CHECK_EQ((int16_t)b.t->audio_r, 0x2000, "mono samples reach both outputs");
-	b.run(195000);
+	// Fit a full cycle plus pipeline startup inside each buffer. The
+	// second half spans 2 to 3 ms after playback starts (16 samples).
+	tone(0x00E1, 0xFFFF, 0, 12000); // 3 kHz in the second slot
+	auto positive = capture(24);
+	CHECK_EQ(*std::max_element(positive.begin(), positive.end()), 32767, "positive mix saturates");
+	b.run(119000);
+	auto negative = capture(20);
+	CHECK_EQ(*std::min_element(negative.begin(), negative.end()), -32768, "negative mix saturates");
+	tone(0x00E0, 0, 0, 0);
+	b.run(6500);
 	CHECK_EQ((int16_t)b.t->audio_l, -0x2000, "refill buffer produces negative PCM");
 	receive(0x002b, 32);
 	b.run(6500);
@@ -598,7 +674,12 @@ void test_mdi(Bench &b) {
 		b.wr16(ctsi, 0x0600);
 	}
 
+	tone(0x00E1, 0x5FFF, 0x1B80, 0);
+	b.run(6500);
+	CHECK(b.t->audio_l != 0, "tone plays after PCM stop");
 	b.wr16(control, 0);
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "link shutdown silences a held tone");
 	b.wr16(ctsi, 0x0600);
 	b.wr16(0x0C150010, 0x0600);
 	b.wr(INTC + 0x0C, 1u << 25);
@@ -1173,7 +1254,8 @@ struct Mmc {
 	// written, its DMA (channel 5) started at once, then command idle, data
 	// idle and the DMA awaited in any order (0x503F5888-0x503F5A94). The SDRAM
 	// side's width changes from block to block. Returns the last status.
-	uint32_t multi(bool write, uint32_t lba, int nblk, uint32_t sdaddr, const char *what) {
+	// lba is always in 512-byte sectors, even for a 1024-byte read.
+	uint32_t multi(bool write, uint32_t lba, int nblk, uint32_t sdaddr, const char *what, uint32_t len = 512) {
 		uint32_t st = 0;
 		for (int k = 0; k < nblk; k++) {
 			bool first = k == 0, last = k == nblk - 1;
@@ -1183,16 +1265,16 @@ struct Mmc {
 			} else if (last) {
 				b.wr(MMC + 0x1C, 12); b.wr(MMC + 0x20, 0);
 			}
-			b.wr(MMC + 0x08, 0x200);
+			b.wr(MMC + 0x08, len);
 			uint32_t ty = first ? (write ? 5 : 8) : last ? (write ? 7 : 10) : (write ? 6 : 9);
 			b.wr(MMC + 0x04, ty << 2 | 1);
 			int n = 120;
 			while ((b.rd(MMC + 0x04) & 1) && --n > 0) {}
 			static const uint32_t widths[3] = {0x20, 0x08, 0x10};
 			// the count is in source units: FIFO bytes for a read, the SDRAM width for a write
-			uint32_t w = widths[k % 3], units = write ? 512 / (w == 0x20 ? 4 : w == 0x10 ? 2 : 1) : 512;
-			if (write) b.dma_setup(5, sdaddr + 512 * k, 4, w, 0x10120624, 0, 0x08, units);
-			else       b.dma_setup(5, 0x10120624, 0, 0x08, sdaddr + 512 * k, 4, w, units);
+			uint32_t w = widths[k % 3], units = write ? len / (w == 0x20 ? 4 : w == 0x10 ? 2 : 1) : len;
+			if (write) b.dma_setup(5, sdaddr + len * k, 4, w, 0x10120624, 0, 0x08, units);
+			else       b.dma_setup(5, 0x10120624, 0, 0x08, sdaddr + len * k, 4, w, units);
 			b.dma_start(5, 2);
 			uint64_t limit = b.cyc + 4000000;
 			while (b.cyc < limit && !(b.dma_done(5) && !((st = status()) & 0xC))) {}
@@ -1428,20 +1510,23 @@ void test_mmc(Bench &b) {
 
 // A real game card's image (tools/mkcard.py's OUT.mmc: the sectors, then the
 // NGAGEMMC trailer with the card's CID/CSD): identification, its CID and CSD,
-// and the first 16 sectors read as two 4 KB transfers, against the file.
+// and 4 KB transfers at the native read length, against the file.
 // Local test data, not in the repository: skipped when the file is absent.
 void test_card(Bench &b, const std::string &path) {
-	std::ifstream f(path, std::ios::binary);
+	std::ifstream f(path, std::ios::binary | std::ios::ate);
 	if (!f) { printf("game card: %s not found, skipped\n", path.c_str()); return; }
-	std::vector<uint8_t> img((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-	if (img.size() < 32 * 512 || memcmp(img.data() + img.size() - 512, "NGAGEMMC", 8)) {
+	std::vector<uint8_t> data(f.tellg());
+	f.seekg(0);
+	if (!f.read(reinterpret_cast<char *>(data.data()), data.size()) || data.size() < 32 * 512 ||
+			memcmp(data.data() + data.size() - 512, "NGAGEMMC", 8)) {
 		sim::fail("game card: %s has no NGAGEMMC trailer", path.c_str());
 		return;
 	}
 	printf("game card %s\n", path.c_str());
+	mount(b, std::move(data), true);
+	const auto &img = b.hps.img;
 	const uint8_t *tr = img.data() + img.size() - 512;
 	Mmc m(b);
-	mount(b, img, true);
 	m.cmd(0, 0, 0x01);
 	uint32_t ocr = 0;
 	int tries = 0;
@@ -1461,14 +1546,24 @@ void test_card(Bench &b, const std::string &path) {
 	CHECK_EQ(m.cmd(9, 0x00010000, 0x0D), 0x100, "game card CMD9");
 	r2(tr + 32, "CSD");
 	m.cmd(7, 0x00010000, 0x05); m.resp();
-	m.cmd(16, 512, 0x05); m.resp();
-	m.multi(false, 0, 8, SD + 0xE00000, "game card sectors 0-7");
-	m.multi(false, 8, 8, SD + 0xE00000 + 4096, "game card sectors 8-15");
-	int bad = 0;
-	for (int i = 0; i < 16 * 512; i++)
-		if (b.sd_byte(SD + 0xE00000 + i) != img[i] && bad++ < 3) sim::fail("game card: byte %d is %02x, want %02x", i, b.sd_byte(SD + 0xE00000 + i), img[i]);
-	CHECK_EQ(bad, 0, "game card sector bytes wrong");
-	printf("  CID %02x%02x... read, sectors 0-15 match (sector 0 ends %02x%02x)\n", tr[16], tr[17], img[510], img[511]);
+	const uint32_t len = 1u << (tr[32 + 5] & 15);
+	if (len != 512 && len != 1024) {
+		sim::fail("game card: unsupported read block size %u", len);
+		return;
+	}
+	m.cmd(16, len, 0x05);
+	CHECK_EQ(m.resp() >> 16, 0, "game card CMD16");
+	for (uint32_t offset : {0u, 4096u, 1u << 30}) {
+		if (offset + 4096 > img.size() - 512) continue;
+		m.multi(false, offset / 512, 4096 / len, SD + 0xE00000, "game card CMD18", len);
+		for (int i = 0; i < 4096; i++) {
+			if (b.sd_byte(SD + 0xE00000 + i) != img[offset + i]) {
+				sim::fail("game card: wrong byte at %08x", offset + i);
+				break;
+			}
+		}
+		printf("  %u-byte blocks at %08x checked\n", len, offset);
+	}
 }
 
 // -------------------------------------------------------------------------

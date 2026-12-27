@@ -537,16 +537,27 @@ module lcd_panel #(
 	end
 
 	// S2: display line to memory line (vertical scroll), partial area
+	// Only commands change the scroll and partial settings: what depends on
+	// them alone is ready in registers, a clock after the command.
+	logic [15:0] scr_end, scr_off, scr_wrap;
+	logic        ptl_fwd;
+	always_ff @(posedge clk) begin
+		scr_end  <= tfa + vsa;
+		scr_off  <= ssa - tfa;
+		scr_wrap <= ssa - scr_end;
+		ptl_fwd  <= sr <= er;
+	end
+
 	logic [15:0] line, mrow, sum, prow;
 	logic        in_ptl;
 	always_comb begin
 		line = {8'd0, s1_y};
 		mrow = line;
-		sum  = ssa + (line - tfa);
-		if (!nem4 && scroll && line >= tfa && line < tfa + vsa)
-			mrow = (sum >= tfa + vsa) ? sum - vsa : sum;
+		sum  = line + scr_off;
+		if (!nem4 && scroll && line >= tfa && line < scr_end)
+			mrow = (sum >= scr_end) ? line + scr_wrap : sum;
 		prow   = ml ? 16'(H - 1) - mrow : mrow;
-		in_ptl = (sr <= er) ? (prow >= sr && prow <= er) : (prow >= sr || prow <= er);
+		in_ptl = ptl_fwd ? (prow >= sr && prow <= er) : (prow >= sr || prow <= er);
 	end
 
 	always_ff @(posedge clk) begin
