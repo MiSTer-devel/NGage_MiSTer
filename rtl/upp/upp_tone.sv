@@ -39,19 +39,34 @@ module upp_tone #(
         15'd32137, 15'd32213, 15'd32285, 15'd32351, 15'd32412, 15'd32469, 15'd32521, 15'd32567,
         15'd32609, 15'd32646, 15'd32678, 15'd32705, 15'd32728, 15'd32745, 15'd32757, 15'd32765
     };
-    function automatic logic signed [15:0] sine(input logic [8:0] angle);
-        logic [6:0] index_q;
-        logic signed [15:0] magnitude;
-        begin
-            index_q = angle[7] ? -angle[6:0] : angle[6:0];
-            magnitude = angle[7:0] == 8'h80 ? 16'sh7fff : $signed({1'b0, SINE[index_q]});
-            sine = angle[8] ? -magnitude : magnitude;
-        end
+    // {half, peak, index} of an angle: the table's index runs back down in the
+    // second quadrant, and the peak itself is not in the table.
+    function automatic logic [8:0] fold(input logic [8:0] angle);
+        fold = {angle[8], angle[7:0] == 8'h80, angle[7] ? -angle[6:0] : angle[6:0]};
     endfunction
 
     logic [14:0] pending_gain, gain;
     logic [15:0] freq_a, freq_b;
     logic [23:0] phase_a, phase_b;
+
+    // The pitch product and the sine lookup take clocks of their own. Phases
+    // change only at a tick and ticks are some 2,000 clocks apart, so both
+    // have settled long before the next one uses them.
+    logic [23:0] step_a, step_b;
+    logic [8:0]  fold_a, fold_b;
+    logic        half_a, half_b;
+    logic [14:0] size_a, size_b;
+    always_ff @(posedge clk) begin
+        step_a <= pitch(freq_a);
+        step_b <= pitch(freq_b);
+        fold_a <= fold(phase_a[23:15]);
+        fold_b <= fold(phase_b[23:15]);
+        half_a <= fold_a[8];
+        half_b <= fold_b[8];
+        size_a <= fold_a[7] ? 15'h7fff : SINE[fold_a[6:0]];
+        size_b <= fold_b[7] ? 15'h7fff : SINE[fold_b[6:0]];
+    end
+
     always_ff @(posedge clk) begin
         if (set_gain) pending_gain <= data[15] ? 15'h7fff : data[14:0];
         if (set_pair) begin
@@ -65,9 +80,9 @@ module upp_tone #(
         // Start a new press at zero phase. Retuning a running oscillator
         // preserves its phase. An unused oscillator contributes exactly zero.
         if (gain == 0 || freq_a == 0) phase_a <= 0;
-        else if (tick) phase_a <= phase_a + pitch(freq_a);
+        else if (tick) phase_a <= phase_a + step_a;
         if (gain == 0 || freq_b == 0) phase_b <= 0;
-        else if (tick) phase_b <= phase_b + pitch(freq_b);
+        else if (tick) phase_b <= phase_b + step_b;
         if (reset) begin
             pending_gain <= 0;
             gain    <= 0;
@@ -87,8 +102,8 @@ module upp_tone #(
     wire signed [31:0] product = wave * gain2;
     always_ff @(posedge clk) begin
         if (tick) begin
-            a     <= freq_a == 0 ? 16'sd0 : sine(phase_a[23:15]);
-            b     <= freq_b == 0 ? 16'sd0 : sine(phase_b[23:15]);
+            a     <= freq_a == 0 ? 16'sd0 : half_a ? -$signed({1'b0, size_a}) : $signed({1'b0, size_a});
+            b     <= freq_b == 0 ? 16'sd0 : half_b ? -$signed({1'b0, size_b}) : $signed({1'b0, size_b});
             pair  <= freq_a != 0 && freq_b != 0;
             gain1 <= $signed({1'b0, gain});
         end

@@ -176,11 +176,11 @@ module upp_dsp_pcm (
                 pcm_data   = state == START ? 32'd1 : 32'd0;
             end
             RX: begin
-                if (idle && done != 0 && !final_done) begin
-                    pcm_write  = 1;
-                    pcm_offset = 8'h20;
-                    pcm_data   = {30'd0, done};
-                end
+                // The renderer ignores offset and data without a write, so
+                // the link's idle flag gates the write alone.
+                pcm_write  = idle && done != 0 && !final_done;
+                pcm_offset = 8'h20;
+                pcm_data   = {30'd0, done};
             end
             default: ;
         endcase
