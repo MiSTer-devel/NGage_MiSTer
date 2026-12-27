@@ -2898,7 +2898,6 @@ module arm925t_core (
 		.i_ras_pointer(d_ras_pointer),
 		.i_ras_count(d_ras_count),
 		.i_mw_value(mw_value),
-		.i_w_result(older[28+:32]),
 		.i_w_word(i_data_short_data),
 		.i_mw_tag(mw_tag),
 		.i_mw_valid(mw_write),
@@ -6674,10 +6673,7 @@ module arm925t_decode (
 				decoded[92] = (decoded[96] && (front[188:181] != 0)) && !byte_move(front[208-:32]);
 				decoded[93] = decoded[43];
 			end
-			K_MEM: begin
-				decoded[92] = decoded[96];
-				decoded[91] = front[201] && (decoded[96] || (front[203] ? front[188:177] != 0 : {front[188:185], front[180:177]} != 0));
-			end
+			K_MEM: decoded[92] = (decoded[96] && front[203]) && (front[188:182] != 0);
 			K_BLOCK, K_SWP: decoded[91] = 1;
 			K_MUL, K_MULL: decoded[94-:4] = 4'b0110;
 			default:
@@ -7368,7 +7364,6 @@ module arm925t_execute (
 	i_ras_pointer,
 	i_ras_count,
 	i_mw_value,
-	i_w_result,
 	i_w_word,
 	i_mw_tag,
 	i_mw_valid,
@@ -7499,7 +7494,6 @@ module arm925t_execute (
 	input wire [2:0] i_ras_pointer;
 	input wire [3:0] i_ras_count;
 	input wire [127:0] i_mw_value;
-	input wire [31:0] i_w_result;
 	input wire [31:0] i_w_word;
 	input wire [23:0] i_mw_tag;
 	input wire [3:0] i_mw_valid;
@@ -7575,7 +7569,7 @@ module arm925t_execute (
 	localparam [3:0] SWP = 12;
 	localparam [3:0] MUL = 13;
 	localparam [3:0] MULL = 14;
-	(* dont_retime *) reg [469:0] a;
+	(* dont_retime *) reg [449:0] a;
 	(* dont_retime *) reg a_valid;
 	(* dont_retime *) reg prepared;
 	(* dont_retime *) reg holding;
@@ -7585,13 +7579,12 @@ module arm925t_execute (
 	wire msr_same_mode;
 	reg condition_pass;
 	reg [31:0] right_a;
-	assign msr_same_mode = (!condition_pass || (a[286:282] == 5'h10)) || (right_a[4:0] == a[286:282]);
+	assign msr_same_mode = (!condition_pass || (a[266:262] == 5'h10)) || (right_a[4:0] == a[266:262]);
 	wire finish;
-	assign next_interrupt_mask = (((((((finish && (a[281-:4] == MSR)) && !a[428]) && a[422]) && condition_pass) && !a[271]) && (a[286:282] != 5'h10)) && msr_same_mode ? right_a[7:6] : interrupt_mask);
+	assign next_interrupt_mask = (((((((finish && (a[261-:4] == MSR)) && !a[408]) && a[402]) && condition_pass) && !a[251]) && (a[266:262] != 5'h10)) && msr_same_mode ? right_a[7:6] : interrupt_mask);
 	(* dont_retime *) reg [127:0] held;
 	(* dont_retime *) reg [7:0] held_amount;
 	(* dont_retime *) reg [4:0] held_rot;
-	(* dont_retime *) reg [31:0] block_base;
 	(* dont_retime *) reg [63:0] product_saved;
 	wire [127:0] forwarded;
 	reg [127:0] operand;
@@ -7601,16 +7594,16 @@ module arm925t_execute (
 	(* dont_retime *) reg [3:0] return_a_match;
 	reg [7:0] s_return_match;
 	reg [7:0] a_return_match;
-	wire s_load_hit = i_load_hit && (!i_self_dep || i_load_trust);
+	wire s_load_hit = i_load_hit && (!(i_self_dep || |i_early[3:1]) || i_load_trust);
 	reg follow_load;
-	wire a_load_hit = i_load_hit && (!(a[37] || follow_load) || i_load_trust);
+	wire a_load_hit = i_load_hit && (!(a[17] || follow_load) || i_load_trust);
 	always @(posedge i_clk)
 		if ((i_reset || i_flush) || o_redirect)
 			return_a_match <= 0;
 		else begin : sv2v_autoblock_1
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
-				return_a_match[src] <= i_return_next_tag == (a_space ? i_tag[src * 6+:6] : a[62 + (src * 6)+:6]);
+				return_a_match[src] <= i_return_next_tag == (a_space ? i_tag[src * 6+:6] : a[42 + (src * 6)+:6]);
 		end
 	always @(*) begin : sv2v_autoblock_2
 		reg signed [31:0] src;
@@ -7619,7 +7612,7 @@ module arm925t_execute (
 		for (src = 0; src < 4; src = src + 1)
 			begin
 				s_return_match[src * 2+:2] = {i_fill_valid && (i_tag[src * 6+:6] == i_fill_tag), i_return_ready && i_return_s_match[src]};
-				a_return_match[src * 2+:2] = {i_fill_valid && (a[62 + (src * 6)+:6] == i_fill_tag), i_return_ready && return_a_match[src]};
+				a_return_match[src * 2+:2] = {i_fill_valid && (a[42 + (src * 6)+:6] == i_fill_tag), i_return_ready && return_a_match[src]};
 			end
 	end
 	reg [3:0] s_block;
@@ -7633,9 +7626,9 @@ module arm925t_execute (
 		for (src = 0; src < 4; src = src + 1)
 			begin
 				s_block[src] = (|i_forward_match[(src * 2) * 2+:2] ? i_forward_match[(src * 2) * 2] && i_load_owner[0] : !(|i_forward_match[((src * 2) + 1) * 2+:2]) && (holding ? s_pending[src] : i_pending[src]));
-				a_block[src] = (a[94 + src] && i_load_owner[0]) || (a[86 + src] && a[54 + src]);
+				a_block[src] = (a[74 + src] && i_load_owner[0]) || (a[66 + src] && a[34 + src]);
 				s_w[src] = (!(|i_forward_match[(src * 2) * 2+:2]) && i_forward_match[((src * 2) + 1) * 2]) && i_load_owner[1];
-				a_w[src] = a[90 + src] && i_load_owner[1];
+				a_w[src] = a[70 + src] && i_load_owner[1];
 			end
 	end
 	assign s_wait = s_block | (s_w & {4 {!s_load_hit}});
@@ -7650,7 +7643,7 @@ module arm925t_execute (
 		for (src = 0; src < 4; src = src + 1)
 			begin
 				repair_s[src] = pending_s[src] && !(|i_forward_match[2 * (src * 2)+:4]);
-				repair_a[src] = a[54 + src] && a[86 + src];
+				repair_a[src] = a[34 + src] && a[66 + src];
 			end
 	end
 	always @(posedge i_clk)
@@ -7676,7 +7669,7 @@ module arm925t_execute (
 	reg [31:0] store_a;
 	reg [31:0] special_a;
 	wire [31:0] alu_result;
-	wire [31:0] byte_shifted = (a[411] ? right_a >> {a[417:416], 3'b000} : right_a << {a[417:416], 3'b000});
+	wire [31:0] byte_shifted = (a[391] ? right_a >> {a[397:396], 3'b000} : right_a << {a[397:396], 3'b000});
 	wire [3:0] alu_flags;
 	reg [3:0] next_flags;
 	wire accept;
@@ -7736,16 +7729,16 @@ module arm925t_execute (
 	wire op1_imm = i_shift_pre[18];
 	wire straight = (!op1_imm && !i_reg_shift) && (i_shift_pre[15:6] == 0);
 	wire live_rm = !i_forward_grant[9] || |i_shift_pre[17:16];
-	wire primary_rm = (i_forward_grant[6] && !i_load_owner[0]) || (i_forward_grant[8] && !i_load_owner[1]);
+	wire primary_rm = i_forward_grant[6] || i_forward_grant[8];
 	wire direct_rm = (primary_rm && !(|i_shift_pre[18:16])) && !i_reg_shift;
 	wire prepare_rm = i_reg_shift || ((((!straight && !op1_imm) && i_used[1]) && live_rm) && !direct_rm);
 	wire [31:0] rotate_input = (op1_imm ? {24'd0, i_instruction[7:0]} : (holding ? held[32+:32] : i_value[32+:32]));
 	wire [31:0] rotated;
-	wire [31:0] rotated_alu;
+	wire [31:0] rotated_primary;
 	wire value_carry;
-	wire alu_carry;
-	wire alu_preserve;
-	wire alu_rrx;
+	wire primary_carry;
+	wire primary_preserve;
+	wire primary_rrx;
 	arm925t_rotate u_rotate(
 		.i_value(rotate_input),
 		.i_amount(shift_amount),
@@ -7758,20 +7751,20 @@ module arm925t_execute (
 		.o_preserve(carry_preserve),
 		.o_rrx(rrx)
 	);
-	arm925t_rotate u_rotate_alu(
-		.i_value((i_forward_grant[6] ? i_mw_value[0+:32] : i_w_result)),
+	arm925t_rotate u_rotate_primary(
+		.i_value((i_forward_grant[6] ? i_mw_value[0+:32] : i_mw_value[64+:32])),
 		.i_amount(i_shift_pre[13:6]),
 		.i_type(i_shift_pre[15:14]),
 		.i_rot(i_shift_pre[5:1]),
 		.i_register(1'b0),
 		.i_carry(1'b0),
-		.o_value(rotated_alu),
-		.o_carry(alu_carry),
-		.o_preserve(alu_preserve),
-		.o_rrx(alu_rrx)
+		.o_value(rotated_primary),
+		.o_carry(primary_carry),
+		.o_preserve(primary_preserve),
+		.o_rrx(primary_rrx)
 	);
-	assign shifted = (straight ? operand[32+:32] : (direct_rm ? rotated_alu : rotated));
-	assign shift_carry = (direct_rm ? alu_carry : value_carry);
+	assign shifted = (straight ? operand[32+:32] : (direct_rm ? rotated_primary : rotated));
+	assign shift_carry = (direct_rm ? primary_carry : value_carry);
 	wire [31:0] check_shift;
 	wire check_carry;
 	wire check_preserve;
@@ -7792,41 +7785,33 @@ module arm925t_execute (
 		if ((!i_reset && accept) && (i_used[1] || op1_imm)) begin
 			if (direct_rm)
 				;
-			if (i_forward_grant[8] && i_load_owner[1])
-				;
 		end
-	function automatic [6:0] take_of;
+	localparam [1:0] OWN = 0;
+	localparam [1:0] M_FIRST = 1;
+	localparam [1:0] M_SECOND = 2;
+	localparam [1:0] W_WORD = 3;
+	function automatic [1:0] take_of;
 		input reg [3:0] late;
-		input reg block;
 		input reg load;
-		begin
-			take_of = 0;
-			if (block)
-				take_of[5] = 1;
-			else if (late[1])
-				take_of[3] = 1;
-			else if (late[0])
-				take_of[2] = 1;
-			else if (late[3])
-				take_of[1] = 1;
-			else if (late[2] && load)
-				take_of[6] = 1;
-			else if (late[2])
-				take_of[0] = 1;
-			else
-				take_of[4] = 1;
-		end
+		if (late[1])
+			take_of = M_SECOND;
+		else if (late[0])
+			take_of = M_FIRST;
+		else if ((late[2] && !late[3]) && load)
+			take_of = W_WORD;
+		else
+			take_of = OWN;
 	endfunction
 	reg [127:0] late_own;
 	reg [127:0] late_value;
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		late_own = {a[170-:32], a[138-:32], a[202-:32], a[234-:32]};
+		late_own = {a[150-:32], a[118-:32], a[182-:32], a[214-:32]};
 		begin : sv2v_autoblock_8
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
-				late_value[src * 32+:32] = (((((({32 {a[0 + ((src * 7) + 4)]}} & late_own[src * 32+:32]) | ({32 {a[0 + (src * 7)]}} & i_w_result)) | ({32 {a[0 + ((src * 7) + 6)]}} & i_w_word)) | ({32 {a[0 + ((src * 7) + 1)]}} & i_mw_value[96+:32])) | ({32 {a[0 + ((src * 7) + 2)]}} & i_mw_value[0+:32])) | ({32 {a[0 + ((src * 7) + 3)]}} & i_mw_value[32+:32])) | ({32 {a[0 + ((src * 7) + 5)]}} & block_base);
+				late_value[src * 32+:32] = (a[0 + ((src * 2) + 1)] ? (a[0 + (src * 2)] ? i_w_word : i_mw_value[32+:32]) : (a[0 + (src * 2)] ? i_mw_value[0+:32] : late_own[src * 32+:32]));
 		end
 	end
 	always @(*) begin
@@ -7836,35 +7821,31 @@ module arm925t_execute (
 		right_a = late_value[32+:32];
 		special_a = late_value[64+:32];
 		store_a = late_value[96+:32];
-		if (a[99])
+		if (a[79])
 			right_a[31] = flags[1];
 	end
-	(* dont_retime *) reg [31:0] address_base;
 	(* dont_retime *) reg indexed;
 	(* dont_retime *) reg subtract;
-	(* dont_retime *) reg late_base;
-	wire [31:0] offset = {(a[99] ? flags[1] : a[202]), a[201:171]};
-	wire [31:0] delta = {32 {indexed}} & (offset ^ {32 {subtract}});
-	wire [31:0] indexed_address = (address_base + delta) + {31'b0000000000000000000000000000000, subtract};
-	wire [31:0] cache_address = (late_base ? left_a : indexed_address);
+	wire [31:0] delta = {32 {indexed}} & (right_a ^ {32 {subtract}});
+	wire [31:0] cache_address = (left_a + delta) + {31'b0000000000000000000000000000000, subtract};
 	wire [31:0] address_sum;
 	arm925t_alu u_alu(
 		.o_sum(address_sum),
 		.i_a(left_a),
 		.i_b(right_a),
-		.i_op(a[106-:4]),
+		.i_op(a[86-:4]),
 		.i_flags(flags),
-		.i_shift_carry((a[100] ? flags[1] : a[101])),
+		.i_shift_carry((a[80] ? flags[1] : a[81])),
 		.o_result(alu_result),
 		.o_flags(alu_flags)
 	);
 	(* multstyle = "dsp" *) reg signed [65:0] full_product;
 	always @(posedge i_clk)
 		if (product_phase)
-			full_product <= $signed({((a[281-:4] == MULL) && a[428]) && a[202], a[202-:32]}) * $signed({((a[281-:4] == MULL) && a[428]) && a[138], a[138-:32]});
+			full_product <= $signed({((a[261-:4] == MULL) && a[408]) && a[182], a[182-:32]}) * $signed({((a[261-:4] == MULL) && a[408]) && a[118], a[118-:32]});
 	assign product = full_product[63:0];
-	assign mac_result = product_saved + (a[281-:4] == MULL ? {left_a, store_a} : {32'd0, store_a});
-	assign mult_result = (a[427] ? mac_result : product);
+	assign mac_result = product_saved + (a[261-:4] == MULL ? {left_a, store_a} : {32'd0, store_a});
+	assign mult_result = (a[407] ? mac_result : product);
 	function automatic zero_sum32;
 		input reg [31:0] x;
 		input reg [31:0] y;
@@ -7894,18 +7875,18 @@ module arm925t_execute (
 	reg product_z64;
 	always @(posedge i_clk)
 		if (product_phase) begin
-			product_z32 <= low_product_zero(a[202-:32], a[138-:32]);
-			product_z64 <= (a[202-:32] == 0) || (a[138-:32] == 0);
+			product_z32 <= low_product_zero(a[182-:32], a[118-:32]);
+			product_z64 <= (a[182-:32] == 0) || (a[118-:32] == 0);
 		end
-	wire mul_z32 = (a[427] ? zero_sum32(product_saved[31:0], store_a) : product_z32);
-	wire mul_z64 = (a[427] ? zero_sum64(product_saved, {left_a, store_a}) : product_z64);
+	wire mul_z32 = (a[407] ? zero_sum32(product_saved[31:0], store_a) : product_z32);
+	wire mul_z64 = (a[407] ? zero_sum64(product_saved, {left_a, store_a}) : product_z64);
 	(* dont_retime *) reg start_product;
 	(* dont_retime *) reg save_product;
 	assign product_phase = a_valid && start_product;
 	assign mac_phase = a_valid && save_product;
 	assign o_shift_wait = (i_valid && prepare_rm) && !prepared;
 	assign o_multiply_wait = product_phase || mac_phase;
-	wire can_skip = (((a[273] && !i_predicted) && !i_fault) && (i_kind == DP)) && (i_dest[0+:6] != 15);
+	wire can_skip = (((a[253] && !i_predicted) && !i_fault) && (i_kind == DP)) && (i_dest[0+:6] != 15);
 	wire annul = (a_valid && condition_pass) && can_skip;
 	reg writer_blocked;
 	always @(posedge i_clk)
@@ -7931,12 +7912,12 @@ module arm925t_execute (
 	(* keep, maxfan = 32 *) wire a_space = available_space && ((!a_valid || !a_needs_hit) || a_load_hit);
 	always @(posedge i_clk) begin
 		start_product <= a_space && ((i_kind == MUL) || (i_kind == MULL));
-		save_product <= product_phase && a[427];
+		save_product <= product_phase && a[407];
 	end
 	wire [3:0] early_w = s_w & i_early;
-	wire s_ready = !(|early_w[3:1]) && !(|(s_block & i_early));
+	wire s_ready = !(|(s_block & i_early));
 	(* keep *) wire s_available = ((i_admit && !i_load_wait) && s_ready) && available_space;
-	wire can_prepare = s_available && ((!a_valid || !a_needs_hit) || a_load_hit);
+	wire can_prepare = (s_available && ((!a_valid || !a_needs_hit) || a_load_hit)) && (!(|early_w[3:1]) || (i_load_hit && i_load_trust));
 	assign o_ready_payload = can_prepare && !o_shift_wait;
 	assign o_ready = (o_ready_payload && !i_flush) && !o_redirect;
 	assign accept = i_valid && o_ready;
@@ -7944,25 +7925,16 @@ module arm925t_execute (
 	assign finish = o_valid && i_ready;
 	always @(posedge i_clk)
 		if (a_space) begin
-			if (i_valid && (((i_kind == MEM) || (i_kind == SWP)) || ((i_kind == BLOCK) && i_first)))
-				address_base <= operand[0+:32];
-			late_base <= (i_kind == MEM) && !i_early[0];
 			indexed <= (i_kind == BLOCK) || ((i_kind == MEM) && i_instruction[24]);
 			subtract <= ((i_kind == MEM) && i_instruction[24]) && !i_instruction[23];
-		end
-		else if (repair_a[0]) begin
-			if (a_return_match[0])
-				address_base <= i_return_data[0+:32];
-			if (a_return_match[1])
-				address_base <= i_return_data[32+:32];
 		end
 	assign o_a_valid = a_valid;
 	assign o_a_can_finish = (a_valid && a_ready) && i_ready;
 	wire [1:0] writes_lanes = {((i_kind == MULL) || (i_kind == MEM)) || (i_kind == BLOCK), ((((((i_kind == DP) || (i_kind == MRS)) || (i_kind == MUL)) || (i_kind == MULL)) || (i_kind == BR)) || (i_kind == PREFIX)) || (i_kind == SUFFIX)};
 	assign planned_writes = i_writes & writes_lanes;
 	assign o_s_write = planned_writes & {2 {i_valid}};
-	assign o_a_dest = a[254-:12];
-	assign o_a_write = a[236-:2];
+	assign o_a_dest = a[234-:12];
+	assign o_a_write = a[216-:2];
 	(* dont_retime *) reg a_load;
 	always @(posedge i_clk)
 		if (a_space)
@@ -7975,7 +7947,7 @@ module arm925t_execute (
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		case (a[277-:4])
+		case (a[257-:4])
 			0: condition_pass = flags[2];
 			1: condition_pass = !flags[2];
 			2: condition_pass = flags[1];
@@ -7995,107 +7967,107 @@ module arm925t_execute (
 		endcase
 		next_flags = flags;
 		will_write_flags = 0;
-		if (condition_pass && !a[271])
-			case (a[281-:4])
+		if (condition_pass && !a[251])
+			case (a[261-:4])
 				DP:
-					if (a[102] && (!a[235] || (a[243+:6] != 15))) begin
+					if (a[82] && (!a[215] || (a[223+:6] != 15))) begin
 						next_flags = alu_flags;
 						will_write_flags = 1;
 					end
 				MUL:
-					if (a[102]) begin
+					if (a[82]) begin
 						next_flags = {mult_result[31], mul_z32, flags[1:0]};
 						will_write_flags = 1;
 					end
 				MULL:
-					if (a[102]) begin
+					if (a[82]) begin
 						next_flags = {mult_result[63], mul_z64, flags[1:0]};
 						will_write_flags = 1;
 					end
 				MSR:
-					if (!a[428] && a[425]) begin
+					if (!a[408] && a[405]) begin
 						next_flags = right_a[31:28];
 						will_write_flags = 1;
 					end
 				default:
 					;
 			endcase
-		actual_target = a[405-:32];
-		actual_thumb = a[272];
-		if ((a[281-:4] == BR) && condition_pass)
-			actual_target = a[373-:32];
-		wrong_prediction = (a[269] && a[267]) && !a[265];
-		if (a[281-:4] == BR)
-			wrong_prediction = (a[268] ? 1'b0 : (a[267] ? (condition_pass ? !a[266] : !a[265]) : condition_pass));
-		if (a[281-:4] == SUFFIX)
+		actual_target = a[385-:32];
+		actual_thumb = a[252];
+		if ((a[261-:4] == BR) && condition_pass)
+			actual_target = a[353-:32];
+		wrong_prediction = (a[249] && a[247]) && !a[245];
+		if (a[261-:4] == BR)
+			wrong_prediction = (a[248] ? 1'b0 : (a[247] ? (condition_pass ? !a[246] : !a[245]) : condition_pass));
+		if (a[261-:4] == SUFFIX)
 			wrong_prediction = 0;
-		if ((a[281-:4] == BX) && condition_pass) begin
+		if ((a[261-:4] == BX) && condition_pass) begin
 			actual_thumb = right_a[0];
 			actual_target = {right_a[31:2], right_a[1] & right_a[0], 1'b0};
-			wrong_prediction = !a[267] || (a[341-:32] != {right_a[31:2], right_a[1] & right_a[0], right_a[0]});
+			wrong_prediction = !a[247] || (a[321-:32] != {right_a[31:2], right_a[1] & right_a[0], right_a[0]});
 		end
-		if ((condition_pass && (a[243+:6] == 15)) && (a[235] || (((a[281-:4] == MEM) || (a[281-:4] == BLOCK)) && a[426])))
+		if ((condition_pass && (a[223+:6] == 15)) && (a[215] || (((a[261-:4] == MEM) || (a[261-:4] == BLOCK)) && a[406])))
 			wrong_prediction = 0;
-		if (a[271])
+		if (a[251])
 			wrong_prediction = 0;
 	end
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		o_pc = a[469-:32];
-		o_instruction = a[437-:32];
-		o_kind = a[281-:4];
-		o_thumb = a[272];
-		o_fault = a[271];
-		o_first = a[270];
-		o_last = a[269];
-		o_condition_pass = condition_pass && !a[271];
-		o_dest = a[254-:12];
+		o_pc = a[449-:32];
+		o_instruction = a[417-:32];
+		o_kind = a[261-:4];
+		o_thumb = a[252];
+		o_fault = a[251];
+		o_first = a[250];
+		o_last = a[249];
+		o_condition_pass = condition_pass && !a[251];
+		o_dest = a[234-:12];
 		o_psr_source = right_a;
-		o_saved_psr = (a[281-:4] == DP ? store_a : special_a);
+		o_saved_psr = (a[261-:4] == DP ? store_a : special_a);
 		o_original_base = left_a;
-		o_spsr_tag = a[242-:6];
-		o_next_pc = a[405-:32];
-		o_predicted = a[267];
-		o_prediction_target = a[341-:32];
-		o_cpsr = {flags, a[309-:28]};
-		o_cpsr_next = {next_flags, a[309-:28]};
+		o_spsr_tag = a[222-:6];
+		o_next_pc = a[385-:32];
+		o_predicted = a[247];
+		o_prediction_target = a[321-:32];
+		o_cpsr = {flags, a[289-:28]};
+		o_cpsr_next = {next_flags, a[289-:28]};
 		o_write_flags = will_write_flags;
-		o_write = a[236-:2] & {2 {condition_pass && !a[271]}};
-		o_result[0+:32] = (a[36] ? byte_shifted : alu_result);
+		o_write = a[216-:2] & {2 {condition_pass && !a[251]}};
+		o_result[0+:32] = (a[16] ? byte_shifted : alu_result);
 		o_result[32+:32] = 0;
 		o_address = cache_address;
 		o_store_data = store_a;
-		o_memory = ((((a[281-:4] == MEM) || (a[281-:4] == BLOCK)) || (a[281-:4] == SWP)) && condition_pass) && !a[271];
-		o_store = (((a[281-:4] == SWP) || (((a[281-:4] == MEM) || (a[281-:4] == BLOCK)) && !a[426])) && condition_pass) && !a[271];
-		o_pc_write = (((a[235] && (a[243+:6] == 15)) || ((a[281-:4] == SUFFIX) && !a[268])) && condition_pass) && !a[271];
+		o_memory = ((((a[261-:4] == MEM) || (a[261-:4] == BLOCK)) || (a[261-:4] == SWP)) && condition_pass) && !a[251];
+		o_store = (((a[261-:4] == SWP) || (((a[261-:4] == MEM) || (a[261-:4] == BLOCK)) && !a[406])) && condition_pass) && !a[251];
+		o_pc_write = (((a[215] && (a[223+:6] == 15)) || ((a[261-:4] == SUFFIX) && !a[248])) && condition_pass) && !a[251];
 		begin : sv2v_autoblock_10
 			reg signed [31:0] lane;
 			for (lane = 0; lane < 2; lane = lane + 1)
-				if (a[243 + (lane * 6)+:6] == 15)
+				if (a[223 + (lane * 6)+:6] == 15)
 					o_write[lane] = 0;
 		end
-		case (a[281-:4])
-			MRS: o_result[0+:32] = (a[98] ? {flags, special_a[27:0]} : special_a);
-			BR: o_result[0+:32] = {a[405:375], a[272]};
-			SUFFIX: o_result = {address_sum, a[405:375], a[272]};
-			PREFIX: o_result[0+:32] = a[373-:32];
+		case (a[261-:4])
+			MRS: o_result[0+:32] = (a[78] ? {flags, special_a[27:0]} : special_a);
+			BR: o_result[0+:32] = {a[385:355], a[252]};
+			SUFFIX: o_result = {address_sum, a[385:355], a[252]};
+			PREFIX: o_result[0+:32] = a[353-:32];
 			MUL: o_result[0+:32] = mult_result[31:0];
 			MULL: begin
 				o_result[0+:32] = mult_result[31:0];
 				o_result[32+:32] = mult_result[63:32];
 			end
 			MEM: o_result[32+:32] = address_sum;
-			BLOCK: o_result[32+:32] = left_a + {{24 {a[35]}}, $signed(a[35-:8])};
+			BLOCK: o_result[32+:32] = left_a + {{24 {a[15]}}, $signed(a[15-:8])};
 			SWP: o_store_data = right_a;
 			default:
 				;
 		endcase
-		o_record_pointer = a[261-:3];
-		o_record_count = a[258-:4];
-		o_record_pred_hit = a[264];
-		o_record_pred_state = a[263-:2];
-		o_record_thumb = (a[281-:4] == BX ? right_a[0] : a[272]);
+		o_record_pointer = a[241-:3];
+		o_record_count = a[238-:4];
+		o_record_pred_hit = a[244];
+		o_record_pred_state = a[243-:2];
+		o_record_thumb = (a[261-:4] == BX ? right_a[0] : a[252]);
 	end
 	reg [15:0] s_current;
 	reg [15:0] a_current;
@@ -8115,7 +8087,7 @@ module arm925t_execute (
 							for (prod = 0; prod < 2; prod = prod + 1)
 								begin
 									s_current[(((src * 2) + prod) * 2) + lane] = (DIRECT_PORTS ? i_next_write[(prod * 2) + lane] && (i_tag[src * 6+:6] == i_next_tag[((prod * 2) + lane) * 6+:6]) : i_forward_match[(((src * 2) + prod) * 2) + lane]);
-									a_current[(((src * 2) + prod) * 2) + lane] = (DIRECT_PORTS ? i_next_write_hold[(prod * 2) + lane] && (a[62 + (src * 6)+:6] == i_next_tag[((prod * 2) + lane) * 6+:6]) : a[38 + ((((src * 2) + prod) * 2) + lane)]);
+									a_current[(((src * 2) + prod) * 2) + lane] = (DIRECT_PORTS ? i_next_write_hold[(prod * 2) + lane] && (a[42 + (src * 6)+:6] == i_next_tag[((prod * 2) + lane) * 6+:6]) : a[18 + ((((src * 2) + prod) * 2) + lane)]);
 								end
 						end
 					end
@@ -8132,8 +8104,8 @@ module arm925t_execute (
 	endfunction
 	(* keep *) reg [23:0] hold_track;
 	(* keep *) reg [35:0] enter_track;
-	(* keep *) reg [55:0] hold_pick;
-	(* keep *) reg [83:0] enter_pick;
+	(* keep *) reg [15:0] hold_pick;
+	(* keep *) reg [23:0] enter_pick;
 	wire [1:0] transition = (!i_next_advance ? STAY[1:0] : (i_advance_live ? MOVE[1:0] : BUBBLE[1:0]));
 	always @(*) begin : sv2v_autoblock_14
 		reg signed [31:0] src;
@@ -8143,7 +8115,7 @@ module arm925t_execute (
 			begin : sv2v_autoblock_15
 				reg use_s;
 				use_s = ((i_used[src] && !i_early[src]) && !tag_pc[src]) && !tag_psr[src];
-				hold_match[2 * (((STAY * 4) + src) * 2)+:4] = {4 {a[58 + src]}} & a_current[2 * (src * 2)+:4];
+				hold_match[2 * (((STAY * 4) + src) * 2)+:4] = {4 {a[38 + src]}} & a_current[2 * (src * 2)+:4];
 				enter_match[2 * (((STAY * 4) + src) * 2)+:4] = {4 {use_s}} & s_current[2 * (src * 2)+:4];
 				hold_match[2 * (((MOVE * 4) + src) * 2)+:4] = {hold_match[(((STAY * 4) + src) * 2) * 2+:2], 2'b00};
 				enter_match[2 * (((MOVE * 4) + src) * 2)+:4] = {enter_match[(((STAY * 4) + src) * 2) * 2+:2], (s_from_a[src * 2+:2] & i_adv_write) & {2 {use_s}}};
@@ -8153,7 +8125,7 @@ module arm925t_execute (
 					for (k = 0; k < 2; k = k + 1)
 						begin
 							hold_track[((k * 4) + src) * 3+:3] = wait_mask(hold_match[2 * (((k * 4) + src) * 2)+:4]);
-							hold_pick[((k * 4) + src) * 7+:7] = take_of(hold_match[2 * (((k * 4) + src) * 2)+:4], ((src == 0) && (a[281-:4] == BLOCK)) && !a[270], (k == STAY ? i_load_owner[1] : i_load_owner[0]));
+							hold_pick[((k * 4) + src) * 2+:2] = take_of(hold_match[2 * (((k * 4) + src) * 2)+:4], (k == STAY ? i_load_owner[1] : i_load_owner[0]));
 						end
 				end
 				begin : sv2v_autoblock_17
@@ -8161,7 +8133,7 @@ module arm925t_execute (
 					for (k = 0; k < 3; k = k + 1)
 						begin
 							enter_track[((k * 4) + src) * 3+:3] = wait_mask(enter_match[2 * (((k * 4) + src) * 2)+:4]);
-							enter_pick[((k * 4) + src) * 7+:7] = take_of(enter_match[2 * (((k * 4) + src) * 2)+:4], ((src == 0) && (i_kind == BLOCK)) && !i_first, (k == STAY ? i_load_owner[1] : i_load_owner[0]));
+							enter_pick[((k * 4) + src) * 2+:2] = take_of(enter_match[2 * (((k * 4) + src) * 2)+:4], (k == STAY ? i_load_owner[1] : i_load_owner[0]));
 						end
 				end
 			end
@@ -8171,8 +8143,7 @@ module arm925t_execute (
 			if (a_valid) begin : sv2v_autoblock_18
 				reg signed [31:0] src;
 				for (src = 0; src < 4; src = src + 1)
-					if (a[0 + ((src * 7) + 6)] || a[0 + (src * 7)])
-						;
+					;
 			end
 			begin : sv2v_autoblock_19
 				reg signed [31:0] src;
@@ -8194,18 +8165,23 @@ module arm925t_execute (
 			end
 		end
 	always @(posedge i_clk)
+		if ((!i_reset && i_valid) && can_prepare) begin : sv2v_autoblock_22
+			reg signed [31:0] src;
+			for (src = 1; src < 4; src = src + 1)
+				if (early_w[src])
+					;
+		end
+	always @(posedge i_clk)
 		if ((!i_reset && accept) && early_w[0])
 			;
 	always @(posedge i_clk)
-		if ((!i_reset && finish) && ((a[281-:4] == MUL) || (a[281-:4] == MULL)))
+		if ((!i_reset && finish) && ((a[261-:4] == MUL) || (a[261-:4] == MULL)))
 			;
 	always @(posedge i_clk)
-		if ((!i_reset && finish) && o_memory) begin
-			if (late_base)
-				;
-		end
+		if ((!i_reset && finish) && o_memory)
+			;
 	always @(posedge i_clk)
-		if ((!i_reset && a_valid) && (((a[281-:4] == BLOCK) || (a[281-:4] == MEM)) || (a[281-:4] == SUFFIX)))
+		if ((!i_reset && a_valid) && (((a[261-:4] == BLOCK) || (a[261-:4] == MEM)) || (a[261-:4] == SUFFIX)))
 			;
 	always @(posedge i_clk)
 		if ((!i_reset && accept) && annul)
@@ -8231,11 +8207,10 @@ module arm925t_execute (
 			flags <= i_cpsr[31:28];
 			interrupt_mask <= i_cpsr[7:6];
 			o_serial_continue <= 0;
-			a <= 470'd0;
+			a <= 450'd0;
 			held <= 0;
 			held_amount <= 0;
 			held_rot <= 0;
-			block_base <= 0;
 			product_saved <= 0;
 			o_redirect_thumb <= 0;
 			o_redirect_target <= 0;
@@ -8253,10 +8228,10 @@ module arm925t_execute (
 				flags <= i_cpsr[31:28];
 			if (i_valid) begin
 				held <= operand;
-				begin : sv2v_autoblock_22
+				begin : sv2v_autoblock_23
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
-						begin : sv2v_autoblock_23
+						begin : sv2v_autoblock_24
 							reg signed [31:0] port;
 							for (port = 0; port < 2; port = port + 1)
 								if (repair_s[src] && s_return_match[(src * 2) + port])
@@ -8267,10 +8242,10 @@ module arm925t_execute (
 			if (i_valid && !accept) begin
 				holding <= 1;
 				s_pending <= s_wait;
-				begin : sv2v_autoblock_24
+				begin : sv2v_autoblock_25
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
-						begin : sv2v_autoblock_25
+						begin : sv2v_autoblock_26
 							reg signed [31:0] port;
 							for (port = 0; port < 2; port = port + 1)
 								if (repair_s[src] && s_return_match[(src * 2) + port])
@@ -8287,63 +8262,61 @@ module arm925t_execute (
 				end
 			end
 			if (a_valid) begin
-				a[234-:32] <= left_a;
-				a[202-:32] <= right_a;
-				a[138-:32] <= special_a;
-				a[170-:32] <= store_a;
-				a[57-:4] <= a_wait;
-				begin : sv2v_autoblock_26
+				a[214-:32] <= left_a;
+				a[182-:32] <= right_a;
+				a[118-:32] <= special_a;
+				a[150-:32] <= store_a;
+				a[37-:4] <= a_wait;
+				begin : sv2v_autoblock_27
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
-						begin : sv2v_autoblock_27
+						begin : sv2v_autoblock_28
 							reg signed [31:0] port;
 							for (port = 0; port < 2; port = port + 1)
 								if (repair_a[src] && a_return_match[(src * 2) + port]) begin
 									case (src)
-										0: a[234-:32] <= i_return_data[port * 32+:32];
-										1: a[202-:32] <= i_return_data[port * 32+:32];
-										2: a[138-:32] <= i_return_data[port * 32+:32];
-										3: a[170-:32] <= i_return_data[port * 32+:32];
+										0: a[214-:32] <= i_return_data[port * 32+:32];
+										1: a[182-:32] <= i_return_data[port * 32+:32];
+										2: a[118-:32] <= i_return_data[port * 32+:32];
+										3: a[150-:32] <= i_return_data[port * 32+:32];
 									endcase
-									a[54 + src] <= 0;
+									a[34 + src] <= 0;
 								end
 						end
 				end
-				begin : sv2v_autoblock_28
+				begin : sv2v_autoblock_29
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
 						begin
-							{a[94 + src], a[90 + src], a[86 + src]} <= hold_track[((i_next_advance * 4) + src) * 3+:3];
-							a[0 + (src * 7)+:7] <= hold_pick[((i_next_advance * 4) + src) * 7+:7];
-							a[38 + (2 * (src * 2))+:4] <= hold_match[2 * (((i_next_advance * 4) + src) * 2)+:4];
+							{a[74 + src], a[70 + src], a[66 + src]} <= hold_track[((i_next_advance * 4) + src) * 3+:3];
+							a[0 + (src * 2)+:2] <= hold_pick[((i_next_advance * 4) + src) * 2+:2];
+							a[18 + (2 * (src * 2))+:4] <= hold_match[2 * (((i_next_advance * 4) + src) * 2)+:4];
 						end
 				end
 			end
 			if (a_valid) begin
-				o_btb_pc <= a[469-:32];
-				o_btb_thumb <= a[272];
+				o_btb_pc <= a[449-:32];
+				o_btb_thumb <= a[252];
 				o_btb_taken <= condition_pass;
-				o_btb_hit <= a[264];
-				o_btb_state <= a[263-:2];
-				o_btb_target <= (a[281-:4] == BX ? {right_a[31:2], right_a[1] & right_a[0], right_a[0]} : {a[373:343], a[272]});
-				o_btb_kind <= ((a[281-:4] == SUFFIX) || ((a[281-:4] == BR) && a[430]) ? 2'd1 : ((a[281-:4] == BX) && (a[409:406] == 14) ? 2'd2 : 2'd0));
+				o_btb_hit <= a[244];
+				o_btb_state <= a[243-:2];
+				o_btb_target <= (a[261-:4] == BX ? {right_a[31:2], right_a[1] & right_a[0], right_a[0]} : {a[353:323], a[252]});
+				o_btb_kind <= ((a[261-:4] == SUFFIX) || ((a[261-:4] == BR) && a[410]) ? 2'd1 : ((a[261-:4] == BX) && (a[389:386] == 14) ? 2'd2 : 2'd0));
 			end
 			if (mac_phase)
 				product_saved <= product;
 			if (finish) begin
 				a_valid <= 0;
 				flags <= next_flags;
-				o_serial_continue <= ((((a[281-:4] == MSR) && !a[428]) && a[422]) && msr_same_mode) && !a[271];
-				if ((a[281-:4] == BLOCK) && a[270])
-					block_base <= left_a;
-				o_btb_update <= ((((a[281-:4] == BR) || (a[281-:4] == BX)) || ((a[281-:4] == SUFFIX) && a[268])) && !a[271]) && !(accept && can_skip);
+				o_serial_continue <= ((((a[261-:4] == MSR) && !a[408]) && a[402]) && msr_same_mode) && !a[251];
+				o_btb_update <= ((((a[261-:4] == BR) || (a[261-:4] == BX)) || ((a[261-:4] == SUFFIX) && a[248])) && !a[251]) && !(accept && can_skip);
 				o_redirect <= wrong_prediction && !(accept && annul);
 				o_redirect_target <= {actual_target[31:1], 1'b0};
 				o_redirect_thumb <= actual_thumb;
-				o_redirect_link <= {a[405:375], a[272]};
-				o_redirect_pointer <= a[261-:3];
-				o_redirect_count <= a[258-:4];
-				o_redirect_action <= ((condition_pass && (a[281-:4] == BR)) && a[430] ? 2'd1 : ((condition_pass && (a[281-:4] == BX)) && (a[409:406] == 14) ? 2'd2 : 2'd0));
+				o_redirect_link <= {a[385:355], a[252]};
+				o_redirect_pointer <= a[241-:3];
+				o_redirect_count <= a[238-:4];
+				o_redirect_action <= ((condition_pass && (a[261-:4] == BR)) && a[410] ? 2'd1 : ((condition_pass && (a[261-:4] == BX)) && (a[389:386] == 14) ? 2'd2 : 2'd0));
 			end
 			if (accept) begin
 				a_valid <= !annul;
@@ -8352,96 +8325,96 @@ module arm925t_execute (
 				s_pending <= 0;
 			end
 			if (a_space) begin
-				a[273] <= ((((i_kind == BR) && !i_fault) && !i_direct) && !i_predicted) && (i_instruction[24:0] == 0);
-				a[469-:32] <= i_pc;
-				a[437-:32] <= i_instruction;
-				a[405-:32] <= i_next_pc;
-				a[373-:32] <= i_branch_target;
-				a[341-:32] <= i_pred_target;
-				a[309-:28] <= {i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]};
-				a[281-:4] <= i_kind;
-				a[277-:4] <= i_condition;
-				a[272] <= i_thumb;
-				a[271] <= i_fault;
-				a[270] <= i_first;
-				a[269] <= i_last;
-				a[268] <= i_direct;
-				a[267] <= i_predicted;
-				a[266] <= i_match_taken;
-				a[265] <= i_match_fallthrough;
-				a[264] <= i_pred_hit;
-				a[263-:2] <= i_pred_state;
-				a[261-:3] <= i_ras_pointer;
-				a[258-:4] <= i_ras_count;
-				a[36] <= (((i_kind == DP) && !i_early[1]) && !i_instruction[25]) && (i_instruction[11:10] != 0);
-				a[242-:6] <= i_tag[12+:6];
-				a[37] <= i_self_dep;
-				a[254-:12] <= i_dest;
-				a[236-:2] <= planned_writes;
-				a[234-:32] <= operand[0+:32];
-				a[202-:32] <= shifted;
-				a[170-:32] <= operand[96+:32];
-				a[138-:32] <= operand[64+:32];
-				a[98] <= tag_psr[2];
-				a[106-:4] <= i_instruction[24:21];
-				a[102] <= i_instruction[20] || ((i_kind == DP) && (i_instruction[24:23] == 2'b10));
-				a[101] <= shift_carry;
-				a[100] <= carry_preserve;
-				a[99] <= rrx;
-				a[35-:8] <= i_writeback_offset;
-				a[85-:24] <= i_tag;
-				begin : sv2v_autoblock_29
-					reg signed [31:0] src;
-					for (src = 0; src < 4; src = src + 1)
-						begin
-							a[54 + src] <= (i_used[src] && ((src == 0) || !i_early[src])) && s_wait[src];
-							a[58 + src] <= ((i_used[src] && !i_early[src]) && !tag_pc[src]) && !tag_psr[src];
-							{a[94 + src], a[90 + src], a[86 + src]} <= enter_track[((transition * 4) + src) * 3+:3];
-							a[0 + (src * 7)+:7] <= enter_pick[((transition * 4) + src) * 7+:7];
-							a[38 + (2 * (src * 2))+:4] <= enter_match[2 * (((transition * 4) + src) * 2)+:4];
-						end
-				end
-				if (i_kind == MEM) begin
-					a[106-:4] <= (i_instruction[23] ? 4'd4 : 4'd2);
-					a[99] <= rrx;
-					if ((i_instruction[27:26] == 1) && !i_instruction[25]) begin
-						a[202-:32] <= {20'd0, i_instruction[11:0]};
-						a[99] <= 0;
-					end
-					if ((i_instruction[27:26] == 0) && i_instruction[22]) begin
-						a[202-:32] <= {24'd0, i_instruction[11:8], i_instruction[3:0]};
-						a[99] <= 0;
-					end
-				end
-				if (i_kind == BLOCK) begin
-					a[106-:4] <= 4;
-					a[234-:32] <= operand[0+:32];
-					a[202-:32] <= {{24 {i_offset[7]}}, i_offset};
-					a[99] <= 0;
-				end
-				if ((i_kind == BX) || (i_kind == SWP)) begin
-					a[202-:32] <= operand[32+:32];
-					a[99] <= 0;
-				end
-				if (i_kind == SUFFIX) begin
-					a[106-:4] <= 4;
-					a[202-:32] <= {20'd0, i_instruction[10:0], 1'b0};
-					a[99] <= 0;
-				end
+				a[253] <= ((((i_kind == BR) && !i_fault) && !i_direct) && !i_predicted) && (i_instruction[24:0] == 0);
+				a[449-:32] <= i_pc;
+				a[417-:32] <= i_instruction;
+				a[385-:32] <= i_next_pc;
+				a[353-:32] <= i_branch_target;
+				a[321-:32] <= i_pred_target;
+				a[289-:28] <= {i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]};
+				a[261-:4] <= i_kind;
+				a[257-:4] <= i_condition;
+				a[252] <= i_thumb;
+				a[251] <= i_fault;
+				a[250] <= i_first;
+				a[249] <= i_last;
+				a[248] <= i_direct;
+				a[247] <= i_predicted;
+				a[246] <= i_match_taken;
+				a[245] <= i_match_fallthrough;
+				a[244] <= i_pred_hit;
+				a[243-:2] <= i_pred_state;
+				a[241-:3] <= i_ras_pointer;
+				a[238-:4] <= i_ras_count;
+				a[16] <= (((i_kind == DP) && !i_early[1]) && !i_instruction[25]) && (i_instruction[11:10] != 0);
+				a[222-:6] <= i_tag[12+:6];
+				a[17] <= i_self_dep;
+				a[234-:12] <= i_dest;
+				a[216-:2] <= planned_writes;
+				a[182-:32] <= shifted;
+				if (i_valid && ((i_kind != BLOCK) || i_first))
+					a[214-:32] <= operand[0+:32];
+				a[150-:32] <= operand[96+:32];
+				a[118-:32] <= operand[64+:32];
+				a[78] <= tag_psr[2];
+				a[86-:4] <= i_instruction[24:21];
+				a[82] <= i_instruction[20] || ((i_kind == DP) && (i_instruction[24:23] == 2'b10));
+				a[81] <= shift_carry;
+				a[80] <= carry_preserve;
+				a[79] <= rrx;
+				a[15-:8] <= i_writeback_offset;
+				a[65-:24] <= i_tag;
 				begin : sv2v_autoblock_30
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
-						begin : sv2v_autoblock_31
+						begin
+							a[34 + src] <= (i_used[src] && ((src == 0) || !i_early[src])) && s_wait[src];
+							a[38 + src] <= ((i_used[src] && !i_early[src]) && !tag_pc[src]) && !tag_psr[src];
+							{a[74 + src], a[70 + src], a[66 + src]} <= enter_track[((transition * 4) + src) * 3+:3];
+							a[0 + (src * 2)+:2] <= enter_pick[((transition * 4) + src) * 2+:2];
+							a[18 + (2 * (src * 2))+:4] <= enter_match[2 * (((transition * 4) + src) * 2)+:4];
+						end
+				end
+				if (i_kind == MEM) begin
+					a[86-:4] <= (i_instruction[23] ? 4'd4 : 4'd2);
+					a[79] <= rrx;
+					if ((i_instruction[27:26] == 1) && !i_instruction[25]) begin
+						a[182-:32] <= {20'd0, i_instruction[11:0]};
+						a[79] <= 0;
+					end
+					if ((i_instruction[27:26] == 0) && i_instruction[22]) begin
+						a[182-:32] <= {24'd0, i_instruction[11:8], i_instruction[3:0]};
+						a[79] <= 0;
+					end
+				end
+				if (i_kind == BLOCK) begin
+					a[86-:4] <= 4;
+					a[182-:32] <= {{24 {i_offset[7]}}, i_offset};
+					a[79] <= 0;
+				end
+				if ((i_kind == BX) || (i_kind == SWP)) begin
+					a[182-:32] <= operand[32+:32];
+					a[79] <= 0;
+				end
+				if (i_kind == SUFFIX) begin
+					a[86-:4] <= 4;
+					a[182-:32] <= {20'd0, i_instruction[10:0], 1'b0};
+					a[79] <= 0;
+				end
+				begin : sv2v_autoblock_31
+					reg signed [31:0] src;
+					for (src = 0; src < 4; src = src + 1)
+						begin : sv2v_autoblock_32
 							reg signed [31:0] port;
 							for (port = 0; port < 2; port = port + 1)
-								if (((i_used[src] && !i_early[src]) && repair_s[src]) && s_return_match[(src * 2) + port]) begin
+								if ((((i_valid && i_used[src]) && !i_early[src]) && repair_s[src]) && s_return_match[(src * 2) + port]) begin
 									case (src)
-										0: a[234-:32] <= i_return_data[port * 32+:32];
-										1: a[202-:32] <= i_return_data[port * 32+:32];
-										2: a[138-:32] <= i_return_data[port * 32+:32];
-										3: a[170-:32] <= i_return_data[port * 32+:32];
+										0: a[214-:32] <= i_return_data[port * 32+:32];
+										1: a[182-:32] <= i_return_data[port * 32+:32];
+										2: a[118-:32] <= i_return_data[port * 32+:32];
+										3: a[150-:32] <= i_return_data[port * 32+:32];
 									endcase
-									a[54 + src] <= 0;
+									a[34 + src] <= 0;
 								end
 						end
 				end
