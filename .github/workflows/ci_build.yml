@@ -150,6 +150,10 @@ jobs:
             2>&1 | tee quartus_build.log
           # Quartus 17.0.2 can silently fold sp_of and w_cls_of.serial
           # to zero. These four dont_retime fields must survive synthesis.
+          if grep -E 'Warning \((10030|10241)\): .*arm925t[^ ]*\.sv' output_files/NGage.map.rpt; then
+            echo "::error::Undriven net or incomplete function in the ARM925T"
+            exit 1
+          fi
           for field in newer.sp older.sp w.sp w_cls.serial; do
             if ! grep -F "|arm925t_core:u_core|$field " output_files/NGage.map.rpt | grep -E '; +[a-z]+ +; +yes +;'; then
               echo "::error::Missing ARM925T pipeline register $field after synthesis"
