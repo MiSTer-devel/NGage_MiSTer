@@ -183,6 +183,7 @@ module mmc_card #(
 	localparam logic [3:0] L_CAP    = 4'd5;
 	localparam logic [3:0] L_READY  = 4'd6;
 	localparam logic [3:0] L_WAITH  = 4'd7;
+	localparam logic [3:0] L_SIZE   = 4'd8;
 	logic   [3:0] l_state;
 	logic   [5:0] l_idx;
 	logic         l_magic;
@@ -486,19 +487,23 @@ module mmc_card #(
 	// Default registers for an image without a sidecar
 	// ------------------------------------------------------------------
 	// C_SIZE and C_SIZE_MULT encode at most 2^21 native read blocks.
-	wire        def_large = l_blocks > 32'd2097152;
-	wire [31:0] def_blocks = def_large ? l_blocks >> 1 : l_blocks;
+	// The fields follow l_blocks two clocks later, before L_DEFLT uses them.
+	logic        def_over, def_large;
+	logic [31:0] def_blocks;
 	logic  [2:0] def_mult;
 	logic [11:0] def_csize;
-	always_comb begin
+	always_ff @(posedge clk) begin
 		logic [31:0] q;
-		def_mult  = 3'd7;
-		def_csize = 12'd4095;
+		def_over   <= l_blocks > 32'd2097152;
+		def_blocks <= l_blocks > 32'd2097152 ? l_blocks >> 1 : l_blocks;
+		def_large  <= def_over;
+		def_mult   <= 3'd7;
+		def_csize  <= 12'd4095;
 		for (int m = 7; m >= 0; m--) begin
 			q = def_blocks >> (m + 2);
 			if (q <= 32'd4096) begin
-				def_mult  = 3'(m);
-				def_csize = (q == 32'd0) ? 12'd0 : 12'(q - 32'd1);
+				def_mult  <= 3'(m);
+				def_csize <= (q == 32'd0) ? 12'd0 : 12'(q - 32'd1);
 			end
 		end
 	end
@@ -741,6 +746,11 @@ module mmc_card #(
 						l_state <= L_DEFLT;
 					end
 				end
+			end
+			// a one-block image: wait for its size fields
+			L_SIZE: begin
+				l_idx <= 6'd1;
+				if (l_idx == 6'd1) l_state <= L_DEFLT;
 			end
 			L_DEFLT: begin
 				nblk    <= l_blocks;
@@ -1238,7 +1248,10 @@ module mmc_card #(
 			bk_touch <= 1'b1;
 			card_reset();
 			if (img_size[40:9] == 32'd0) l_state <= L_OFF;
-			else if (img_size[40:9] == 32'd1) l_state <= L_DEFLT;
+			else if (img_size[40:9] == 32'd1) begin
+				l_idx   <= 6'd0;
+				l_state <= L_SIZE;
+			end
 			else l_state <= L_FETCH;
 		end
 		if (reset) begin
