@@ -68,9 +68,9 @@ Contacts was 7.07% slower on MiSTer. Both Super Monkey Ball loops, Sega
 Rally's span and Asphalt's double lookup ran 6.8–10.6% slower. These
 loops cover only part of a frame.
 
-On 26 December 2026 the same apps ran on MiSTer with
-[NGage_20261226.rbf](../releases/NGage_20261226.rbf?raw=true), which
-removes two CPU waits. The QD figures are those of 13 December.
+On 26 December 2026 the same apps ran on MiSTer with a seed 3 build of
+[c39ecad](https://github.com/MiSTer-devel/NGage_MiSTer/commit/c39ecad),
+which removes two CPU waits. The QD figures are those of 13 December.
 
 | Workload | Results matching or beating the QD | Median throughput change |
 | --- | ---: | ---: |
@@ -112,13 +112,14 @@ partial writes. An in-game timer alone also misses visible stalls.
 
 ## FPGA timing
 
-All three releases met timing at 104 MHz in Quartus Prime Lite 17.0.2.
-The 13 December phone comparison used seed 6.
+Both releases and the 26 December build met timing at 104 MHz in
+Quartus Prime Lite 17.0.2. The 13 December phone comparison used seed 6.
 
 ### 26 December 2026
 
-[NGage_20261226.rbf](../releases/NGage_20261226.rbf?raw=true)
+This build of [c39ecad](https://github.com/MiSTer-devel/NGage_MiSTer/commit/c39ecad)
 used [fitter seed 3](https://github.com/MiSTer-devel/NGage_MiSTer/actions/runs/51967260701/job/160677433269).
+It was not released.
 
 | Check | Worst slack across four corners |
 | --- | ---: |
