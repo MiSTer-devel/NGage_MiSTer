@@ -111,9 +111,6 @@
 `define ARM925T_SPAGE_TLB_WDT         (36 + (32-$clog2(SPAGE_TLB_ENTRIES)-12))
 `define ARM925T_FPAGE_TLB_WDT         (32 + (32-$clog2(FPAGE_TLB_ENTRIES)-10))
 
-// Misc.
-`define ARM925T_DEFAULT_XX            XX = 'X
-
 // Task to generate Wishbone read signals.
 `define arm925t_wb_prpr_read(Address,cti) \
 begin \

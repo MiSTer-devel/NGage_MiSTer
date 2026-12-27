@@ -577,7 +577,7 @@ module arm925t_execute #(
     (* keep *) logic [2:0][3:0][2:0] enter_track;
     (* keep *) logic [1:0][3:0][1:0] hold_pick;
     (* keep *) logic [2:0][3:0][1:0] enter_pick;
-    wire [1:0] transition=!i_next_advance ? STAY[1:0] : i_advance_live ? MOVE[1:0] : BUBBLE[1:0];
+    wire [1:0] forward_step=!i_next_advance ? STAY[1:0] : i_advance_live ? MOVE[1:0] : BUBBLE[1:0];
     always_comb for(int src=0;src<4;src++)begin
         logic use_s;
         use_s=i_used[src]&&!i_early[src]&&!tag_pc[src]&&!tag_psr[src];
@@ -747,9 +747,9 @@ module arm925t_execute #(
                     // word, the held-record update saves that wait.
                     a.pending[src]<=i_used[src]&&(src==0||!i_early[src])&&s_wait[src];
                     a.late_used[src]<=i_used[src]&&!i_early[src]&&!tag_pc[src]&&!tag_psr[src];
-                    {a.track_m[src],a.track_w[src],a.track_pending[src]}<=enter_track[transition][src];
-                    a.take[src]<=enter_pick[transition][src];
-                    a.match[src]<=enter_match[transition][src];
+                    {a.track_m[src],a.track_w[src],a.track_pending[src]}<=enter_track[forward_step][src];
+                    a.take[src]<=enter_pick[forward_step][src];
+                    a.match[src]<=enter_match[forward_step][src];
                 end
                 if(i_kind==MEM)begin
                     a.op<=i_instruction[23]?4'd4:4'd2;a.rrx<=rrx;

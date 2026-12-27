@@ -389,8 +389,6 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
         if(skid_from_a)skid.nzcv=a_flags;
     end
     record_t input_record;
-    /* verilator lint_off UNUSEDSIGNAL */
-    /* verilator lint_on UNUSEDSIGNAL */
     record_t m_next,w_next,skid_next;
     memory_state_t memory_state_next;
     typedef struct packed {
@@ -462,8 +460,6 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
     logic wb_valid,wb_cfail,wb_pair,wb_last,wb_complete,wb_redirect;
     logic wb_dabt,wb_pabt,wb_irq,wb_fiq,wb_swi,wb_und,wb_exception;
     logic w_exception,w_serial,request,request_done,retry,defer_load,done;
-    /* verilator lint_off UNUSEDSIGNAL */
-    /* verilator lint_on UNUSEDSIGNAL */
     // ARMv4 indirect call: MOV LR, PC followed by LDR PC, [...].
     // The MOV contributes PC+8, the address after the load. Remember
     // it across stalls so the load's BTB entry pushes the same address

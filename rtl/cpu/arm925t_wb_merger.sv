@@ -83,8 +83,8 @@ input logic             i_wb_no_late_error
 typedef enum logic {CODE = 1'd0, DATA = 1'd1} owner_t;
 (* preserve, dont_retime *) owner_t state_ff;
 wire response = i_wb_ack || i_wb_err;
-wire last = response && o_wb_cti == CTI_EOB;
-wire available = !o_wb_stb || last;
+wire last_beat = response && o_wb_cti == CTI_EOB;
+wire available = !o_wb_stb || last_beat;
 wire want_d = i_d_wb_stb && (!o_wb_stb || state_ff == CODE);
 wire want_c = i_c_wb_stb && (!o_wb_stb || state_ff == DATA);
 wire take_d = want_d && (!want_c || state_ff == DATA);
@@ -130,7 +130,7 @@ always_ff @(posedge i_clk) begin
                         o_wb_cti <= take_d ? i_d_wb_cti : i_c_wb_cti;
                         o_wb_bte <= take_d ? i_d_wb_bte : i_c_wb_bte;
                         remaining <= take_d ? D_LAST[BW-1:0] : C_LAST[BW-1:0];
-                end else if (last)
+                end else if (last_beat)
                         state_ff <= state_ff == DATA ? CODE : DATA;
         end else if (response) begin
                 o_wb_adr <= state_ff == DATA ? next_d : next_c;

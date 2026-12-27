@@ -235,8 +235,8 @@ assign walk_fault = state_ff[TRANSLATION_FAULT] && i_mmu_en && !i_inv &&
 assign o_fault = (examine_fsr & |i_fsr[3:0]) || walk_fault;
 
 // Generate FSR and FAR on fault - else drive 0.
-assign o_fsr   = walk_fault ? walk_fault_fsr : o_fault ? i_fsr : 'd0;
-assign o_far   = o_fault ? i_far : 'd0;
+assign o_fsr   = walk_fault ? walk_fault_fsr : o_fault ? i_fsr : '0;
+assign o_far   = o_fault ? i_far : '0;
 
 // Domain access control. Holds DAC_SEL for future use. Useful when reloading
 // the TLB.
@@ -319,7 +319,7 @@ begin
 
                 state_nxt =
                 ( i_mmu_en && i_idle && i_walk && i_walk_go ) ? // Prepare to access PTEs.
-                'd1 << PRE_FETCH_L1_DESC_0       :
+                7'd1 << PRE_FETCH_L1_DESC_0       :
                 state_ff;
         end
 
@@ -332,15 +332,15 @@ begin
                 wb_stb_nxt      = 1'd1;
                 wb_cyc_nxt      = 1'd1;
                 wb_sel_nxt[3:0] = 4'b1111;
-                state_nxt       = 'd1 << FETCH_L1_DESC_0;
+                state_nxt       = 7'd1 << FETCH_L1_DESC_0;
         end
 
         state_ff[FETCH_L1_DESC_0]:
         begin
-                wb_stb_nxt = (i_wb_ack|i_wb_err) ? 'd0 : wb_stb_ff;
-                wb_cyc_nxt = (i_wb_ack|i_wb_err) ? 'd0 : wb_cyc_ff;
-                wb_sel_nxt = (i_wb_ack|i_wb_err) ? 'd0 : wb_sel_ff;
-                state_nxt  = (i_wb_ack|i_wb_err) ? 'd1 << FETCH_L1_DESC : state_ff;
+                wb_stb_nxt = (i_wb_ack|i_wb_err) ? '0 : wb_stb_ff;
+                wb_cyc_nxt = (i_wb_ack|i_wb_err) ? '0 : wb_cyc_ff;
+                wb_sel_nxt = (i_wb_ack|i_wb_err) ? '0 : wb_sel_ff;
+                state_nxt  = (i_wb_ack|i_wb_err) ? 7'd1 << FETCH_L1_DESC : state_ff;
         end
 
         state_ff[FETCH_L1_DESC]:
@@ -357,7 +357,7 @@ begin
                         wb_stb_nxt = 0;
                         wb_cyc_nxt = 0;
                         wb_sel_nxt = 0;
-                        state_nxt = 'd1 << TRANSLATION_FAULT;
+                        state_nxt = 7'd1 << TRANSLATION_FAULT;
                 end
 
                 SECTION_ID:
@@ -371,10 +371,10 @@ begin
                         //
 
                         // No need to fetch.
-                        wb_stb_nxt      = 'd0;
-                        wb_cyc_nxt      = 'd0;
-                        wb_sel_nxt      = 'd0;
-                        state_nxt       = 'd1 << IDLE;
+                        wb_stb_nxt      = '0;
+                        wb_cyc_nxt      = '0;
+                        wb_sel_nxt      = '0;
+                        state_nxt       = 7'd1 << IDLE;
                 end
 
                 PAGE_ID:
@@ -386,7 +386,7 @@ begin
                         // we need to initiate another access.
                         //
 
-                        state_nxt       = 'd1 << FETCH_L2_DESC_0;
+                        state_nxt       = 7'd1 << FETCH_L2_DESC_0;
                         wb_stb_nxt      = 1'd1;
                         wb_cyc_nxt      = 1'd1;
                         wb_sel_nxt[3:0] = 4'b1111;
@@ -394,7 +394,7 @@ begin
 
                 FINE_ID:
                 begin
-                        state_nxt       = 'd1 << FETCH_L2_DESC_0;
+                        state_nxt       = 7'd1 << FETCH_L2_DESC_0;
                         wb_stb_nxt      = 1'd1;
                         wb_cyc_nxt      = 1'd1;
                         wb_sel_nxt[3:0] = 4'b1111;
@@ -405,10 +405,10 @@ begin
 
         state_ff[FETCH_L2_DESC_0]:
         begin
-                wb_stb_nxt = (i_wb_ack|i_wb_err) ? 'd0 : wb_stb_ff;
-                wb_cyc_nxt = (i_wb_ack|i_wb_err) ? 'd0 : wb_cyc_ff;
-                wb_sel_nxt = (i_wb_ack|i_wb_err) ? 'd0 : wb_sel_ff;
-                state_nxt  = (i_wb_ack|i_wb_err) ? 'd1 << FETCH_L2_DESC : state_ff;
+                wb_stb_nxt = (i_wb_ack|i_wb_err) ? '0 : wb_stb_ff;
+                wb_cyc_nxt = (i_wb_ack|i_wb_err) ? '0 : wb_cyc_ff;
+                wb_sel_nxt = (i_wb_ack|i_wb_err) ? '0 : wb_sel_ff;
+                state_nxt  = (i_wb_ack|i_wb_err) ? 7'd1 << FETCH_L2_DESC : state_ff;
         end
 
         state_ff[FETCH_L2_DESC]:
@@ -416,7 +416,7 @@ begin
                 wb_stb_nxt = 0;
                 wb_cyc_nxt = 0;
                 wb_sel_nxt = 0;
-                state_nxt = 'd1 << (dff[`ARM925T_DESC_ID] == 2'b00 ? TRANSLATION_FAULT : IDLE);
+                state_nxt = 7'd1 << (dff[`ARM925T_DESC_ID] == 2'b00 ? TRANSLATION_FAULT : IDLE);
 
                 // Write only valid descriptors to the TLB.
         end
@@ -430,7 +430,7 @@ begin
                 // until a real access finishes or another miss replaces it.
                 state_nxt = i_access_done || i_inv || !i_mmu_en ||
                             (i_access && i_walk && !fault_match) ?
-                            'd1 << IDLE : state_ff;
+                            7'd1 << IDLE : state_ff;
         end
 
         // ---------------------------------------
@@ -469,7 +469,7 @@ always_ff @ (posedge i_clk)
 begin
         if ( i_reset )
         begin
-                 state_ff        <=      'd1 << IDLE;
+                 state_ff        <=      7'd1 << IDLE;
                  wb_stb_ff       <=      0;
                  wb_cyc_ff       <=      0;
                  wb_adr_ff       <=      0;

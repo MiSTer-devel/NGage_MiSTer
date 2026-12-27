@@ -37,6 +37,8 @@ root = Path(__file__).resolve().parents[3]
 b = root / 'sim/cpu/build/valid-group-miter'; b.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_cache_tag_ram.sv'], cwd=root, text=True)
 gold = gold.replace('arm925t_cache_tag_ram', 'gold_cache_tag_ram').replace('arm925t_cache_metadata_lanes', 'gold_cache_metadata_lanes')
+# The single enum entry is now written directly in the cache.
+gold = gold.replace('`ARM925T_DEFAULT_XX', "XX = 'X")
 # Keep the reference RAM's joint read/write enable. The live RAM
 # now accepts independent write strobes.
 ram = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_ram.sv'], cwd=root, text=True)

@@ -210,7 +210,7 @@ typedef enum logic [12:0] {
         LINE_W3                        = 13'b0_0100_0000_0000,
         LINE_CHECK                     = 13'b0_1000_0000_0000,
         LINE_INV                       = 13'b1_0000_0000_0000,
-        `ARM925T_DEFAULT_XX
+        XX = 'X
 } t_state;
 
 // Padding widths.

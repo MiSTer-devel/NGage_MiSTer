@@ -634,7 +634,7 @@ module arm925t_decode  (
     localparam integer KEEP_BOTH=0, ADVANCE=1, BUBBLE=2;
     logic [1:0][2:0][3:0][1:0][1:0] matches_next;
     (* keep *) logic [1:0][2:0][3:0][4:0] grant_next;
-    wire [1:0] transition=!i_forward_advance ? KEEP_BOTH[1:0] : i_advance_live ? ADVANCE[1:0] : BUBBLE[1:0];
+    wire [1:0] forward_step=!i_forward_advance ? KEEP_BOTH[1:0] : i_advance_live ? ADVANCE[1:0] : BUBBLE[1:0];
     always_comb for(int h=0;h<2;h++)for(int src=0;src<4;src++)begin
         logic [3:0] used;
         used={4{h==0?d2.used[src]:issued.used[src]}};
@@ -651,11 +651,11 @@ module arm925t_decode  (
             o_forward_match<=0;
             for(int src=0;src<4;src++)o_forward_grant[src]<=5'b10000;
         end else if(out_valid&&!i_ready)begin
-            o_forward_match<=matches_next[1][transition];
-            o_forward_grant<=grant_next[1][transition];
+            o_forward_match<=matches_next[1][forward_step];
+            o_forward_grant<=grant_next[1][forward_step];
         end else begin
-            o_forward_match<=matches_next[0][transition];
-            o_forward_grant<=grant_next[0][transition];
+            o_forward_match<=matches_next[0][forward_step];
+            o_forward_grant<=grant_next[0][forward_step];
         end
     end
     // Compare both possible S owners against the current producers
