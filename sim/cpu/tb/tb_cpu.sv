@@ -131,11 +131,8 @@ module tb_cpu (
 	// Exercise the registered D-cache response with real tag hits.
 	// Suppress only the shortcut. The cache, normal ACK and data
 	// still run unchanged, including background returns.
-	// In Verilator 5.032, initialization can clear a time-zero force.
-	// Apply it once reset ends and check the values seen by the core.
-	bit late_dcache;
-	initial late_dcache = $test$plusargs("late-dcache");
-	always @(negedge reset) if (late_dcache) begin
+	bit late_dcache = $test$plusargs("late-dcache");
+	initial if (late_dcache) begin
 		force dut.u_top.dc_ack_fast = 1'b0;
 		force dut.u_top.dc_err_fast = 1'b0;
 	end

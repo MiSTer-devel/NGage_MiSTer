@@ -13,8 +13,7 @@ module arm925t_rotate (
 	output logic [31:0] o_value,
 	output logic o_carry, o_preserve, o_rrx
 );
-	// Keep the four feed-forward rotates distinct. Older Verilator versions
-	// treat reads and writes of different elements of one array as a loop.
+	// Rotate by 1, 2, 4 and 8 bits. The output mux handles the 16-bit swap.
 	wire [31:0] rot1 = i_rot[0] ? {i_value[0], i_value[31:1]} : i_value;
 	wire [31:0] rot2 = i_rot[1] ? {rot1[1:0], rot1[31:2]} : rot1;
 	wire [31:0] rot4 = i_rot[2] ? {rot2[3:0], rot2[31:4]} : rot2;

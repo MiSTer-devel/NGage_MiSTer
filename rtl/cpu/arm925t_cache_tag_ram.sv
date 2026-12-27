@@ -127,15 +127,11 @@ module arm925t_cache_tag_ram #(
 
 	input logic i_cache_clean_req,
 
-	/* verilator lint_off UNOPTFLAT */
 	output logic o_cache_clean_done,
-	/* verilator lint_on UNOPTFLAT */
 
 	input logic i_cache_inv_req,
 
-	/* verilator lint_off UNOPTFLAT */
 	output logic o_cache_inv_done,
-	/* verilator lint_on UNOPTFLAT */
 
 	//
 	// ARM925T: single-line operation. While i_line_req is high, clean
