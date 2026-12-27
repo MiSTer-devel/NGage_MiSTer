@@ -240,10 +240,11 @@ pmm-save: $(BUILD)/pmm-save/Vsave_tb
 # The whole core: NGage.sv with the board devices; hps_io, the PLL and
 # video_mixer stood in for (sim/stubs); the framework's video_freak (the
 # aspect ratio, the vertical crop and the integer scaling) as it is
+TOP_QIP := $(ROOT)/files.qip $(ROOT)/rtl/cpu/arm925t.qip
 TOP_RTL := $(ROOT)/sim/stubs/hps_io.sv $(ROOT)/sim/stubs/pll.sv $(ROOT)/sim/stubs/video_mixer.sv \
            $(ROOT)/sys/video_freak.sv $(ROOT)/sys/math.sv \
-           $(shell sed -n 's/^set_global_assignment -name \(SYSTEM\)*VERILOG_FILE //p' $(ROOT)/files.qip | sed 's|^|$(ROOT)/|')
-TOP_DEPS := $(TOP_RTL) $(ROOT)/files.qip $(wildcard $(ROOT)/rtl/cpu/*.svh)
+           $(shell sed -n 's/^set_global_assignment -name \(SYSTEM\)*VERILOG_FILE //p' $(TOP_QIP) | sed 's|^|$(ROOT)/|')
+TOP_DEPS := $(TOP_RTL) $(TOP_QIP) $(wildcard $(ROOT)/rtl/cpu/*.svh)
 
 $(BUILD)/top/Vemu: VFLAGS += -GRTC_WAIT_CLKS=256
 $(BUILD)/top/Vemu: $(TOP_DEPS) $(ROOT)/sim/harness/top_main.cpp $(ROOT)/sim/harness/common.h \

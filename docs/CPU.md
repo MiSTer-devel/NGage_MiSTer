@@ -157,11 +157,9 @@ For a focused check, set `T` to one or more test names without `.S`.
 
 ```sh
 make -C sim/cpu bins run T=arm9_itlb_spec_rtl
-make -C sim/cpu bins run RTL=sv T=arm9_itlb_spec_rtl
 ```
 
-The default model uses the generated Verilog. `RTL=sv` selects the
-SystemVerilog sources. The bench varies extra bus latency over `0:0`,
+The bench runs the same SystemVerilog as Quartus. Extra bus latency varies over `0:0`,
 `0:3` and `2:9` (minimum:maximum clocks). Include those waits when
 reporting simulated results. The first setting produces signatures and
 traces in `sim/cpu/build/rtl/`.
@@ -182,7 +180,16 @@ behavior. Random ARM and Thumb tests use seeds 1–8 with and without caches.
 Run component tests with `make -C sim/cpu units-frontend units-decode units-execute`.
 The aggregate `units` target also runs `units-proofs`, which reads
 `9037af9`, `631b6a0` and `dcf5c74` from Git. Those revisions are absent
-from this repository.
+from this repository. The SAT proofs use Yosys with the slang plugin
+(`read_slang`). Set `YOSYS_SLANG` to the plugin path if it is outside
+Yosys's plugin directory.
+
+Quartus 17.0.2 can silently turn reads of packed fields named `first` or
+`last` inside functions into zero. Keep the descriptive names `first_reg`,
+`first_uop` and `last_uop`. When changing the pipeline, check the synthesis
+report as well as the simulations. CI rejects warnings 10030 and 10241
+for the CPU and checks that `newer.sp`, `older.sp`,
+`w.sp` and `w_cls.serial` survive synthesis.
 
 ### GBA tests
 

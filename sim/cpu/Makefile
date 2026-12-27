@@ -4,8 +4,7 @@
 # on QEMU's ti925t, with the results compared. docs/CPU.md describes it.
 #
 #   make bins      assemble the tests (needs arm-none-eabi binutils)
-#   make model     build the Verilator model (RTL=gen: rtl/cpu/arm925t_gen.v,
-#                  the default; RTL=sv: the SystemVerilog sources)
+#   make model     build the Verilator model from rtl/cpu
 #   make run       run every test on the model, at several bus latencies
 #   make qemu      run the tests on QEMU (needs qemu-system-arm and GDB)
 #   make diff      compare signatures and traces of RTL and QEMU
@@ -29,7 +28,6 @@
 ROOT      := $(abspath ../..)
 HERE      := $(ROOT)/sim/cpu
 BUILD     := $(HERE)/build
-RTL       ?= gen
 RESULTS   ?= $(BUILD)/rtl
 VERILATOR ?= verilator
 CROSS     ?= arm-none-eabi-
@@ -58,7 +56,7 @@ ALL_TESTS := $(sort $(basename $(notdir $(filter-out %/crt0.S,$(wildcard $(HERE)
              $(RAND_TESTS) $(GBA_TESTS)
 T         ?= $(ALL_TESTS)
 TB        := $(BUILD)/tests
-MODEL_DIR ?= $(BUILD)/obj-$(RTL)
+MODEL_DIR ?= $(BUILD)/obj
 MODEL     := $(MODEL_DIR)/Vtb_cpu
 
 ASFLAGS := -mcpu=arm9tdmi -mfloat-abi=soft -I $(HERE)/tests
@@ -67,8 +65,7 @@ ASFLAGS := -mcpu=arm9tdmi -mfloat-abi=soft -I $(HERE)/tests
 .SECONDARY:
 all: bins remote qemu diff
 
-# Standalone the pipeline component checks (the core's own sources and parameters,
-# on the SystemVerilog and on sv2v's output); no ARM test rebuild or QEMU.
+# Pipeline component checks use the core's sources and parameters, without QEMU.
 units: units-frontend units-decode units-execute units-proofs
 
 # The lock summary against its definition and the cache metadata against
@@ -153,16 +150,10 @@ $(TB)/%.lst: $(TB)/%.elf
 VFLAGS := --cc --exe --build --assert -j $(JOBS) -O3 --x-assign unique --x-initial unique \
           -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-ASSIGNIN \
           --top-module tb_cpu -CFLAGS "-O2 -std=c++17" $(VEXTRA)
-CPU_SV := $(wildcard $(ROOT)/rtl/cpu/arm925t_*.sv)
-# The CPU's RAMs are Altera's megafunctions; the bench has models of them.
+CPU_SV := $(wildcard $(ROOT)/rtl/cpu/arm925t*.sv)
 RAM_MODELS := $(ROOT)/sim/stubs/altsyncram.sv $(ROOT)/sim/stubs/altdpram.sv
-ifeq ($(RTL),sv)
-RTL_SRC := +incdir+$(ROOT)/rtl/cpu $(RAM_MODELS) $(ROOT)/rtl/cpu/arm925t.sv $(CPU_SV)
-RTL_DEP := $(RAM_MODELS) $(ROOT)/rtl/cpu/arm925t.sv $(CPU_SV) $(wildcard $(ROOT)/rtl/cpu/*.svh)
-else
-RTL_DEP := $(ROOT)/rtl/cpu/arm925t_gen.v $(RAM_MODELS)
-RTL_SRC := $(RTL_DEP)
-endif
+RTL_SRC := +incdir+$(ROOT)/rtl/cpu $(RAM_MODELS) $(CPU_SV)
+RTL_DEP := $(RAM_MODELS) $(CPU_SV) $(wildcard $(ROOT)/rtl/cpu/*.svh)
 
 model: $(MODEL)
 $(MODEL): $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
@@ -196,7 +187,7 @@ run: $(MODEL)
 			first=0; \
 		done; \
 	done; \
-	echo "RTL ($(RTL)): $$pass passed, $$fail failed$${failed:+:$$failed}"; \
+	echo "RTL: $$pass passed, $$fail failed$${failed:+:$$failed}"; \
 	[ $$fail = 0 ]
 
 # ---------------------------------------------------------------- QEMU runs
@@ -236,11 +227,12 @@ diff:
 # ---------------------------------------------------------------- remote
 # The Verilator machine has no ARM toolchain: binaries are built here.
 remote: bins
-	ssh $(REMOTE) 'mkdir -p $(RDIR)/rtl/cpu $(RDIR)/sim/cpu'
+	ssh $(REMOTE) 'mkdir -p $(RDIR)/rtl/cpu $(RDIR)/sim/cpu $(RDIR)/sim/stubs'
+	rsync -a $(RAM_MODELS) $(REMOTE):$(RDIR)/sim/stubs/
 	rsync -a --delete $(ROOT)/rtl/cpu/ $(REMOTE):$(RDIR)/rtl/cpu/
-	rsync -a --delete --exclude 'build/obj-*' --exclude build/rtl --exclude build/qemu \
+	rsync -a --delete --exclude 'build/obj*' --exclude build/rtl --exclude build/qemu \
 		--exclude build/boot $(HERE)/ $(REMOTE):$(RDIR)/sim/cpu/
-	ssh $(REMOTE) 'make -C $(RDIR)/sim/cpu RTL=$(RTL) T="$(T)" LATS="$(LATS)" run' || st=$$?; \
+	ssh $(REMOTE) 'make -C $(RDIR)/sim/cpu T="$(T)" LATS="$(LATS)" run' || st=$$?; \
 	mkdir -p $(BUILD)/rtl; \
 	rsync -a $(REMOTE):$(RDIR)/sim/cpu/build/rtl/ $(BUILD)/rtl/; \
 	exit $${st:-0}

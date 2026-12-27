@@ -4,8 +4,7 @@
 // bus and interrupts on ports, which main.cpp drives, plus probes into the
 // writeback stage. The probes show the instruction (or micro-op) that
 // commits at the next rising edge, and the register file and CPSR as they
-// are; main.cpp turns them into a retirement trace. They work on both the
-// generated netlist (rtl/cpu/arm925t_gen.v) and the SystemVerilog sources.
+// are; main.cpp turns them into a retirement trace.
 module tb_cpu (
     input  logic          clk,
 	input  logic          reset,

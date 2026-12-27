@@ -21,7 +21,9 @@ ROOT = HERE.parents[2]
 # The Verilator project's own image: published for x86 and ARM hosts, so the
 # container is the host's kind. Fetched on first use; the runs are offline.
 IMAGE = 'verilator/verilator:v5.054'
-RTL = ('rtl/cpu/arm925t_gen.v', 'sim/stubs/altsyncram.sv', 'sim/stubs/altdpram.sv')
+CPU = ROOT / 'rtl/cpu'
+RTL = [*sorted(CPU.glob('arm925t*.sv')), *sorted(CPU.glob('*.svh')),
+       ROOT / 'sim/stubs/altsyncram.sv', ROOT / 'sim/stubs/altdpram.sv', HERE / 'tb.v']
 SPMARK = tuple(case['id'] for case in workloads.cases())
 GAMES = ('monkey-forward', 'monkey-reverse', *game.LOOPS, 'sega-scan')
 JPEG = 'diffuse_m10_8x8_jpeg'
@@ -267,7 +269,7 @@ def main():
             subprocess.run(['docker', 'pull', IMAGE], check=True)
         image_id = subprocess.check_output(inspect, text=True).strip()
         inputs = {}
-        for path in [*(ROOT / name for name in RTL), HERE / 'tb.v']:
+        for path in RTL:
             relative = path.relative_to(ROOT)
             target = out / 'source' / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -280,8 +282,9 @@ def main():
         obj = container_path(out / 'obj')
         run_command(docker + ['verilator', image_id, '--binary', '--timing', '--assert',
                               '-j', str(args.jobs), '-Wno-fatal', '-Wno-lint',
-                              '--top-module', 'bench', '--Mdir', obj] +
-                    [container_path(out / 'source' / name) for name in inputs], out / 'build.log')
+                              '--top-module', 'bench', '--Mdir', obj,
+                              '-I' + container_path(out / 'source/rtl/cpu')] +
+                    [container_path(out / 'source' / name) for name in inputs if not name.endswith('.svh')], out / 'build.log')
         result['manifest'] = dict(
             format='arm925t-payload-check-v3', commit=subprocess.check_output(
                 ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(), source_sha256=inputs,

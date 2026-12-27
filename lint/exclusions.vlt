@@ -145,7 +145,5 @@ lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_register_file.sv" -match "*Si
 lint_off -rule UNUSEDSIGNAL -file "sim/stubs/altdpram.sv"
 lint_off -rule UNUSEDPARAM -file "sim/stubs/altdpram.sv"
 
-// The posted-store queue compares its counter with the integer depth, and
-// its bus lane is write-only by construction.
-lint_off -rule WIDTHEXPAND -file "rtl/cpu/arm925t_store_queue.sv" -match "*'count*"
+// The posted-store queue owns write-only bus lane 3.
 lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_dcache.sv" -match "*'wb_wen'*"

@@ -8,7 +8,7 @@ import subprocess
 
 here = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--model", type=Path, default=here / "build/obj-gen/Vtb_cpu")
+parser.add_argument("--model", type=Path, default=here / "build/obj/Vtb_cpu")
 parser.add_argument("--out", type=Path, required=True)
 args = parser.parse_args()
 symbols = {}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Quartus 17.0.2 trial of the CPU alone (cpu_trial.v around arm925t_gen.v),
+# Quartus 17.0.2 trial of the CPU or a pipeline component
 # in the Docker image on the build server.
 #   sim/cpu/quartus/run.sh            full compile, summary and worst paths
 #   TRIAL=arm925t_execute sim/cpu/quartus/run.sh   F1/F2/D1/D2/S/A with registered producers
@@ -43,31 +43,13 @@ if [[ $trial == arm925t_* || $dir == *-unit-* ]]; then
         exit 1
     fi
 fi
-ssh "$host" "mkdir -p \$HOME/$dir"
+ssh "$host" "mkdir -p \$HOME/$dir/rtl/cpu"
+rsync -a --delete --include='*.sv' --include='*.svh' --include='arm925t.qip' --exclude='*' \
+    "$root/rtl/cpu/" "$host:$dir/rtl/cpu/"
 if [[ $trial == arm925t_execute ]]; then
-    sv2v -I "$root/rtl/cpu" --top=cpu_trial "$root"/rtl/cpu/arm925t_{core,decode,execute,fetch,forward,front_decode,predict,rotate}.sv \
-        "$root/rtl/cpu/arm925t_alu.sv" "$root/rtl/cpu/arm925t_ram_nopipe.sv" \
-        "$root/rtl/cpu/arm925t_mode_decoder.sv" "$root/rtl/cpu/arm925t_register_file.sv" "$root/rtl/cpu/arm925t_ram.sv" \
-        "$root/sim/cpu/units/front_execute.sv" \
-        "$here/arm925t_execute_trial.sv" > "$out/arm925t_gen.v"
-    printf '// Component top included in arm925t_gen.v\n' > "$out/cpu_trial.v"
-    rsync -a "$out/arm925t_gen.v" "$out/cpu_trial.v" "$host:$dir/"
-elif [[ $trial == arm925t_decode ]]; then
-    sv2v -I "$root/rtl/cpu" --top=cpu_trial "$root"/rtl/cpu/arm925t_{core,decode,execute,fetch,forward,front_decode,predict,rotate}.sv \
-        "$root/rtl/cpu/arm925t_ram_nopipe.sv" \
-        "$root/rtl/cpu/arm925t_mode_decoder.sv" "$root/rtl/cpu/arm925t_register_file.sv" "$root/rtl/cpu/arm925t_ram.sv" \
-        "$here/arm925t_decode_trial.sv" > "$out/arm925t_gen.v"
-    printf '// Component top included in arm925t_gen.v\n' > "$out/cpu_trial.v"
-    rsync -a "$out/arm925t_gen.v" "$out/cpu_trial.v" "$host:$dir/"
-elif [[ $trial == arm925t_frontend ]]; then
-    sv2v --top=cpu_trial "$root"/rtl/cpu/arm925t_{fetch,predict}.sv \
-        "$root/rtl/cpu/arm925t_ram_nopipe.sv" "$here/arm925t_frontend_trial.sv" > "$out/arm925t_gen.v"
-    printf '// Component top included in arm925t_gen.v\n' > "$out/cpu_trial.v"
-    rsync -a "$out/arm925t_gen.v" "$out/cpu_trial.v" "$host:$dir/"
-else
-    cp "$here/cpu_trial.v" "$out/cpu_trial.v"
-    rsync -a "$out/cpu_trial.v" "$root/rtl/cpu/arm925t_gen.v" "$host:$dir/"
+    rsync -a "$root/sim/cpu/units/front_execute.sv" "$host:$dir/rtl/cpu/"
 fi
+rsync -a "$here/${trial}_trial.sv" "$host:$dir/cpu_trial.sv"
 rsync -a "$here"/cpu_trial.{sdc,qpf,qsf} "$here/report.tcl" "$host:$dir/"
 period=$(awk -v m="$mhz" 'BEGIN { printf "%.3f", 1000 / m }')
 ssh "$host" "cd $dir && sed -i 's/^set_global_assignment -name SEED .*/set_global_assignment -name SEED $seed/' cpu_trial.qsf && sed -i 's/-period [0-9.]*/-period $period/' cpu_trial.sdc"

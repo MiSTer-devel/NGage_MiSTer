@@ -129,19 +129,15 @@ the individual benches. The board tests run sequentially and write to
 
 ### CPU changes
 
-Edit the SystemVerilog under [rtl/cpu](../rtl/cpu/). Quartus uses
-`arm925t_gen.v`, which [gen_cpu.sh](../tools/gen_cpu.sh) generates with
-sv2v. Regenerate it after edits. The local CPU suite needs Python 3
-and `arm-none-eabi` binutils.
+Quartus Prime Lite 17.0.2 and Verilator read the SystemVerilog under
+[rtl/cpu](../rtl/cpu/) directly. Add new compilation units to
+[arm925t.qip](../rtl/cpu/arm925t.qip) and [lint/rtl.f](../lint/rtl.f). The local
+CPU suite needs Python 3 and `arm-none-eabi` binutils.
 
 ```sh
-LC_ALL=en_US.UTF-8 make cpu-gen
-LC_ALL=en_US.UTF-8 make cpu-gen-check
+make lint
 make -C sim/cpu bins run
 ```
-
-The locale controls the order in which Bash passes source files to
-sv2v. On macOS, `en_US.UTF-8` and sv2v 0.0.13 reproduce the checked-in file.
 
 See [CPU verification](CPU.md#verification) for targeted checks, QEMU
 comparisons and the tests that require older Git history. Use
