@@ -319,8 +319,7 @@ module tb_cpu (
     end
 	`undef A9
 	end
-	// These assertions also run against the baseline netlist: they observe
-	// acknowledged accesses and the real RAM address/permission pipeline.
+	// Check acknowledged accesses and the RAM address and permission pipeline.
 	`define DC dut.u_top.u_data_cache.u_cache_fsm
 	`define DT dut.u_top.u_data_cache.u_cache_tag_ram
 	`define TC dut.u_top.u_data_cache.u_tlb.u_tlb_check

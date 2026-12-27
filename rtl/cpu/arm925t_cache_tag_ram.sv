@@ -484,12 +484,10 @@ module arm925t_cache_tag_ram #(
 			assign hit_upd_set = ACCEPTED_HIT_UPDATE ? i_accepted_address[`ARM925T_VA__CACHE_INDEX] : lk_set;
 			assign hit_upd_way = ACCEPTED_HIT_UPDATE ? i_accepted_way : sel;
 
-			// Explicit 2:1 muxes: a variable part-select of the packed arrays
-			// became a multiply by the tag width in the generated netlist, and
-			// Quartus put it in a DSP block on the hit path. The tag, valid,
-			// dirty bits and the line are the victim's (registers only); the
-			// hit chooses only between the two words, and only way 1's hit
-			// matters for that (on a miss the word is not used).
+			// The two-way muxes keep tag-width arithmetic off the hit path.
+			// The registered victim selects the tag, valid and dirty bits
+			// and the line. Only way 1's hit selects the word. The word
+			// is unused on a miss.
 			assign o_cache_tag = victim ? tag_q[1] : tag_q[0];
 			assign o_cache_line = victim ? line_q[1] : line_q[0];
 			assign o_cache_word_sel = hit[1];

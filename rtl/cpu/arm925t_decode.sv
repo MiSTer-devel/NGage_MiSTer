@@ -15,7 +15,7 @@
 // without the kill; the valid bits, the counts and the redirect state
 // still see the kill, so a killed load is never valid, and D2's record
 // is kept whenever it stays valid.
-// REDIRECT_PAYLOAD (from codex/arm9v2-c4): D2's direct-branch redirect
+// REDIRECT_PAYLOAD: D2's direct-branch redirect
 // payload loads on every edge, selected by whether D2's record redirects;
 // the transfer grant and branch decision are registered separately.
 // WT_TAGS: the same-edge write-through compares D2's tags with W's binary
