@@ -126,7 +126,7 @@ module arm925t_decode  (
         logic [31:0] pc, ins, pc_base, next_pc, pred_target;
         logic [15:0] raw, list, rest;
         logic [4:0] mode, nregs;
-        logic [3:0] first;
+        logic [3:0] first_reg;
         logic thumb, fault, und, align_pc, half_branch, paired;
         logic predicted, pred_hit;
         logic [1:0] pred_state, pred_kind;
@@ -141,7 +141,7 @@ module arm925t_decode  (
         logic [1:0][5:0] dest;
         logic [1:0] writes;
         logic [31:0] target;
-        logic direct, reg_shift, first, last;
+        logic direct, reg_shift, first_uop, last_uop;
         logic [4:0] left;
         logic [15:0] remaining;
         logic [3:0] transfer_reg;
@@ -204,9 +204,9 @@ module arm925t_decode  (
         d2.condition=fields.condition;
         d2.reg_shift=fields.reg_shift;
         d2.wb_offset=fields.wb_offset;
-        d2.offset=d2_q.first ? fields.offset : block_offset;
-        d2.left=d2_q.first ? fields.p.nregs : block_left;
-        d2.transfer_reg=d2_q.first ? fields.p.first : block_reg;
+        d2.offset=d2_q.first_uop ? fields.offset : block_offset;
+        d2.left=d2_q.first_uop ? fields.p.nregs : block_left;
+        d2.transfer_reg=d2_q.first_uop ? fields.p.first_reg : block_reg;
     end
     (* dont_retime *) logic [3:0][31:0] values;
     (* dont_retime *) logic [3:0][3:0] write_through_match;
@@ -419,7 +419,7 @@ module arm925t_decode  (
         incoming.mode=i_mode;incoming.thumb=i_thumb;incoming.fault=i_fault;
         incoming.und=thumb_und;incoming.align_pc=thumb_align;incoming.half_branch=expanded[34];
         incoming.list=reg_list;incoming.rest=clear_first(reg_list);
-        incoming.nregs=popcount16(reg_list);incoming.first=first16(reg_list[14:0]);
+        incoming.nregs=popcount16(reg_list);incoming.first_reg=first16(reg_list[14:0]);
         incoming.paired=previous_prefix && i_thumb && i_pc==previous_next_pc;
         incoming.predicted=i_predicted;incoming.pred_hit=i_pred_hit;incoming.pred_target=i_pred_target;
         incoming.pred_state=i_pred_state;incoming.pred_kind=i_pred_kind;
@@ -506,8 +506,8 @@ module arm925t_decode  (
         decoded.tag[2]=bank(5'd27,front.mode);
         decoded.tag[3]=bank({1'b0,front.ins[15:12]},front.mode);
         decoded.dest[0]=decoded.tag[3];decoded.dest[1]=decoded.tag[0];
-        decoded.first=1;decoded.last=1;
-        decoded.left=front.nregs;decoded.remaining=front.rest;decoded.transfer_reg=front.first;
+        decoded.first_uop=1;decoded.last_uop=1;
+        decoded.left=front.nregs;decoded.remaining=front.rest;decoded.transfer_reg=front.first_reg;
         decoded.wb_offset=front.ins[23] ? $signed({1'b0,front.nregs,2'b0}) : -$signed({1'b0,front.nregs,2'b0});
         decoded.offset=front.ins[23] ? (front.ins[24]?8'sd4:8'sd0) : decoded.wb_offset+(front.ins[24]?8'sd0:8'sd4);
         transfer_mode=front.ins[22]&&!(front.ins[20]&&front.list[15])?5'h10:front.mode;
@@ -531,10 +531,10 @@ module arm925t_decode  (
                 decoded.used[3]=1;
             end
             K_BLOCK:begin
-                decoded.tag[3]=bank({1'b0,front.first},transfer_mode);
+                decoded.tag[3]=bank({1'b0,front.first_reg},transfer_mode);
                 decoded.dest[0]=decoded.tag[3];decoded.used[0]=1;decoded.used[3]=!front.ins[20];
-                decoded.last=front.nregs==1||end_front;
-                decoded.used[2]=front.ins[20]&&front.ins[22]&&decoded.last&&front.first==15;
+                decoded.last_uop=front.nregs==1||end_front;
+                decoded.used[2]=front.ins[20]&&front.ins[22]&&decoded.last_uop&&front.first_reg==15;
             end
             K_CP:decoded.used[3]=!front.ins[20];
             K_SWP:decoded.used=4'b0011;
@@ -557,7 +557,7 @@ module arm925t_decode  (
             K_MULL:decoded.writes=3;
             K_BRANCH:decoded.writes[0]=front.ins[24];
             K_MEM:decoded.writes={front.ins[21]||!front.ins[24],front.ins[20]};
-            K_BLOCK:decoded.writes={decoded.last&&front.ins[21]&&
+            K_BLOCK:decoded.writes={decoded.last_uop&&front.ins[21]&&
                 !(front.ins[20]&&front.list[front.ins[19:16]]),front.ins[20]};
             K_SWP:decoded.writes[0]=1;
             K_CP:decoded.writes[0]=front.ins[20]&&front.ins[15:12]!=15;
@@ -591,7 +591,7 @@ module arm925t_decode  (
         end
         // A fetch fault is one exception record, independent of the invalid
         // instruction bits. It cannot wait for operands or expand a block.
-        if(front.fault)begin decoded.direct=0;decoded.used=0;decoded.early=0;decoded.writes=0;decoded.last=1;end
+        if(front.fault)begin decoded.direct=0;decoded.used=0;decoded.early=0;decoded.writes=0;decoded.last_uop=1;end
     end
     assign o_early=issued.early;
     (* dont_retime *) logic self_dep;
@@ -779,7 +779,7 @@ module arm925t_decode  (
     // the live fetch word cannot select D2 payloads or register addresses.
     // PAYLOAD_FREE: the same terms without kill_younger (or step's i_flush).
     wire allow_issue=!redirect_valid||redirect_in_d2;
-    wire d2_replace=!d2_valid||(d2.last&&allow_issue&&(!out_valid||i_ready_payload));
+    wire d2_replace=!d2_valid||(d2.last_uop&&allow_issue&&(!out_valid||i_ready_payload));
     wire head_ready=count!=0;
     (* keep *) wire offer_head=head_ready&&d2_replace;
     wire d2_load=offer_head&&!o_hazard;
@@ -801,7 +801,7 @@ module arm925t_decode  (
     // owns the target. A blocked D2 suppresses both requests, even
     // while a candidate is waiting at the head of D1.
     wire correction=d2_valid&&allow_issue&&d2.direct&&d2.p.predicted&&!taken_match;
-    wire admission=head_ready&&!redirect_valid&&(!d2_valid||d2.last)&&
+    wire admission=head_ready&&!redirect_valid&&(!d2_valid||d2.last_uop)&&
         decoded.direct&&!decoded.p.predicted;
     always_ff @(posedge i_clk)begin
         redirect_request<=correction||admission;
@@ -857,7 +857,7 @@ module arm925t_decode  (
     assign o_hazard=d2_valid&&(load_hazard||fenced||(d2.used[0]&&is_locked(d2.tag[0])) ||
         (d2.used[1]&&is_locked(d2.tag[1])) || (d2.used[2]&&is_locked(d2.tag[2])) || (d2.used[3]&&is_locked(d2.tag[3])));
     assign step=d2_valid&&(!out_valid||i_ready)&&!o_hazard&&!i_flush&&(!redirect_valid||redirect_in_d2);
-    assign pop=count!=0&&(!d2_valid||(step&&d2.last))&&!kill_younger;
+    assign pop=count!=0&&(!d2_valid||(step&&d2.last_uop))&&!kill_younger;
     // Every MCR issues under a fence and redirects at retirement, even
     // on a failed condition. Keep the fourth address at its source tag
     // until then. A younger D2 packet cannot read it or leave the stage.
@@ -886,12 +886,12 @@ module arm925t_decode  (
     // was. Block transfers only advance the fourth port.
     always_comb begin
         o_rf_row=decoded.tag;
-        if(d2_valid&&!d2.last)o_rf_row[3]=next_bank;
+        if(d2_valid&&!d2.last_uop)o_rf_row[3]=next_bank;
     end
     // Only the fourth source changes between transfers of a block.
     // Prepare that choice alongside the issued MCR fence. A hazard
     // suppresses the read enable for either kind of update.
-    wire offer_next=d2_valid&&!d2.last&&allow_issue&&(!out_valid||i_ready)&&!i_flush&&!i_reset;
+    wire offer_next=d2_valid&&!d2.last_uop&&allow_issue&&(!out_valid||i_ready)&&!i_flush&&!i_reset;
     (* keep *) wire offer_port3=offer_next||(offer_head&&(i_reset||(!mcr_hold&&!keep_mcr)));
     wire update3=offer_port3&&!o_hazard;
     always_ff @(posedge i_clk)begin
@@ -900,12 +900,12 @@ module arm925t_decode  (
     end
     // synthesis translate_off
     always @(posedge i_clk) if(!i_reset)begin
-        if(d2_valid&&!d2.last)begin
+        if(d2_valid&&!d2.last_uop)begin
             assert (|d2.remaining && next_bank==bank({1'b0,next_register},
                     d2.p.ins[22]&&!(d2.p.ins[20]&&d2.p.list[15])?5'h10:d2.p.mode))
                 else $fatal(1,"Block read selected the wrong register bank");
         end
-        assert (update3==((d2_load&&!mcr_hold&&!issue_mcr)||(step&&!d2.last)))
+        assert (update3==((d2_load&&!mcr_hold&&!issue_mcr)||(step&&!d2.last_uop)))
             else $fatal(1,"Unexpected fourth register read");
     end
     // synthesis translate_on
@@ -1006,13 +1006,13 @@ module arm925t_decode  (
                     (d2.kind==K_MSR&&(d2.p.ins[22]||d2.p.ins[16]))||d2.kind==K_SWP||
                     d2.kind==K_SWI||d2.kind==K_UND||d2.p.fault||
                     (d2.kind==K_DP&&d2.p.ins[20]&&d2.dest[0]==15)||
-                    (d2.kind==K_BLOCK&&d2.p.ins[22]&&d2.p.ins[20]&&d2.p.list[15]&&d2.last)))fenced<=1;
+                    (d2.kind==K_BLOCK&&d2.p.ins[22]&&d2.p.ins[20]&&d2.p.list[15]&&d2.last_uop)))fenced<=1;
                 out_valid<=1;
                 if(d2.kind==K_BL_PREFIX)prefix_valid<=!d2.p.fault;
                 else prefix_valid<=0;
-                if(d2.last)d2_valid<=0;
+                if(d2.last_uop)d2_valid<=0;
                 else begin
-                    d2_q.first<=0;block_left<=d2.left-1'b1;d2_q.last<=d2.left==2||end_next;
+                    d2_q.first_uop<=0;block_left<=d2.left-1'b1;d2_q.last_uop<=d2.left==2||end_next;
                     d2_q.writes[1]<=d2.left==2&&d2.p.ins[21]&&
                         !(d2.p.ins[20]&&d2.p.list[d2.p.ins[19:16]]);
                     d2_q.remaining<=next_remaining;block_reg<=next_register;block_offset<=d2.offset+8'sd4;
@@ -1041,7 +1041,7 @@ module arm925t_decode  (
     assign o_kind=issued.kind;assign o_condition=issued.condition;assign o_reg_shift=issued.reg_shift;
     assign o_writes=issued.writes;
     assign o_tag=issued.tag;assign o_used=issued.used;assign o_dest=issued.dest;
-    assign o_first=issued.first;assign o_last=issued.last;assign o_reg_count=issued.p.nregs;
+    assign o_first=issued.first_uop;assign o_last=issued.last_uop;assign o_reg_count=issued.p.nregs;
     assign o_offset=issued.offset;assign o_writeback_offset=issued.wb_offset;assign o_transfer_reg=issued.transfer_reg;
     assign o_branch_target=issued.target;assign o_direct=issued.direct;
     assign o_match_taken=matches_taken;assign o_match_fallthrough=matches_fallthrough;

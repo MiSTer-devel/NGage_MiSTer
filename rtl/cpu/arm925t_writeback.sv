@@ -123,6 +123,7 @@ assign  o_dbg_cpsr_ff = cpsr_ff;    // ARM925T: debug trace
 // overrides them late. The tree below controls CPSR and wen.
 logic [5:0] rf_index1,rf_index2;
 logic [31:0] rf_data1,rf_data2;
+generate
 if (1) begin : g_rf_select
     always_comb begin
         rf_index1=i_wr_index; rf_index2=i_mem_load_ff?i_wr_index_1:6'(PHY_RAZ_REGISTER);
@@ -157,6 +158,7 @@ if (1) begin : g_rf_select
         end
     end
 end
+endgenerate
 
 arm925t_register_file u_register_file
 (

@@ -27,25 +27,22 @@
 // interface with this block.
 //
 
-module arm925t_cp15
+typedef struct packed {
+        logic [11:0] cp_rsvd_fld_1;  // 31:20
+        logic [3:0]  ARM925T_CRN;    // 19:16
+        logic [3:0]  cp_srvd_fld_0;  // 15:12
+        logic [3:0]  ARM925T_CP_ID;  // 11:8
+        logic [2:0]  ARM925T_OPCODE_2;
+        logic        cp_rsvd_fld;    // 4
+        logic [3:0]  ARM925T_CRM;    // 3:0
+} arm925t_cp_instruction_t;
 
-#(
+module arm925t_cp15 #(
 
         parameter logic [31:0] PHY_REGS          = 32'd40,
         // ARM925T options (see arm925t_top). The TI925T register set is
         // described in research/arm925t/CP15.md and docs/CPU.md.
-        parameter logic [31:0] CP15_ID           = 32'h54029252,
-
-        localparam type t_cp_instruction =
-                        struct packed   {
-                        logic [11:0]  cp_rsvd_fld_1;          // 31:20 - 12 (32)
-                        logic [3:0]  ARM925T_CRN;                 // 19:16 - 4 (20)
-                        logic [3:0]  cp_srvd_fld_0;           // 15:12 - 4 (16)
-                        logic [3:0]  ARM925T_CP_ID;               // 11:8 - 4 (12)
-                        logic [2:0]  ARM925T_OPCODE_2;            // 7:5 - 3 (8)
-                        logic [0:0]  cp_rsvd_fld;             // 4   - 1 (5)
-                        logic [3:0]  ARM925T_CRM;                 // 3:0 - 4 (4)
-                        }
+        parameter logic [31:0] CP15_ID           = 32'h54029252
 )
 (
         // ----------------------------------------------------------------
@@ -59,7 +56,7 @@ module arm925t_cp15
         // Coprocessor instruction and done signal.
         // ----------------------------------------------------------------
 
-        input t_cp_instruction                   i_cp_word,
+        input arm925t_cp_instruction_t            i_cp_word,
         input logic                              i_cp_dav,
         output logic                             o_cp_done,
 
@@ -827,7 +824,7 @@ begin
                         o_reg_wr_index <= 'x; //
                         o_reg_rd_index <= 'x; //
 
-                        foreach(r[i])
+                        for (int i = 0; i < 16; i++)
                                 r[i] <= 'x;
                 end
 

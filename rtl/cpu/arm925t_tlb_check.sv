@@ -112,9 +112,12 @@ typedef struct packed {
 } check_t;
 // Prepare the four AP decisions while the TLB RAM is reading.
 wire [3:0] ap_ok;
-for (genvar k=0; k<4; k++) begin : g_ap
+genvar k;
+generate
+for (k=0; k<4; k++) begin : g_ap
         assign ap_ok[k] = is_apsr_ok(i_user,i_rd,i_wr,{k[1:0],i_sr});
 end
+endgenerate
 wire unused = &{1'b0, i_lptlb_rdata[1:0], i_setlb_rdata[19:12],
                 i_setlb_rdata[9], i_setlb_rdata[4], i_fptlb_rdata[1:0]};
 function automatic check_t permission(input logic [3:0] domain, input logic [15:0] select_domain,
@@ -163,7 +166,9 @@ check_t [SPAGE_TLB_WAYS-1:0] check_sp;
 logic [SPAGE_TLB_WAYS-1:0][31:0] phy_sp;
 logic [SPAGE_TLB_WAYS-1:0]       cacheable_sp, wt_sp, bufferable_sp;
 
-for (genvar w = 0; w < SPAGE_TLB_WAYS; w++) begin : g_sp_way
+genvar w;
+generate
+for (w = 0; w < SPAGE_TLB_WAYS; w++) begin : g_sp_way
         assign match_sp[w] = (i_sptlb_rdata[w][`ARM925T_SPAGE_TLB__TAG] == i_va[`ARM925T_VA__SPAGE_TAG]) && i_sptlb_rdav[w];
         wire [3:0][1:0] ap = i_sptlb_rdata[w][`ARM925T_SPAGE_TLB__AP];
         assign check_sp[w] = permission(i_sptlb_rdata[w][`ARM925T_SPAGE_TLB__DAC_SEL], i_sp_domain[w],
@@ -173,6 +178,7 @@ for (genvar w = 0; w < SPAGE_TLB_WAYS; w++) begin : g_sp_way
         assign wt_sp[w]         = i_sptlb_rdata[w][3:2] == 2'b10;
         assign bufferable_sp[w] = i_sptlb_rdata[w][2];
 end : g_sp_way
+endgenerate
 
 // 1: Large Page
 assign  match[1] = (i_lptlb_rdata[`ARM925T_LPAGE_TLB__TAG] == i_va[`ARM925T_VA__LPAGE_TAG]) && i_lptlb_rdav;
@@ -232,11 +238,12 @@ end
 // Large and fine pages reach this check only as translations.
 // Section and small page entries can also hold a cached fault.
 wire [3:0][1:0] lp_ap = i_lptlb_rdata[`ARM925T_LPAGE_TLB__AP];
-wire check_t check_lp = permission(i_lptlb_rdata[`ARM925T_LPAGE_TLB__DAC_SEL], i_lp_domain,
+check_t check_lp, check_se, check_fp;
+assign check_lp = permission(i_lptlb_rdata[`ARM925T_LPAGE_TLB__DAC_SEL], i_lp_domain,
         lp_ap[i_va[`ARM925T_VA__LPAGE_AP_SEL]], 2'b01, 1'b0, i_dac_reg, ap_ok);
-wire check_t check_se = permission(i_setlb_rdata[`ARM925T_SECTION_TLB__DAC_SEL], i_se_domain,
+assign check_se = permission(i_setlb_rdata[`ARM925T_SECTION_TLB__DAC_SEL], i_se_domain,
         i_setlb_rdata[`ARM925T_SECTION_TLB__AP], i_setlb_rdata[1:0], 1'b1, i_dac_reg, ap_ok);
-wire check_t check_fp = permission(i_fptlb_rdata[`ARM925T_FPAGE_TLB__DAC_SEL], i_fp_domain,
+assign check_fp = permission(i_fptlb_rdata[`ARM925T_FPAGE_TLB__DAC_SEL], i_fp_domain,
         i_fptlb_rdata[`ARM925T_FPAGE_TLB__AP], 2'b01, 1'b0, i_dac_reg, ap_ok);
 always_comb begin : tlb_match_logic
         logic [7:0] faults;

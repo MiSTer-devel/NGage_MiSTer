@@ -182,6 +182,7 @@ function automatic [31:0] max ( input [31:0] a, b, c, d );
 endfunction
 
 // U0 generation.
+generate
 if      ( 10+$clog2(FPAGE_TLB_ENTRIES) == 11 )
 begin: l_two_fp
         assign u0 = i_address_nxt[11];
@@ -274,6 +275,7 @@ else
 begin: l_more_than_eight_lp_tlb
         assign u5 = 1'd0;
 end
+endgenerate
 
 // -----------------------------------------------------------------------------
 
@@ -353,6 +355,8 @@ logic [SPAGE_TLB_ENTRIES-1:0] sp_victim_lo, sp_victim_hi;
 logic [1:0]                   sp_way;
 logic                         sp_again;
 
+genvar w;
+generate
 if ( SPAGE_TLB_WAYS > 1 )
 begin: l_sp_ways
         logic [31:12] sp_last_page;
@@ -410,7 +414,7 @@ begin: l_sp_one_way
         assign sp_again     = 1'd0;
 end
 
-for (genvar w = 0; w < SPAGE_TLB_WAYS; w++)
+for (w = 0; w < SPAGE_TLB_WAYS; w++)
 begin: l_spage_way
 
 assign sptlb_wen_way[w] = sptlb_wen && (sp_way == w);
@@ -437,6 +441,7 @@ u_spage_tlb   (
 );
 
 end: l_spage_way
+endgenerate
 
 // ----------------------------------------------------------------------------
 

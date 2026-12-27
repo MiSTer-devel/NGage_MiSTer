@@ -43,9 +43,12 @@ module arm925t_alu  (
             default: begin truth = 0; arithmetic = 1; end
         endcase
     end
-    for(genvar n=0;n<32;n++)begin : g_bit
+    genvar n;
+    generate
+    for(n=0;n<32;n++)begin : g_bit
         assign logic_result[n]=truth[{i_a[n],i_b[n]}];
     end
+    endgenerate
     wire arith_zero = (a ^ b) == {a[30:0] | b[30:0], cin};
     assign o_sum = sum[31:0];
     assign o_result = arithmetic ? o_sum : logic_result;

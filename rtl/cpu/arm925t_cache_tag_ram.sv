@@ -78,16 +78,7 @@ parameter logic [31:0] WAYS       = 32'd2,    // ARM925T: 1 or 2.
 // multiplexer from the set index before the RAMs' read edge, LINES /
 // VALID_GROUP wide, and the lanes through one VALID_GROUP wide behind the
 // RAM; the D-cache's lookup address is the later of the two.
-parameter logic [31:0] VALID_GROUP = 32'd4,
-// ARM925T: the valid and dirty banks of a way in one byte-lane RAM each
-// group (a bank per byte lane, byte enables): the banks share their read
-// and write addresses, so the RAM ports are the same; one M10K holds four
-// banks instead of one each (always).
-// ARM925T: a way's data byte lanes in one byte-enabled RAM (arm925t_ram_bytes)
-// instead of one RAM per byte; the lanes share the clock enable and the
-// read and write addresses. The D-cache only (its stores write bytes;
-// Quartus already merges the I-cache's lanes).
-localparam logic       DATA_PACK  = TRACK_DIRTY
+parameter logic [31:0] VALID_GROUP = 32'd4
 
 )(
 
@@ -179,6 +170,16 @@ input logic                               i_wb_ack
 // ----------------------------------------------------------------------------
 
 `include "arm925t_localparams.svh"
+
+// ARM925T: the valid and dirty banks of a way in one byte-lane RAM each
+// group (a bank per byte lane, byte enables): the banks share their read
+// and write addresses, so the RAM ports are the same; one M10K holds four
+// banks instead of one each (always).
+// ARM925T: a way's data byte lanes in one byte-enabled RAM (arm925t_ram_bytes)
+// instead of one RAM per byte; the lanes share the clock enable and the
+// read and write addresses. The D-cache only (its stores write bytes;
+// Quartus already merges the I-cache's lanes).
+localparam logic       DATA_PACK  = TRACK_DIRTY;
 
 // ARM925T: lines of a way (sets), lines of all ways, and their widths.
 localparam [31:0] LINES     = `ARM925T_CACHE_BYTES / WAYS / CACHE_LINE;
@@ -277,8 +278,6 @@ logic [SET_W-1:0]                          pend_addr;                     // ARM
 logic [WAYS-1:0]                           pend_sel;                      // ARM925T: its way, one-hot
 
 localparam [31:0] TAG_W = 32 - $clog2(CACHE_LINE) - SET_W;
-// (Plain vectors for the compares: sv2v writes an operator between two
-// slices of the tag arrays out as one line of 200,000 characters.)
 logic [WAYS-1:0][TAG_W-1:0] tag_va;                             // each way's tag, its address part
 logic [TAG_W-1:0]           lk_tag, line_tag;                   // the same bits of the lookup's and the line operation's address
 assign lk_tag   = i_lookup_address[31 -: TAG_W];
@@ -318,7 +317,9 @@ endfunction : flat
 // enable, then combines them with the appropriate write enables.
 localparam integer SET_PARTS = (SET_W + 2) / 3;
 wire [SET_PARTS-1:0] same_set;
-for (genvar i=0; i<SET_PARTS; i++) begin : g_set_match
+genvar i, w, b;
+generate
+for (i=0; i<SET_PARTS; i++) begin : g_set_match
         localparam int LO = 3*i;
         localparam int HI = LO+2 < SET_W ? LO+2 : SET_W-1;
         assign same_set[i] = rd_set[HI:LO] == tag_ram_wr_addr[HI:LO];
@@ -342,15 +343,15 @@ if (1) begin : g_short_ram
                 collision_q <= same_set;
                 tag_data_q <= tag_ram_wr_data;
                 line_data_q <= i_cache_line;
-                for (int w=0; w<WAYS; w++) begin
-                        tag_en_q[w] <= tag_ram_wr_en && wr_sel[w];
-                        byte_en_q[w] <= i_cache_line_ben & {CACHE_LINE{wr_sel[w]}};
+                for (int way=0; way<WAYS; way++) begin
+                        tag_en_q[way] <= tag_ram_wr_en && wr_sel[way];
+                        byte_en_q[way] <= i_cache_line_ben & {CACHE_LINE{wr_sel[way]}};
                 end
         end
         // Instruction fills arrive as write strobes. The D-cache can
         // present a store across a hold and still needs the hold gate.
         wire write_ready = !TRACK_DIRTY || !i_hold;
-        for (genvar w=0; w<WAYS; w++) begin : g_way
+        for (w=0; w<WAYS; w++) begin : g_way
                 logic [`ARM925T_CACHE_TAG_WDT-1:0] tag_read;
                 // Use the port's module-level RAM template: Quartus 17
                 // maps inline arrays in this enclosing cache to registers.
@@ -371,7 +372,7 @@ if (1) begin : g_short_ram
                 end else begin : g_byte_data
                         assign packed_read = '0;
                 end
-                for (genvar b=0; b<CACHE_LINE; b++) begin : g_byte
+                for (b=0; b<CACHE_LINE; b++) begin : g_byte
                         logic [7:0] data_read;
                         if (DATA_PACK) begin : g_packed
                                 assign data_read = packed_read[8*b +: 8];
@@ -390,6 +391,7 @@ if (1) begin : g_short_ram
                 assign w_dummy_1[w] = tag_q[w];
         end
 end : g_short_ram
+endgenerate
 
 // ----------------------------------------------------------------------------
 
@@ -436,6 +438,7 @@ assign o_cache_way_line = line_q;
 assign o_cache_way_tag  = tag_q;
 assign o_cache_victim   = victim;
 
+generate
 if ( WAYS == 1 )
 begin : g_direct
         assign victim            = 1'd0;
@@ -557,6 +560,7 @@ begin : g_lru
         end : g_short
 
 end
+endgenerate
 
 assign o_cache_hit       = |hit;
 assign o_cache_way       = sel;
@@ -614,7 +618,7 @@ always_comb begin
         valid_write_data = 1'b1;
         if (line_clear) begin
                 valid_write_set = rd_flat_ff[SET_W-1:0];
-                for (int w=0; w<WAYS; w++) valid_write_way[w] = rd_way == WAY_W'(w);
+                for (int way=0; way<WAYS; way++) valid_write_way[way] = rd_way == WAY_W'(way);
                 valid_write_data = 1'b0;
         end
         // (The dirty write's way, enable and data are formed per way below.)
@@ -678,7 +682,9 @@ always_ff @(posedge i_clk) begin
         end
 end
 
-for (genvar w=0; w<WAYS; w++) begin : g_metadata
+genvar r;
+generate
+for (w=0; w<WAYS; w++) begin : g_metadata
         logic [LINES/VALID_GROUP-1:0] valid_live;
         // Split the D-cache live flag mux across the read edge.
         // Low address bits arrive first. Select one of four adjacent
@@ -696,7 +702,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                 valid_held <= i_reset || (i_hold && !tag_ram_clear && !line_clear);
                 saved_valid <= !i_reset && valid_live_q;
         end
-        for (genvar r=0; r<ROWS; r++) begin : g_row
+        for (r=0; r<ROWS; r++) begin : g_row
                 wire [2**EARLY-1:0] flags = valid_live[r*(2**EARLY) +: 2**EARLY];
                 logic selected;
                 if (EARLY == 0) begin : g_all
@@ -725,7 +731,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                         .i_write_address(valid_write_set[SET_W-1:VG_W]), .o_data(valid_lane_q)
                 );
         end : g_valid_lanes
-        for (genvar b=0; b<VALID_GROUP; b++) begin : g_valid_bank
+        for (b=0; b<VALID_GROUP; b++) begin : g_valid_bank
                 logic read_bit, collision, forward_bit;
                 // Only an install can revive a dead group. Read that
                 // bit at the pending address while the maintenance
@@ -811,7 +817,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
         // write, just like forwarding it into the old table. Only reset
         // clears a bit. On a stall, freeze the selected bit as above.
         assign dirty_group_live[w] = dirty_held ? saved_dirty : dirty_initialized[meta_d_read];
-        for (genvar b=0; b<16; b++) begin : g_bank
+        for (b=0; b<16; b++) begin : g_bank
                 logic read_bit, collision, forward_bit;
                 wire pend_bank = pend_here && (!pend_initialized || pend_addr[3:0] == b[3:0]);
                 wire walk_bank = walk_here && (!walk_initialized || rd_flat_ff[3:0] == b[3:0]);
@@ -839,6 +845,7 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                 assign dirty_q[w] = meta_now_d_en[w] && (&d_match_q) ? meta_now_dirty : dirty_s1_raw[w];
         end : g_short
 end
+endgenerate
 
 // ----------------------------------------------------------------------------
 
@@ -1184,9 +1191,8 @@ endmodule : arm925t_cache_tag_ram
 // END OF FILE
 // ----------------------------------------------------------------------------
 
-// A separate inference boundary is intentional. Quartus 17 loses ramstyle
-// on scalar memories inside nested generate loops after sv2v elaboration,
-// and otherwise implements the small dirty banks as registers.
+// Keep the RAM in a separate module so Quartus 17 packs the dirty banks
+// into block memory even inside the nested generate loops.
 // ARM925T: LANES one-bit banks with shared read and write
 // addresses in one RAM, each bank in its own byte lane with its own write
 // enable (byte enables), so Quartus packs four banks into an M10K. The

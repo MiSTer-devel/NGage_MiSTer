@@ -62,7 +62,7 @@ localparam [3:0] FSR_PAGE_PERMISSION_FAULT     = 4'b1111;
 localparam [3:0] FSR_L2_EXTERNAL_ABORT         = 4'b1110;
 
 // Terminal exception
-parameter [3:0] TERMINAL_EXCEPTION              = 4'b0010;
+localparam [3:0] TERMINAL_EXCEPTION              = 4'b0010;
 
 //////////////////////
 // Opcodes

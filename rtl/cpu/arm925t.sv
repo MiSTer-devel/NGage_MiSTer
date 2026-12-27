@@ -9,9 +9,6 @@
 // This is the top. See docs/CPU.md for the design, differences from
 // the phone and tests.
 //
-// Quartus compiles rtl/cpu/arm925t_gen.v, which tools/gen_cpu.sh makes from
-// this file and rtl/cpu/arm925t_*.sv with sv2v.
-//
 // Memory bus (one master, req/ack, as elsewhere in this core):
 //   * A request is held, unchanged, until the cycle in which bus_ack (or
 //     bus_err) is high; that cycle completes it and carries the read data.

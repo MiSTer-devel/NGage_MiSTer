@@ -212,7 +212,9 @@ module arm925t_fetch #(
     // QUEUE_STAGED: an entry takes the push of the clock before; a finishing
     // fill updates the entry as it stands in this clock, which is that push
     // where one is on its way. This clock's push goes to the stage.
-    for (genvar q=0; q<8; q++) begin : g_queue
+    genvar q;
+    generate
+    for (q=0; q<8; q++) begin : g_queue
         wire staged = push_v && push_tail == q;
         wire entry_pending = staged ? push_pkt.pending : queue[q].pending;
         wire entry_fault = staged ? push_pkt.fault : queue[q].fault;
@@ -224,6 +226,7 @@ module arm925t_fetch #(
             end
         end
     end
+    endgenerate
     always_ff @(posedge i_clk) begin
         push_v <= push;
         push_tail <= tail;

@@ -529,13 +529,16 @@ end
 
 // ARM925T: write each buffer byte directly. Variable indexed updates
 // built a read/modify/write mux tree after the wrapped-word adder.
-for (genvar k = 0; k < CACHE_LINE/4; k++) begin : g_buffer_word
-        for (genvar b = 0; b < 4; b++) begin : g_byte
+genvar k, b;
+generate
+for (k = 0; k < CACHE_LINE/4; k++) begin : g_buffer_word
+        for (b = 0; b < 4; b++) begin : g_byte
                 assign buf_nxt[k][b*8 +: 8] = !state_ff[FETCH_SINGLE] ? buf_ff[k][b*8 +: 8] :
                         (wr && address[$clog2(CACHE_LINE)-1:2] == k && ben[b]) ? din[b*8 +: 8] :
                         (take && fetch_word_cur == k) ? i_wb_dat[b*8 +: 8] : buf_ff[k][b*8 +: 8];
         end
 end
+endgenerate
 
 // ARM925T: allow unrelated hits while the single background transaction
 // runs. The initiating access has already passed alignment/MMU checks.
@@ -732,9 +735,11 @@ assign o_cache_tag[`ARM925T_CACHE_TAG__TAG] = o_live_lookup ? i_address[`ARM925T
         address[`ARM925T_VA__CACHE_TAG];
 assign o_cache_tag[`ARM925T_CACHE_TAG__PA] = o_live_lookup ? i_phy_addr[31:$clog2(CACHE_LINE)] :
         phy_addr[31:$clog2(CACHE_LINE)];
-for (genvar k = 0; k < CACHE_LINE/4; k++) begin : g_fill_line
+generate
+for (k = 0; k < CACHE_LINE/4; k++) begin : g_fill_line
         assign fill_line[k*32 +: 32] = buf_ff[k];
 end
+endgenerate
 assign o_cache_line = o_live_lookup ? {(CACHE_LINE/4){i_din}} :
         state_ff[UNLOCK_REG] ? fill_line : {(CACHE_LINE/4){din}};
 assign o_cache_line_ben =

@@ -55,6 +55,7 @@ module arm925t_ram #(
 // ARM925T: one enabled RAM edge. Capture the colliding write on that edge;
 // the next edge belongs to the caller's compare/select/format register.
 // Data and enables hold together, including across cache/core stalls.
+generate
 if (1) begin : g_short
     logic [WIDTH-1:0] mem [DEPTH-1:0];
     logic [WIDTH-1:0] read_data, write_data;
@@ -68,6 +69,7 @@ if (1) begin : g_short
     assign o_rd_data = SHORT_RAW ? read_data : forward_write ? write_data : read_data;
     assign o_rd_data_pre = o_rd_data;
 end : g_short
+endgenerate
 
 endmodule : arm925t_ram
 
@@ -92,9 +94,7 @@ module arm925t_ram_bytes #(
         input logic [$clog2(DEPTH)-1:0]      i_rd_addr,
         output logic [8*BYTES-1:0]           o_rd_data
 );
-        // Intel's primitive directly: Quartus 17 does not infer byte enables
-        // from sv2v's form of an array written a byte at a time (it became
-        // flip-flops).
+        // Use the Intel primitive for a single RAM with byte enables.
         // The byte enables already include the way and write permission.
         // An all-zero mask leaves the word intact. Don't reduce all 16
         // lanes back onto the same RAM's write enable.

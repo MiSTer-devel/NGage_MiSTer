@@ -61,6 +61,8 @@ module arm925t_register_file
         output logic  [31:0]      o_rd_data_d
 );
 
+genvar port;
+generate
 if (1) begin : g_write_ff
 
 // Each writer owns a bank. Four replicas per bank provide four reads.
@@ -118,13 +120,13 @@ always_ff @(posedge i_clk)begin
         if(i_reset)begin
                 group_owner<='1;
                 collision<=0;
-        end else for(int port=0;port<4;port++)begin
-                group_owner[port][0]<=latest[{2'b00,i_rd_row[port][3:0]}];
-                group_owner[port][1]<=latest[{2'b01,i_rd_row[port][3:0]}];
-                group_owner[port][2]<=latest[{3'b100,i_rd_row[port][2:0]}];
-                collision[port][0]<=held_any_a&&held_index_a==i_rd_row[port];
-                collision[port][1]<=held_any_b&&held_index_b==i_rd_row[port];
-                collision[port][2]<=held_any_c&&held_index_c==i_rd_row[port];
+        end else for(int p=0;p<4;p++)begin
+                group_owner[p][0]<=latest[{2'b00,i_rd_row[p][3:0]}];
+                group_owner[p][1]<=latest[{2'b01,i_rd_row[p][3:0]}];
+                group_owner[p][2]<=latest[{3'b100,i_rd_row[p][2:0]}];
+                collision[p][0]<=held_any_a&&held_index_a==i_rd_row[p];
+                collision[p][1]<=held_any_b&&held_index_b==i_rd_row[p];
+                collision[p][2]<=held_any_c&&held_index_c==i_rd_row[p];
         end
 end
 
@@ -156,7 +158,7 @@ begin
         end
 end
 
-for(genvar port=0;port<4;port++)begin : g_read
+for(port=0;port<4;port++)begin : g_read
         wire [31:0] bank_a_q,bank_b_q,bank_c_q;
         arm925t_ram_bytes #(.BYTES(4),.DEPTH(64)) ram_a (
                 .i_clk(i_clk),.i_clken(1'b1),.i_wr_en({4{held_any_a}}),
@@ -195,6 +197,7 @@ end
 assign {o_rd_data_d,o_rd_data_c,o_rd_data_b,o_rd_data_a}=read_value;
 
 end
+endgenerate
 
 endmodule
 

@@ -308,7 +308,9 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
     localparam logic [3:0] DP=0,MRS=1,MSR=2,BR=3,BX=4,MEM=5,BLOCK=6,
         CP=7,UND=8,SWI=9,PREFIX=10,SUFFIX=11,SWP=12,MUL=13,MULL=14;
     typedef struct packed {
-        logic valid,pass,thumb,fault,first,last,memory,store,pc_write,predicted;
+        // Quartus 17.0.2 folds reads of fields named first or last in
+        // functions (including sp_of and w_cls_of) to zero.
+        logic valid,pass,thumb,fault,first_uop,last_uop,memory,store,pc_write,predicted;
         logic irq,fiq,align_fault,user_access,load_writer;
         logic [31:0] pc,ins,flags,address,fcse_address,store_data,original_base;
         logic [3:0] nzcv;
@@ -334,7 +336,7 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
         ld_of=(r.memory&&!r.store)||r.load_writer;
     endfunction
     function automatic logic sp_of(input record_t r);
-        sp_of=(r.kind==MEM||(r.kind==BLOCK&&r.last))&&r.dest[0]!=15;
+        sp_of=(r.kind==MEM||(r.kind==BLOCK&&r.last_uop))&&r.dest[0]!=15;
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
     // W_CLASS: W's static completion terms.
@@ -347,7 +349,7 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
             (r.kind==MSR&&(r.ins[22]||(r.pass&&r.ins[16]&&r.flags[4:0]!=5'h10&&r.psr_source[4:0]!=r.flags[4:0])))||
             r.kind==SWP||r.kind==SWI||r.kind==UND||r.fault||
             (r.kind==DP&&r.ins[20]&&r.dest[0]==15)||
-            (r.kind==BLOCK&&r.ins[22]&&r.ins[20]&&r.ins[15]&&r.last);
+            (r.kind==BLOCK&&r.ins[22]&&r.ins[20]&&r.ins[15]&&r.last_uop);
         w_cls_of.exc=r.fault||r.irq||r.fiq||(r.pass&&(r.kind==SWI||r.kind==UND));
         w_cls_of.cp=r.pass&&r.kind==CP;
         w_cls_of.normal=!w_cls_of.exc&&!w_cls_of.cp;
@@ -715,7 +717,7 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
         input_record.valid=a_valid&&backend_ready;
         input_record.pc=a_pc;input_record.ins=a_instruction;input_record.kind=a_kind;
         input_record.pass=a_condition_pass;input_record.thumb=a_thumb;input_record.fault=a_fault;
-        input_record.first=a_first;input_record.last=a_last;input_record.pc_write=a_pc_write;
+        input_record.first_uop=a_first;input_record.last_uop=a_last;input_record.pc_write=a_pc_write;
         input_record.flags=a_cpsr;input_record.nzcv=0;
         input_record.dest=a_dest;input_record.result=a_result;
         input_record.writes=a_write&{2{input_record.valid}};
@@ -1094,7 +1096,7 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
         wb_exception=wb_complete&&wb_fault_pending;
         wb_valid=(wb_complete&&w.pass&&!wb_fault_pending)||wb_restore;
         wb_cfail=wb_complete&&!w.pass&&!wb_fault_pending;
-        wb_last=w.last&&!wb_restore;
+        wb_last=w.last_uop&&!wb_restore;
         wb_flags={w.nzcv,w.flags[27:0]};wb_tag0=w.writes[0]?w.dest[0]:6'd16;
         wb_data0=w.result[0];wb_tag1=w.dest[1];wb_pair=w.writes[1];
         psr_mask={{8{w.ins[19]}},{8{w.ins[18]}},{8{w.ins[17]}},{8{w.ins[16]}}}&32'hf00000ff;

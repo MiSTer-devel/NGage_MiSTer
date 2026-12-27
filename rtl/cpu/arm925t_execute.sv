@@ -138,7 +138,7 @@ module arm925t_execute #(
         logic [27:0] cpsr_low;
         logic [3:0] kind,condition;
         logic short_skip;
-        logic thumb,fault,first,last,direct,predicted,match_taken,match_fallthrough,pred_hit;
+        logic thumb,fault,first_uop,last_uop,direct,predicted,match_taken,match_fallthrough,pred_hit;
         logic [1:0] pred_state;
         logic [2:0] ras_pointer;
         logic [3:0] ras_count;
@@ -500,7 +500,7 @@ module arm925t_execute #(
         endcase
         actual_target=a.next_pc;actual_thumb=a.thumb;
         if(a.kind==BR&&condition_pass)actual_target=a.target;
-        wrong_prediction=a.last&&a.predicted&&!a.match_fallthrough;
+        wrong_prediction=a.last_uop&&a.predicted&&!a.match_fallthrough;
         if(a.kind==BR)wrong_prediction=a.direct?1'b0:
             (a.predicted?(condition_pass?!a.match_taken:!a.match_fallthrough):condition_pass);
         if(a.kind==SUFFIX)wrong_prediction=0;
@@ -518,7 +518,7 @@ module arm925t_execute #(
     end
     always_comb begin
                 o_pc=a.pc;o_instruction=a.ins;o_kind=a.kind;
-                o_thumb=a.thumb;o_fault=a.fault;o_first=a.first;o_last=a.last;
+                o_thumb=a.thumb;o_fault=a.fault;o_first=a.first_uop;o_last=a.last_uop;
                 o_condition_pass=condition_pass&&!a.fault;o_dest=a.dest;
                 o_psr_source=right_a;o_saved_psr=a.kind==DP?store_a:special_a;
                 o_original_base=left_a;o_spsr_tag=a.spsr_tag;
@@ -728,7 +728,7 @@ module arm925t_execute #(
                 a.short_skip<=i_kind==BR&&!i_fault&&!i_direct&&!i_predicted&&i_instruction[24:0]==0;
                 a.pc<=i_pc;a.ins<=i_instruction;a.next_pc<=i_next_pc;a.target<=i_branch_target;
                 a.pred_target<=i_pred_target;a.cpsr_low<={i_cpsr[27:8],interrupt_mask,i_cpsr[5:0]};a.kind<=i_kind;a.condition<=i_condition;
-                a.thumb<=i_thumb;a.fault<=i_fault;a.first<=i_first;a.last<=i_last;
+                a.thumb<=i_thumb;a.fault<=i_fault;a.first_uop<=i_first;a.last_uop<=i_last;
                 a.direct<=i_direct;a.predicted<=i_predicted;a.match_taken<=i_match_taken;
                 a.match_fallthrough<=i_match_fallthrough;a.pred_hit<=i_pred_hit;a.pred_state<=i_pred_state;a.ras_pointer<=i_ras_pointer;a.ras_count<=i_ras_count;
                 a.byte_move<=i_kind==DP&&!i_early[1]&&!i_instruction[25]&&i_instruction[11:10]!=0;

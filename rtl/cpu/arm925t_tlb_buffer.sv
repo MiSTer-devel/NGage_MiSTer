@@ -71,6 +71,7 @@ module arm925t_tlb_buffer #(
 // can be reused. Even consecutive invalidations, including while the
 // CPU is held or the MMU is off, cannot revive an old translation.
 // A coincident fill loses to invalidation, so it needs no stamp.
+generate
 if (1) begin : g_short
     localparam int GEN_W = $clog2(DEPTH);
     wire invalidate = i_reset || i_inv;
@@ -103,6 +104,7 @@ if (1) begin : g_short
     assign o_rdata = o_rdata_pre;
     assign o_rdav = o_rdav_pre;
 end : g_short
+endgenerate
 
 endmodule
 

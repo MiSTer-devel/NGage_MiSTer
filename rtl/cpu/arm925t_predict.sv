@@ -13,9 +13,7 @@
 // the stack takes the write a clock later. Repair reads include the new entry
 // even on the edge when the write reaches the stack.
 module arm925t_predict #(
-    parameter integer ENTRIES = 4096,
-    localparam integer INDEX_W = $clog2(ENTRIES),
-    localparam integer TAG_W = 31 - INDEX_W
+    parameter integer ENTRIES = 4096
 ) (
     input logic i_clk, i_reset, i_clear,
     input logic i_lookup,
@@ -40,6 +38,8 @@ module arm925t_predict #(
     output logic [2:0] o_pointer,
     output logic [3:0] o_count
 );
+    localparam integer INDEX_W = $clog2(ENTRIES);
+    localparam integer TAG_W = 31 - INDEX_W;
     localparam logic [1:0] CALL = 1, RETURN = 2;
     typedef struct packed {
         logic [7:0] stamp;
