@@ -109,13 +109,21 @@ Run `make -C sim runtime top-debugger` to test the recorder and reader
 under stalls, overflow, wrap and reset, then boot the whole-core test
 programs with the debugger. The normal `top` bench also checks the
 overlay. For offline decoding use
-`python3 tools/ngage_runtime_diag.py --file sim/build/runtime/sample.bin`.
+`python3 tools/ngage_runtime_diag.py --file sim/build/docker/runtime/sample.bin`.
 
 ## Tests
 
-RTL simulation uses Verilator 5 and a C++17 compiler. `make help` lists
-the individual benches. The board tests run sequentially and write to
-`sim/build/`.
+Install Docker for RTL lint and simulation. The Make targets build and
+run the models with the official `verilator/verilator:v5.054` image,
+pinned in [sim/verilator.image](../sim/verilator.image). Docker fetches
+it on first use. Check the version with
+`sim/verilator.sh verilator --version`.
+
+The [runner](../sim/verilator.sh) mounts the checkout at its original
+path and runs as your user. Keep bench inputs and outputs in the checkout.
+Board tests run sequentially and write to `sim/build/docker/`.
+Use `make help` to list the benches. Python, the ARM tools, QEMU and
+Yosys run on the host.
 
 | Command | Checks |
 | --- | --- |

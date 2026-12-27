@@ -162,7 +162,10 @@ make -C sim/cpu bins run T=arm9_itlb_spec_rtl
 The bench runs the same SystemVerilog as Quartus. Extra bus latency varies over `0:0`,
 `0:3` and `2:9` (minimum:maximum clocks). Include those waits when
 reporting simulated results. The first setting produces signatures and
-traces in `sim/cpu/build/rtl/`.
+traces in `sim/cpu/build/rtl/`. A full run can write several GiB.
+Use `T` for focused runs and remove the traces after comparison.
+The Verilator model runs in [Docker](BUILDING.md#tests). For a remote
+run, the build machine also needs Docker. The ARM tools stay local.
 
 | Change | Relevant [tests](../sim/cpu/tests/) |
 | --- | --- |
