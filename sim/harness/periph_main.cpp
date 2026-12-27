@@ -61,6 +61,8 @@
 #include "sdram_model.h"
 #include "sdram_address.h"
 
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <cstring>
 #include <fstream>
@@ -516,7 +518,7 @@ void test_mdi(Bench &b) {
 		CHECK_EQ(b.rd16(d2m + 2 * ((248 + i) % 250)), reply[i], "wrapped RF version reply");
 	}
 
-	printf("Native E8 PCM over the MDI rings\n");
+	printf("Native F3 tones and E8 PCM over the MDI rings\n");
 	b.wr16(ctsi, 0x0600);
 	b.wr(m2d_ptr, 0);
 	b.wr(d2m_ptr, 0);
@@ -528,7 +530,7 @@ void test_mdi(Bench &b) {
 		}
 		b.wr16(m2d_ptr, input_head);
 		b.run(256);
-		CHECK_EQ(b.rd16(m2d_ptr + 2), input_head, "DSP consumed the PCM command");
+		CHECK_EQ(b.rd16(m2d_ptr + 2), input_head, "DSP consumed the audio command");
 	};
 	auto receive = [&](uint16_t command, uint16_t value) {
 		uint64_t deadline = b.cyc + 80000;
@@ -544,6 +546,71 @@ void test_mdi(Bench &b) {
 		b.wr16(d2m_ptr + 2, output_tail);
 		if (!queued()) b.wr16(ctsi, 0x0600);
 	};
+	auto tone = [&](uint16_t flags, uint16_t gain, uint16_t f1, uint16_t f2) {
+		send({0x127C, 0x00F3, 0x000C, 0x0029, 0, flags, gain, f1, f2});
+	};
+	auto capture = [&](unsigned count) {
+		std::vector<int16_t> samples;
+		for (unsigned i = 0; i < count; ++i) {
+			b.run(i % 3 == 2 ? 2166 : 2167); // 104 MHz / 48 kHz
+			CHECK_EQ(b.t->audio_l, b.t->audio_r, "tone reaches both channels");
+			samples.push_back((int16_t)b.t->audio_l);
+		}
+		return samples;
+	};
+	// Measure each component independently of the phase when sampling starts.
+	auto amplitude = [](const std::vector<int16_t> &samples, unsigned hz) {
+		double x = 0, y = 0;
+		for (unsigned i = 0; i < samples.size(); ++i) {
+			double angle = 2 * std::acos(-1.0) * hz * i / 48000;
+			x += samples[i] * std::cos(angle);
+			y += samples[i] * std::sin(angle);
+		}
+		return 2 * std::hypot(x, y) / samples.size();
+	};
+	// Key 5 in the General profile on NEM-4 4.03 and QD 4.10. Only
+	// byte 13 of the second frame changes with the keypad level.
+	auto volume = [&](uint16_t level, uint16_t mode, uint16_t path) {
+		send({0x127C, 0x00F3, 0x001A, 0x0129, 1, 0x050F, level, mode,
+		      0, path, 0, 0xFFFF, 0, 0, 0, 0});
+	};
+	auto key5 = [&]() {
+		send({0x127C, 0x00F3, 0x001A, 0x0129, 0, 0x00E1, 0x5FFF, 0x14E0,
+		      0x0C08, 0, 0, 0, 0xFF0A, 0xFF00, 0x000A, 0});
+	};
+	auto check_key = [&](int expected) {
+		auto key = capture(600);
+		for (unsigned hz : {770, 1336})
+			CHECK(std::abs(amplitude(key, hz) - expected) < expected * 0.06,
+			      "key 5 component at %u Hz, expected amplitude %d", hz, expected);
+	};
+	key5();
+	volume(0x0507, 0x0022, 1);
+	volume(0x0507, 0x0022, 1); // repeated writes must not compound
+	check_key(0x1800);
+	volume(0x050D, 0x0022, 1);
+	check_key(0x3000);
+	volume(0x0503, 0x0022, 1);
+	volume(0x050D, 0x0020, 1); // idle
+	volume(0x050D, 0x0022, 0x010A); // startup
+	send({0x127C, 0x00F3, 0x000C, 0x0129, 1, 0x050F, 0x050D, 0x0022, 0});
+	check_key(0x0C00);
+	tone(0x00E0, 0x5FFF, 0x14E0, 0x0C08);
+	volume(0x0504, 0x0020, 1); // NEM-4 after release
+	volume(0x0509, 0x0020, 1); // QD after release
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "release silences both oscillators");
+	send({0x127C, 0x00F3, 0x000A, 0x0029, 0, 0x00E1, 0x5FFF, 0x14E0});
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "short tone frame cannot reuse the last frequency");
+	tone(0x00E1, 0x2000, 0x1B80, 0);
+	auto beep = capture(600);
+	CHECK(std::abs(amplitude(beep, 1760) - 0x2000) < 100, "single beep uses the full requested gain");
+	tone(0x00E1, 0x2000, 0, 0);
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "zero frequency pair is silent");
+	CHECK_EQ(b.rd16(d2m_ptr), output_tail, "F3 commands have no reply");
+
 	constexpr uint32_t a0 = 0x0A061000, a1 = 0x0A063BC0;
 	for (unsigned i = 0; i < 64; ++i) {
 		b.sd_poke(a0 + i, i & 1 ? 0x20 : 0);
@@ -563,7 +630,16 @@ void test_mdi(Bench &b) {
 	b.run(65000);
 	CHECK_EQ((int16_t)b.t->audio_l, 0x2000, "first SDRAM buffer produces positive PCM");
 	CHECK_EQ((int16_t)b.t->audio_r, 0x2000, "mono samples reach both outputs");
-	b.run(195000);
+	// Fit a full cycle plus pipeline startup inside each buffer. The
+	// second half spans 2 to 3 ms after playback starts (16 samples).
+	tone(0x00E1, 0xFFFF, 0, 12000); // 3 kHz in the second slot
+	auto positive = capture(24);
+	CHECK_EQ(*std::max_element(positive.begin(), positive.end()), 32767, "positive mix saturates");
+	b.run(119000);
+	auto negative = capture(20);
+	CHECK_EQ(*std::min_element(negative.begin(), negative.end()), -32768, "negative mix saturates");
+	tone(0x00E0, 0, 0, 0);
+	b.run(6500);
 	CHECK_EQ((int16_t)b.t->audio_l, -0x2000, "refill buffer produces negative PCM");
 	receive(0x002b, 32);
 	b.run(6500);
@@ -598,7 +674,12 @@ void test_mdi(Bench &b) {
 		b.wr16(ctsi, 0x0600);
 	}
 
+	tone(0x00E1, 0x5FFF, 0x1B80, 0);
+	b.run(6500);
+	CHECK(b.t->audio_l != 0, "tone plays after PCM stop");
 	b.wr16(control, 0);
+	b.run(6500);
+	CHECK_EQ(b.t->audio_l, 0, "link shutdown silences a held tone");
 	b.wr16(ctsi, 0x0600);
 	b.wr16(0x0C150010, 0x0600);
 	b.wr(INTC + 0x0C, 1u << 25);

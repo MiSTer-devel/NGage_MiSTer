@@ -191,7 +191,8 @@ PERIPH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/tdp_ram.sv $(FLASH_
               $(ROOT)/rtl/upp/upp_gpio.v $(ROOT)/rtl/upp/upp_nem4_keypad.v \
               $(ROOT)/rtl/upp/upp_simif.v $(ROOT)/rtl/upp/upp_test_sim.v \
               $(ROOT)/rtl/upp/upp_mdi.v $(ROOT)/rtl/upp/upp_mdi_peer.v \
-              $(ROOT)/rtl/upp/upp_pcm.v $(ROOT)/rtl/upp/upp_dsp_pcm.v $(ROOT)/rtl/upp/upp_periph.sv $(ROOT)/rtl/mister/rtc_wall.sv \
+              $(ROOT)/rtl/upp/upp_pcm.v $(ROOT)/rtl/upp/upp_tone.sv $(ROOT)/rtl/upp/upp_dsp_pcm.v \
+              $(ROOT)/rtl/upp/upp_periph.sv $(ROOT)/rtl/mister/rtc_wall.sv \
               $(ADSP_RTL) $(ROOT)/sim/harness/periph_tb.sv
 $(BUILD)/periph/Vperiph_tb: $(PERIPH_RTL) $(ROOT)/sim/harness/periph_main.cpp $(ROOT)/sim/harness/common.h \
                             $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
