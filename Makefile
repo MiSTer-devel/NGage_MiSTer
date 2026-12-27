@@ -1,5 +1,3 @@
-VERILATOR ?= verilator
-
 # Modules linted as tops of their own, so that a block is checked with its
 # default parameters even where the shell ties ports off.
 LINT_TOPS := emu arm925t lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_input ddram_loader dbg_trace dbg_runtime dbg_counters \
@@ -10,11 +8,11 @@ LINT_TOPS := emu arm925t lcd_panel video_out keypad_matrix nor_flash mmc_card ng
 .PHONY: help lint test clean scramble-check pmm-check
 
 help:
-	@echo "make lint   Lint the RTL with Verilator (-Wall)"
+	@echo "make lint   Lint the RTL with Verilator in Docker (-Wall)"
 	@echo "make test   Build and run every Verilator bench in sim/ (one at a time)"
 	@echo "make -C sim <bench>   One bench: lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace runtime upp"
 	@echo "                      intc timers periph save pmm-save pmm-date top top-debugger"
-	@echo "make clean  Remove sim/build"
+	@echo "make clean  Remove sim/build/docker"
 	@echo "make -C sim/cpu     CPU tests (see sim/cpu/Makefile)"
 	@echo "make scramble-check Check the flash scrambler's tables (tools/nos_scramble.py, model/hw/ngage_scramble.h)"
 	@echo "make pmm-check      Check both release ZIPs against the command-line tools"
@@ -22,10 +20,10 @@ help:
 lint:
 	@for t in $(LINT_TOPS); do \
 		echo "lint $$t"; \
-		$(VERILATOR) --lint-only -Wall --top-module $$t -f lint/rtl.f || exit 1; \
+		sim/verilator.sh verilator --lint-only -Wall --top-module $$t -f lint/rtl.f || exit 1; \
 	done
 	@echo "lint emu (debug)"
-	@$(VERILATOR) --lint-only -Wall -DNGAGE_DEBUG=1 --top-module emu -f lint/rtl.f
+	@sim/verilator.sh verilator --lint-only -Wall -DNGAGE_DEBUG=1 --top-module emu -f lint/rtl.f
 
 test:
 	$(MAKE) -C sim test
