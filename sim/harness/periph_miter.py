@@ -52,7 +52,8 @@ ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--init', choices=['0', '1', '2'], default='0')
 a = ap.parse_args()
 root = Path(__file__).resolve().parents[2]
-b = Path(a.build).resolve() if a.build else root / 'sim/build/periph-miter'
+sim = root / 'sim/verilator.sh'
+b = Path(a.build).resolve() if a.build else root / 'sim/build/docker/periph-miter'
 b.mkdir(parents=True, exist_ok=True)
 show = lambda f: subprocess.check_output(['git', 'show', f'{a.ref}:rtl/upp/{f}'], cwd=root, text=True)
 
@@ -346,7 +347,7 @@ endmodule
 ''')
 (b / 'tb.sv').write_text(tb)
 rtl = root / 'rtl'
-args = ['verilator', '-DNGAGE_DEBUG=1', '--binary', '--timing', '--assert', '-Wno-fatal', '-Wno-lint', '-Wno-style', '-Wno-MULTIDRIVEN', '-O3',
+args = [sim, 'verilator', '-DNGAGE_DEBUG=1', '--binary', '--timing', '--assert', '-Wno-fatal', '-Wno-lint', '-Wno-style', '-O3',
         '--x-assign', 'unique', '--x-initial', 'unique', '--top-module', 'periph_miter', '-j', '6', '--Mdir', str(b / 'obj'),
         '-y', str(rtl / 'upp'), '-y', str(rtl / 'mem'), '-y', str(rtl / 'board'), '+libext+.sv+.v',
         str(rtl / 'board/ngage_keys.sv'), str(b / 'tb.sv'), a.dut or str(rtl / 'upp/upp_periph.sv'),
@@ -356,7 +357,7 @@ with (b / 'build.log').open('w') as f:
     r = subprocess.run(args, stdout=f, stderr=subprocess.STDOUT)
 if r.returncode:
     print((b / 'build.log').read_text()[-4000:]); raise SystemExit('build failed')
-run = [str(b / 'obj/Vperiph_miter'), f'+clocks={a.clocks}', f'+seed={a.seed}', f'+verilator+seed+{a.seed}', f'+verilator+rand+reset+{a.init}']
+run = [sim, str(b / 'obj/Vperiph_miter'), f'+clocks={a.clocks}', f'+seed={a.seed}', f'+verilator+seed+{a.seed}', f'+verilator+rand+reset+{a.init}']
 if a.violate: run += ['+violate'] + ([] if a.protocol else ['+periph_no_protocol'])
 with (b / 'run.log').open('w') as f:
     r = subprocess.run(run, stdout=f, stderr=subprocess.STDOUT)

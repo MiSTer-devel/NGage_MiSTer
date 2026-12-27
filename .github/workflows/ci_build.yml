@@ -141,14 +141,25 @@ jobs:
         id: compile
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
           docker run --rm \
             -v "${{ github.workspace }}:/project" \
             -w /project \
             theypsilon/quartus-lite-c5:17.0.2.docker0 \
             /opt/intelFPGA_lite/quartus/bin/quartus_sh --flow compile NGage \
             2>&1 | tee quartus_build.log
-          exit "${PIPESTATUS[0]}"
+          # Quartus 17.0.2 can silently fold sp_of and w_cls_of.serial
+          # to zero. These four dont_retime fields must survive synthesis.
+          if grep -E 'Warning \((10030|10241)\): .*arm925t[^ ]*\.sv' output_files/NGage.map.rpt; then
+            echo "::error::Undriven net or incomplete function in the ARM925T"
+            exit 1
+          fi
+          for field in newer.sp older.sp w.sp w_cls.serial; do
+            if ! grep -F "|arm925t_core:u_core|$field " output_files/NGage.map.rpt | grep -E '; +[a-z]+ +; +yes +;'; then
+              echo "::error::Missing ARM925T pipeline register $field after synthesis"
+              exit 1
+            fi
+          done
 
       # Keep the setup results for every seed, including placements
       # that miss timing. Negative hold, recovery or removal slack

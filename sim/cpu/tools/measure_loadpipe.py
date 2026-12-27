@@ -8,7 +8,7 @@ import subprocess
 
 here = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--model", type=Path, default=here / "build/obj-gen/Vtb_cpu")
+parser.add_argument("--model", type=Path, default=here / "build/obj-docker/Vtb_cpu")
 parser.add_argument("--out", type=Path, required=True)
 args = parser.parse_args()
 symbols = {}
@@ -22,7 +22,7 @@ assert len(symbols) == 60, "Expected six operand classes at five distances"
 args.out.mkdir(parents=True, exist_ok=True)
 results = {}
 for latency in ("0:0", "0:3", "2:9"):
-    command = [str(args.model.resolve()), "--bin", str(here / "build/tests/loadpipe.bin"),
+    command = [str(here.parent / "verilator.sh"), str(args.model.resolve()), "--bin", str(here / "build/tests/loadpipe.bin"),
                "--lat", latency, "--quiet"]
     for address in symbols.values():
         command += ["--watch", hex(address)]

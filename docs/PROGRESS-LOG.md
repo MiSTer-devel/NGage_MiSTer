@@ -16,11 +16,12 @@ Access. The last three depend on database contents and storage timing.
 Use QDProbe for individual CPU and memory operations. QDBench measures
 15 routines from games and benchmarks. Both require `arm-none-eabi-gcc`.
 QDBench also needs Python, Unicorn, Pillow and the [application
-fixtures](../sim/cpu/payload-bench/README.md#inputs).
+fixtures](../sim/cpu/payload-bench/README.md#inputs). Build it with the
+QD 4.10 `boot0.rom` or the decoded original N-Gage `core.bin`.
 
 ```sh
 tools/phoneprobe/build.sh
-tools/phonebench/build.sh --rom core.bin \
+tools/phonebench/build.sh --rom boot0.rom \
   --spmark-dir /path/to/SPMark --fixtures /path/to/games
 ```
 

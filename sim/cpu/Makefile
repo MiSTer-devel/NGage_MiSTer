@@ -4,14 +4,13 @@
 # on QEMU's ti925t, with the results compared. docs/CPU.md describes it.
 #
 #   make bins      assemble the tests (needs arm-none-eabi binutils)
-#   make model     build the Verilator model (RTL=gen: rtl/cpu/arm925t_gen.v,
-#                  the default; RTL=sv: the SystemVerilog sources)
+#   make model     build the Verilator model from rtl/cpu
 #   make run       run every test on the model, at several bus latencies
 #   make qemu      run the tests on QEMU (needs qemu-system-arm and GDB)
 #   make diff      compare signatures and traces of RTL and QEMU
-#   make remote    bins here, then model and run on $(REMOTE) (the Verilator
-#                  machine), and fetch the results back
-#   make all       bins, remote, qemu, diff
+#   make remote REMOTE=host   build tests here, run the RTL over SSH,
+#                             then fetch the results
+#   make all       bins, run (remote if REMOTE is set), qemu, diff
 #   make T=alu ... restrict to some tests
 #   VEXTRA=..      extra Verilator options (with MODEL_DIR=... for a model
 #                  of its own)
@@ -29,15 +28,13 @@
 ROOT      := $(abspath ../..)
 HERE      := $(ROOT)/sim/cpu
 BUILD     := $(HERE)/build
-RTL       ?= gen
 RESULTS   ?= $(BUILD)/rtl
-VERILATOR ?= verilator
+SIM       := $(ROOT)/sim/verilator.sh
 CROSS     ?= arm-none-eabi-
 QEMU      ?= qemu-system-arm
 GDB       ?= $(CROSS)gdb
 PY        := python3 -I
-REMOTE    ?= ubuntu
-RDIR      ?= dev/mister/ngage-cpu
+RDIR      ?= .cache/NGage_MiSTer/cpu
 LATS      ?= 0:0 0:3 2:9
 JOBS      ?= 8
 SHELL     := bash
@@ -58,17 +55,18 @@ ALL_TESTS := $(sort $(basename $(notdir $(filter-out %/crt0.S,$(wildcard $(HERE)
              $(RAND_TESTS) $(GBA_TESTS)
 T         ?= $(ALL_TESTS)
 TB        := $(BUILD)/tests
-MODEL_DIR ?= $(BUILD)/obj-$(RTL)
+MODEL_DIR ?= $(BUILD)/obj-docker
 MODEL     := $(MODEL_DIR)/Vtb_cpu
 
 ASFLAGS := -mcpu=arm9tdmi -mfloat-abi=soft -I $(HERE)/tests
 
 .PHONY: all bins model run qemu diff remote boot-model clean units units-frontend units-decode units-execute units-proofs
 .SECONDARY:
-all: bins remote qemu diff
+all: bins
+	$(MAKE) $(if $(REMOTE),remote,run) qemu
+	$(MAKE) diff
 
-# Standalone the pipeline component checks (the core's own sources and parameters,
-# on the SystemVerilog and on sv2v's output); no ARM test rebuild or QEMU.
+# Pipeline component checks use the core's sources and parameters, without QEMU.
 units: units-frontend units-decode units-execute units-proofs
 
 # The lock summary against its definition and the cache metadata against
@@ -90,17 +88,17 @@ units-proofs:
 	$(PY) $(HERE)/units/mmu_en_copy.py
 
 units-execute:
-	$(HERE)/units/execute_leaves.sh
-	$(HERE)/units/execute.sh
-	$(HERE)/units/execute_cache.sh
+	$(SIM) $(HERE)/units/execute_leaves.sh
+	$(SIM) $(HERE)/units/execute.sh
+	$(SIM) $(HERE)/units/execute_cache.sh
 
 units-decode:
-	$(HERE)/units/decode.sh
-	$(HERE)/units/decode_cache.sh
+	$(SIM) $(HERE)/units/decode.sh
+	$(SIM) $(HERE)/units/decode_cache.sh
 
 units-frontend:
-	$(HERE)/units/run.sh
-	$(HERE)/units/cache.sh
+	$(SIM) $(HERE)/units/run.sh
+	$(SIM) $(HERE)/units/cache.sh
 
 # ---------------------------------------------------------------- tests
 bins: $(foreach t,$(T),$(TB)/$(t).bin $(TB)/$(t).lst)
@@ -151,23 +149,17 @@ $(TB)/%.lst: $(TB)/%.elf
 
 # ---------------------------------------------------------------- model
 VFLAGS := --cc --exe --build --assert -j $(JOBS) -O3 --x-assign unique --x-initial unique \
-          -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-ASSIGNIN \
+          -Wno-fatal -Wno-lint -Wno-style \
           --top-module tb_cpu -CFLAGS "-O2 -std=c++17" $(VEXTRA)
-CPU_SV := $(wildcard $(ROOT)/rtl/cpu/arm925t_*.sv)
-# The CPU's RAMs are Altera's megafunctions; the bench has models of them.
+CPU_SV := $(wildcard $(ROOT)/rtl/cpu/arm925t*.sv)
 RAM_MODELS := $(ROOT)/sim/stubs/altsyncram.sv $(ROOT)/sim/stubs/altdpram.sv
-ifeq ($(RTL),sv)
-RTL_SRC := +incdir+$(ROOT)/rtl/cpu $(RAM_MODELS) $(ROOT)/rtl/cpu/arm925t.sv $(CPU_SV)
-RTL_DEP := $(RAM_MODELS) $(ROOT)/rtl/cpu/arm925t.sv $(CPU_SV) $(wildcard $(ROOT)/rtl/cpu/*.svh)
-else
-RTL_DEP := $(ROOT)/rtl/cpu/arm925t_gen.v $(RAM_MODELS)
-RTL_SRC := $(RTL_DEP)
-endif
+RTL_SRC := +incdir+$(ROOT)/rtl/cpu $(RAM_MODELS) $(CPU_SV)
+RTL_DEP := $(RAM_MODELS) $(CPU_SV) $(wildcard $(ROOT)/rtl/cpu/*.svh)
 
 model: $(MODEL)
-$(MODEL): $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
+$(MODEL): $(SIM) $(ROOT)/sim/verilator.image $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
 	@mkdir -p $(MODEL_DIR)
-	$(VERILATOR) $(VFLAGS) --Mdir $(MODEL_DIR) -o Vtb_cpu $(RTL_SRC) \
+	$(SIM) verilator $(VFLAGS) --Mdir $(MODEL_DIR) -o Vtb_cpu $(RTL_SRC) \
 		$(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp
 
 # ---------------------------------------------------------------- RTL runs
@@ -176,6 +168,11 @@ $(MODEL): $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
 tag = $(shell sed -n 's/^@@ $(2): *//p' $(HERE)/tests/$(1).S)
 
 run: $(MODEL)
+	@$(SIM) make --no-print-directory run-tests MODEL="$(MODEL)" T="$(T)" LATS="$(LATS)" RESULTS="$(RESULTS)" TB="$(TB)"
+
+# Run all tests in one container to avoid starting Docker per latency.
+.PHONY: run-tests
+run-tests:
 	@mkdir -p $(RESULTS)
 	@pass=0; fail=0; failed=""; \
 	for t in $(T); do \
@@ -196,7 +193,7 @@ run: $(MODEL)
 			first=0; \
 		done; \
 	done; \
-	echo "RTL ($(RTL)): $$pass passed, $$fail failed$${failed:+:$$failed}"; \
+	echo "RTL: $$pass passed, $$fail failed$${failed:+:$$failed}"; \
 	[ $$fail = 0 ]
 
 # ---------------------------------------------------------------- QEMU runs
@@ -234,13 +231,18 @@ diff:
 	[ $$bad = 0 ]
 
 # ---------------------------------------------------------------- remote
-# The Verilator machine has no ARM toolchain: binaries are built here.
-remote: bins
-	ssh $(REMOTE) 'mkdir -p $(RDIR)/rtl/cpu $(RDIR)/sim/cpu'
+# Only the local machine needs the ARM toolchain.
+.PHONY: require-remote
+require-remote:
+	@test -n "$(REMOTE)" || { echo 'Set REMOTE to the SSH host.' >&2; exit 2; }
+
+remote: require-remote bins
+	ssh $(REMOTE) 'mkdir -p $(RDIR)/rtl/cpu $(RDIR)/sim/cpu $(RDIR)/sim/stubs'
+	rsync -a $(SIM) $(ROOT)/sim/verilator.image $(REMOTE):$(RDIR)/sim/
+	rsync -a $(RAM_MODELS) $(REMOTE):$(RDIR)/sim/stubs/
 	rsync -a --delete $(ROOT)/rtl/cpu/ $(REMOTE):$(RDIR)/rtl/cpu/
-	rsync -a --delete --exclude 'build/obj-*' --exclude build/rtl --exclude build/qemu \
-		--exclude build/boot $(HERE)/ $(REMOTE):$(RDIR)/sim/cpu/
-	ssh $(REMOTE) 'make -C $(RDIR)/sim/cpu RTL=$(RTL) T="$(T)" LATS="$(LATS)" run' || st=$$?; \
+	rsync -a --delete --include='/build/tests/' --exclude='/build/*' $(HERE)/ $(REMOTE):$(RDIR)/sim/cpu/
+	ssh $(REMOTE) 'make -C $(RDIR)/sim/cpu T="$(T)" LATS="$(LATS)" run' || st=$$?; \
 	mkdir -p $(BUILD)/rtl; \
 	rsync -a $(REMOTE):$(RDIR)/sim/cpu/build/rtl/ $(BUILD)/rtl/; \
 	exit $${st:-0}
@@ -254,7 +256,7 @@ remote: bins
 # too). It is what a boot of the whole core (make -C sim coreboot with
 # --devlog) is compared with: boot/cmp_flow.py, and boot/cmp_dev.py as far
 # as the two run in step.
-#   make boot-model
+#   make boot-model REMOTE=host
 # The bench that ran the boot code on the CPU alone against tb/ngage.h (the
 # machine of main.cpp's --machine ngage, a copy of the model's devices as
 # they were in October 2026) is gone with the stand-in for the cellular
@@ -265,14 +267,14 @@ BOOT_CS1    ?= $(ROOT)/research/firmware/images/nor/rh29-4.10-cs1.bin
 BOOT        := $(BUILD)/boot
 BOOT_C      ?= $(BOOT)/new/boot0.vhd
 BOOT_PMM    ?= $(BOOT)/new/boot1.vhd
-MDIR        ?= dev/mister/ngage-model
+MDIR        ?= .cache/NGage_MiSTer/model
 MODEL_SECS  ?= 120
 MODEL_TRACE ?= start=0,count=100000000000,insns=0
 $(BOOT)/new/boot0.vhd:
 	python3 -I $(ROOT)/tools/mkphone.py $(BOOT)/new
 $(BOOT)/new/boot1.vhd: $(BOOT)/new/boot0.vhd
 	@test -s $@
-boot-model: $(BOOT_C) $(BOOT_PMM)
+boot-model: require-remote $(BOOT_C) $(BOOT_PMM)
 	@mkdir -p $(BOOT)/model
 	ssh $(REMOTE) 'mkdir -p $(MDIR)/src $(MDIR)/run'
 	git -C $(ROOT) archive HEAD model | ssh $(REMOTE) 'rm -rf $(MDIR)/src/model && tar -x -C $(MDIR)/src'
