@@ -205,7 +205,8 @@ PERIPH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/tdp_ram.sv $(FLASH_
               $(ROOT)/rtl/upp/upp_gpio.v $(ROOT)/rtl/upp/upp_nem4_keypad.v \
               $(ROOT)/rtl/upp/upp_simif.v $(ROOT)/rtl/upp/upp_test_sim.v \
               $(ROOT)/rtl/upp/upp_mdi.v $(ROOT)/rtl/upp/upp_mdi_peer.v \
-              $(ROOT)/rtl/upp/upp_pcm.v $(ROOT)/rtl/upp/upp_dsp_pcm.v $(ROOT)/rtl/upp/upp_periph.sv $(ROOT)/rtl/mister/rtc_wall.sv \
+              $(ROOT)/rtl/upp/upp_pcm.v $(ROOT)/rtl/upp/upp_tone.sv $(ROOT)/rtl/upp/upp_dsp_pcm.v \
+              $(ROOT)/rtl/upp/upp_periph.sv $(ROOT)/rtl/mister/rtc_wall.sv \
               $(ADSP_RTL) $(ROOT)/sim/harness/periph_tb.sv
 $(BUILD)/periph/Vperiph_tb: $(PERIPH_RTL) $(ROOT)/sim/harness/periph_main.cpp $(ROOT)/sim/harness/common.h \
                             $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
@@ -257,6 +258,7 @@ TOP_RTL := $(ROOT)/sim/stubs/hps_io.sv $(ROOT)/sim/stubs/pll.sv $(ROOT)/sim/stub
            $(ROOT)/sys/video_freak.sv $(ROOT)/sys/math.sv \
            $(shell sed -n 's/^set_global_assignment -name \(SYSTEM\)*VERILOG_FILE //p' $(ROOT)/files.qip | sed 's|^|$(ROOT)/|') \
 
+$(BUILD)/top/Vemu: VFLAGS += -GRTC_WAIT_CLKS=256
 $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp $(ROOT)/sim/harness/common.h \
                    $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
 	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) $(if $(BOARD_DEBUG),-CFLAGS "$(BOARD_DEBUG)") --timescale 1ns/1ps --pins-inout-enables \

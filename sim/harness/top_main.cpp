@@ -10,7 +10,7 @@
 //    matrix positions;
 //  * flash images loaded through ioctl land in DDR3 at 0x31000000 (CS0) and
 //    0x32000000 (CS1), byte for byte, with the port busy at random;
-//  * the CPU stays in reset until both images are in, then runs the small
+//  * the CPU waits for both images and the RTC (or its timeout), then runs the small
 //    program at the start of the CS0 image (a store to SDRAM, a load back, a
 //    second store);
 //  * mounting an MMC image makes the card read its last block (the sidecar);
@@ -413,13 +413,6 @@ int main(int argc, char **argv) {
 	if (debugger)
 		CHECK(!memcmp(&b.dm.byte(0x331F0000u), "NGT3", 4), "DDR debugger session header");
 
-	// MiSTer's clock, as hps_io sends it when the core starts (the CPU start
-	// waits for it, up to 3 s): 2004-06-01 12:00:00 in BCD
-	R.emu__DOT__hps_io__DOT__sim_rtc[0] = 0x01120000u;   // day 1, 12:00:00
-	R.emu__DOT__hps_io__DOT__sim_rtc[1] = 0x00000406u;   // year 04, month 06
-	b.ticks(4);
-	R.emu__DOT__hps_io__DOT__sim_rtc[2] = 1;             // bit 64: the time is sent
-
 	// The two flash images load through the menu's F3 and F4 or, as here, as
 	// the boot files MiSTer sends when the core starts (boot0.rom, boot1.rom:
 	// no menu index, the file's number in bits 7:6). Nothing else loads flash.
@@ -465,6 +458,27 @@ int main(int argc, char **argv) {
 	CHECK(!b.ddr_stray, "DDR3 write outside the flash windows");
 	CHECK_EQ(b.ddr_writes, (cs0.size() + cs1.size()) / 2 + 2, "DDR3 writes");
 	printf("flash images: %llu DDR3 writes\n", (unsigned long long)b.ddr_writes);
+	// No RTC transfer yet. The bench shortens the three-second timeout
+	// to 256 clocks. download() already waited a few clocks after upload.
+	b.ticks(240);
+	CHECK(R.emu__DOT__cpu_reset, "CPU started without a clock before the RTC timeout");
+	b.ticks(24);
+	CHECK(!R.emu__DOT__cpu_reset, "no RTC transfer must not block boot forever");
+
+	// Restart and send 2004-06-01 12:00:00 during the wait. Writing the
+	// date bytes alone must not release the CPU before the HPS toggle.
+	R.emu__DOT__hps_io__DOT__sim_status[0] = 1;
+	b.ticks(8);
+	R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
+	b.ticks(64);
+	R.emu__DOT__hps_io__DOT__sim_rtc[0] = 0x01120000u;   // day 1, 12:00:00
+	R.emu__DOT__hps_io__DOT__sim_rtc[1] = 0x00000406u;   // year 04, month 06
+	b.ticks(4);
+	CHECK(R.emu__DOT__cpu_reset, "CPU started before the RTC transfer completed");
+	R.emu__DOT__hps_io__DOT__sim_rtc[2] = 1;             // bit 64: the time is sent
+	b.ticks(8);
+	CHECK(!R.emu__DOT__cpu_reset, "CPU waited for timeout after the RTC arrived");
+
 	// both images in: the CPU runs its program from CS0
 	{
 		uint64_t t1 = b.clocks;
@@ -474,7 +488,7 @@ int main(int argc, char **argv) {
 		if (b.cpu_writes.size() >= 2) {
 			CHECK(b.cpu_writes[0] == std::make_pair(0x0A000000u, 0x12345678u), "the CPU's first store");
 			CHECK(b.cpu_writes[1] == std::make_pair(0x0A000004u, 0x12345679u), "the CPU's store of the value read back");
-			printf("CPU: program ran, stores %llu clocks after the CS1 download\n", (unsigned long long)(b.clocks - t1));
+			printf("CPU: program ran, stores %llu clocks after startup\n", (unsigned long long)(b.clocks - t1));
 		}
 	}
 	// this program does not touch the display: the picture stays dark. A

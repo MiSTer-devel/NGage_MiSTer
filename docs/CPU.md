@@ -40,7 +40,7 @@ at a time and retires in order.
 | F2 | Check tags and permissions. Queue the instruction, PC, execution state and prediction. |
 | D1 | Expand Thumb instructions, sequence block transfers and start register reads. |
 | D2 | Select operands, check pending writes and resolve unconditional direct branches. |
-| S | Forward and shift operands, start multiplies and latch address inputs. |
+| S | Forward and shift operands and start multiplies. |
 | A | Evaluate conditions, update flags, finish arithmetic, calculate addresses and redirect fetch. |
 | M | Check the D-TLB and data cache. Merge forwarded store bytes. |
 | W | Handle the cache response, register writes, faults and retirement. |

@@ -1412,7 +1412,7 @@ output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
         .i_ras_pointer(d_ras_pointer),
         .i_ras_count(d_ras_count),
         .i_mw_value(mw_value),
-        .i_w_result(older.result[0]),.i_w_word(i_data_short_data),
+        .i_w_word(i_data_short_data),
 
         .i_mw_tag(mw_tag),
         .i_mw_valid(mw_write),
