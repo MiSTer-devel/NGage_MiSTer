@@ -236,8 +236,7 @@ remote: bins
 	rsync -a $(SIM) $(ROOT)/sim/verilator.image $(REMOTE):$(RDIR)/sim/
 	rsync -a $(RAM_MODELS) $(REMOTE):$(RDIR)/sim/stubs/
 	rsync -a --delete $(ROOT)/rtl/cpu/ $(REMOTE):$(RDIR)/rtl/cpu/
-	rsync -a --delete --exclude 'build/obj*' --exclude build/docker --exclude build/rtl --exclude build/qemu \
-		--exclude build/boot $(HERE)/ $(REMOTE):$(RDIR)/sim/cpu/
+	rsync -a --delete --include='/build/tests/' --exclude='/build/*' $(HERE)/ $(REMOTE):$(RDIR)/sim/cpu/
 	ssh $(REMOTE) 'make -C $(RDIR)/sim/cpu T="$(T)" LATS="$(LATS)" run' || st=$$?; \
 	mkdir -p $(BUILD)/rtl; \
 	rsync -a $(REMOTE):$(RDIR)/sim/cpu/build/rtl/ $(BUILD)/rtl/; \
