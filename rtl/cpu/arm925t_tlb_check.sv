@@ -143,16 +143,6 @@ module arm925t_tlb_check #(
 		permission.fsr = bad ? {domain, code} : 8'd0;
 	endfunction
 
-	// synthesis translate_off
-	always @(posedge i_clk) begin
-		if (i_setlb_rdav) assert (i_se_domain == (16'b1 << i_setlb_rdata[`ARM925T_SECTION_TLB__DAC_SEL]));
-		if (i_lptlb_rdav) assert (i_lp_domain == (16'b1 << i_lptlb_rdata[`ARM925T_LPAGE_TLB__DAC_SEL]));
-		if (i_fptlb_rdav) assert (i_fp_domain == (16'b1 << i_fptlb_rdata[`ARM925T_FPAGE_TLB__DAC_SEL]));
-		for (int w = 0; w < SPAGE_TLB_WAYS; w++)
-		if (i_sptlb_rdav[w]) assert (i_sp_domain[w] == (16'b1 << i_sptlb_rdata[w][`ARM925T_SPAGE_TLB__DAC_SEL]));
-	end
-	// synthesis translate_on
-
 	logic   [3:1]       match;
 
 	// 0: Small Page. ARM925T: one match and one set of results per way; the

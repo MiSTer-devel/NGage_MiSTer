@@ -431,6 +431,23 @@ module arm925t_tlb #(
 
 	// ----------------------------------------------------------------------------
 
+	// synthesis translate_off
+	// The buffer valid bits are undefined before the first synchronous
+	// reset. Check reset itself and every valid translation after it.
+	assert property (@(posedge i_clk) i_reset |=>
+		{setlb_ren_pre, lptlb_ren_pre, fptlb_ren_pre, sptlb_ren_pre} == '0);
+
+	always @(posedge i_clk) begin
+		if (!i_reset) begin
+			if (setlb_ren_pre) assert (se_domain == (16'b1 << setlb_rdata_pre[`ARM925T_SECTION_TLB__DAC_SEL]));
+			if (lptlb_ren_pre) assert (lp_domain == (16'b1 << lptlb_rdata_pre[`ARM925T_LPAGE_TLB__DAC_SEL]));
+			if (fptlb_ren_pre) assert (fp_domain == (16'b1 << fptlb_rdata_pre[`ARM925T_FPAGE_TLB__DAC_SEL]));
+			for (int w = 0; w < SPAGE_TLB_WAYS; w++)
+				if (sptlb_ren_pre[w]) assert (sp_domain[w] == (16'b1 << sptlb_rdata_pre[w][`ARM925T_SPAGE_TLB__DAC_SEL]));
+		end
+	end
+	// synthesis translate_on
+
 	arm925t_tlb_check #(
 		.LPAGE_TLB_ENTRIES  (LPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_ENTRIES  (SPAGE_TLB_ENTRIES),
