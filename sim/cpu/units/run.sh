@@ -3,7 +3,7 @@
 # Independently written front-end checks against the CPU RTL.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-build=$root/sim/cpu/build/units-frontend
+build=$root/sim/cpu/build/docker/units-frontend
 mkdir -p "$build"
 sources=("$root"/rtl/cpu/arm925t_{fetch,predict}.sv "$root/rtl/cpu/arm925t_ram_nopipe.sv")
 for bench in predict fetch; do

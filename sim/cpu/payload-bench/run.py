@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 # The Verilator project's own image: published for x86 and ARM hosts, so the
 # container is the host's kind. Fetched on first use; the runs are offline.
-IMAGE = 'verilator/verilator:v5.054'
+IMAGE = (ROOT / 'sim/verilator.image').read_text().strip()
 CPU = ROOT / 'rtl/cpu'
 RTL = [*sorted(CPU.glob('arm925t*.sv')), *sorted(CPU.glob('*.svh')),
        ROOT / 'sim/stubs/altsyncram.sv', ROOT / 'sim/stubs/altdpram.sv', HERE / 'tb.v']

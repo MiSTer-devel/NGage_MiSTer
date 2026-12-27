@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-build=$root/sim/cpu/build/units-decode-cache
+build=$root/sim/cpu/build/docker/units-decode-cache
 mkdir -p "$build"
 for latency in 0 3 9; do
     dir=$build/lat-$latency

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-build=$root/sim/cpu/build/units-cache
+build=$root/sim/cpu/build/docker/units-cache
 mkdir -p "$build"
 # Hold a translation through all generation values and check a bitmap
 # on every read, including simultaneous fills and invalidations.

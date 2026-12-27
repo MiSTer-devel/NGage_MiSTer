@@ -29,7 +29,7 @@ ROOT      := $(abspath ../..)
 HERE      := $(ROOT)/sim/cpu
 BUILD     := $(HERE)/build
 RESULTS   ?= $(BUILD)/rtl
-VERILATOR ?= verilator
+SIM       := $(ROOT)/sim/verilator.sh
 CROSS     ?= arm-none-eabi-
 QEMU      ?= qemu-system-arm
 GDB       ?= $(CROSS)gdb
@@ -56,7 +56,7 @@ ALL_TESTS := $(sort $(basename $(notdir $(filter-out %/crt0.S,$(wildcard $(HERE)
              $(RAND_TESTS) $(GBA_TESTS)
 T         ?= $(ALL_TESTS)
 TB        := $(BUILD)/tests
-MODEL_DIR ?= $(BUILD)/obj
+MODEL_DIR ?= $(BUILD)/obj-docker
 MODEL     := $(MODEL_DIR)/Vtb_cpu
 
 ASFLAGS := -mcpu=arm9tdmi -mfloat-abi=soft -I $(HERE)/tests
@@ -87,17 +87,17 @@ units-proofs:
 	$(PY) $(HERE)/units/mmu_en_copy.py
 
 units-execute:
-	$(HERE)/units/execute_leaves.sh
-	$(HERE)/units/execute.sh
-	$(HERE)/units/execute_cache.sh
+	$(SIM) $(HERE)/units/execute_leaves.sh
+	$(SIM) $(HERE)/units/execute.sh
+	$(SIM) $(HERE)/units/execute_cache.sh
 
 units-decode:
-	$(HERE)/units/decode.sh
-	$(HERE)/units/decode_cache.sh
+	$(SIM) $(HERE)/units/decode.sh
+	$(SIM) $(HERE)/units/decode_cache.sh
 
 units-frontend:
-	$(HERE)/units/run.sh
-	$(HERE)/units/cache.sh
+	$(SIM) $(HERE)/units/run.sh
+	$(SIM) $(HERE)/units/cache.sh
 
 # ---------------------------------------------------------------- tests
 bins: $(foreach t,$(T),$(TB)/$(t).bin $(TB)/$(t).lst)
@@ -148,7 +148,7 @@ $(TB)/%.lst: $(TB)/%.elf
 
 # ---------------------------------------------------------------- model
 VFLAGS := --cc --exe --build --assert -j $(JOBS) -O3 --x-assign unique --x-initial unique \
-          -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-ASSIGNIN \
+          -Wno-fatal -Wno-lint -Wno-style \
           --top-module tb_cpu -CFLAGS "-O2 -std=c++17" $(VEXTRA)
 CPU_SV := $(wildcard $(ROOT)/rtl/cpu/arm925t*.sv)
 RAM_MODELS := $(ROOT)/sim/stubs/altsyncram.sv $(ROOT)/sim/stubs/altdpram.sv
@@ -156,9 +156,9 @@ RTL_SRC := +incdir+$(ROOT)/rtl/cpu $(RAM_MODELS) $(CPU_SV)
 RTL_DEP := $(RAM_MODELS) $(CPU_SV) $(wildcard $(ROOT)/rtl/cpu/*.svh)
 
 model: $(MODEL)
-$(MODEL): $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
+$(MODEL): $(SIM) $(ROOT)/sim/verilator.image $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
 	@mkdir -p $(MODEL_DIR)
-	$(VERILATOR) $(VFLAGS) --Mdir $(MODEL_DIR) -o Vtb_cpu $(RTL_SRC) \
+	$(SIM) verilator $(VFLAGS) --Mdir $(MODEL_DIR) -o Vtb_cpu $(RTL_SRC) \
 		$(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp
 
 # ---------------------------------------------------------------- RTL runs
@@ -167,6 +167,11 @@ $(MODEL): $(RTL_DEP) $(HERE)/tb/tb_cpu.sv $(HERE)/tb/main.cpp $(HERE)/tb/ngage.h
 tag = $(shell sed -n 's/^@@ $(2): *//p' $(HERE)/tests/$(1).S)
 
 run: $(MODEL)
+	@$(SIM) make --no-print-directory run-tests MODEL="$(MODEL)" T="$(T)" LATS="$(LATS)" RESULTS="$(RESULTS)" TB="$(TB)"
+
+# Run all tests in one container to avoid starting Docker per latency.
+.PHONY: run-tests
+run-tests:
 	@mkdir -p $(RESULTS)
 	@pass=0; fail=0; failed=""; \
 	for t in $(T); do \
@@ -228,9 +233,10 @@ diff:
 # The Verilator machine has no ARM toolchain: binaries are built here.
 remote: bins
 	ssh $(REMOTE) 'mkdir -p $(RDIR)/rtl/cpu $(RDIR)/sim/cpu $(RDIR)/sim/stubs'
+	rsync -a $(SIM) $(ROOT)/sim/verilator.image $(REMOTE):$(RDIR)/sim/
 	rsync -a $(RAM_MODELS) $(REMOTE):$(RDIR)/sim/stubs/
 	rsync -a --delete $(ROOT)/rtl/cpu/ $(REMOTE):$(RDIR)/rtl/cpu/
-	rsync -a --delete --exclude 'build/obj*' --exclude build/rtl --exclude build/qemu \
+	rsync -a --delete --exclude 'build/obj*' --exclude build/docker --exclude build/rtl --exclude build/qemu \
 		--exclude build/boot $(HERE)/ $(REMOTE):$(RDIR)/sim/cpu/
 	ssh $(REMOTE) 'make -C $(RDIR)/sim/cpu T="$(T)" LATS="$(LATS)" run' || st=$$?; \
 	mkdir -p $(BUILD)/rtl; \

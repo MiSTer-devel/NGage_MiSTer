@@ -26,7 +26,8 @@ GOLD = '631b6a0'
 MOVED = 'dcf5c74'
 FIELDS = ('pc', 'thumb', 'taken', 'hit', 'target', 'state', 'kind')
 root = Path(__file__).resolve().parents[3]
-out = root / 'sim/cpu/build/btb-payload'
+sim = root / 'sim/verilator.sh'
+out = root / 'sim/cpu/build/docker/btb-payload'
 out.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_execute.sv'], cwd=root, text=True)
 moved = subprocess.check_output(['git', 'show', MOVED + ':rtl/cpu/arm925t_execute.sv'], cwd=root, text=True)
@@ -146,11 +147,11 @@ tb = '''module pair(output logic done);
 endmodule
 '''
 (out / 'pair.sv').write_text(tb)
-args = ['verilator', '--binary', '--timing', '-Wno-fatal', '--top-module', 'pair', '-j', '4', '--Mdir', str(out / 'obj'),
+args = [sim, 'verilator', '--binary', '--timing', '-Wno-fatal', '--top-module', 'pair', '-j', '4', '--Mdir', str(out / 'obj'),
         str(out / 'pair.sv'), str(root / 'rtl/cpu/arm925t_predict.sv'), str(root / 'rtl/cpu/arm925t_ram_nopipe.sv')]
 with (out / 'pair-build.log').open('w') as f:
     subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, check=True)
-run = subprocess.run([str(out / 'obj/Vpair')], capture_output=True, text=True)
+run = subprocess.run([sim, str(out / 'obj/Vpair')], capture_output=True, text=True)
 (out / 'pair-run.log').write_text(run.stdout + run.stderr)
 assert run.returncode == 0, run.stdout[-2000:]
 print(next(l for l in run.stdout.splitlines() if l.startswith('updates')))

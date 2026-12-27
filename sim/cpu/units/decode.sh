@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-build=$root/sim/cpu/build/units-decode
+build=$root/sim/cpu/build/docker/units-decode
 mkdir -p "$build"
 sources=("$root/rtl/cpu/arm925t_decode.sv" "$root/rtl/cpu/arm925t_mode_decoder.sv" "$root/rtl/cpu/arm925t_register_file.sv")
 dir=$build/obj

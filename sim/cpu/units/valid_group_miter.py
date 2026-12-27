@@ -34,7 +34,8 @@ from pathlib import Path
 import re, subprocess, sys
 GOLD = '631b6a0'
 root = Path(__file__).resolve().parents[3]
-b = root / 'sim/cpu/build/valid-group-miter'; b.mkdir(parents=True, exist_ok=True)
+sim = root / 'sim/verilator.sh'
+b = root / 'sim/cpu/build/docker/valid-group-miter'; b.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_cache_tag_ram.sv'], cwd=root, text=True)
 gold = gold.replace('arm925t_cache_tag_ram', 'gold_cache_tag_ram').replace('arm925t_cache_metadata_lanes', 'gold_cache_metadata_lanes')
 # The single enum entry is now written directly in the cache.
@@ -204,10 +205,10 @@ initial begin wait(&done); $display("PASS: valid flags by groups of sixteen, eig
 endmodule
 '''
 (b / 'tb.sv').write_text(tb)
-args = ['verilator', '--binary', '--timing', '--assert', '-Wno-fatal', '--top-module', 'group_miter', '-j', '6', '--Mdir', str(b / 'obj'),
+args = [sim, 'verilator', '--binary', '--timing', '--assert', '-Wno-fatal', '--top-module', 'group_miter', '-j', '6', '--Mdir', str(b / 'obj'),
         '-I' + str(root / 'rtl/cpu'), str(b / 'tb.sv'), str(b / 'gold.sv'), str(root / 'rtl/cpu/arm925t_cache_tag_ram.sv'),
         str(root / 'rtl/cpu/arm925t_ram.sv'), str(root / 'sim/stubs/altsyncram.sv')]   # the RAMs are Altera's megafunction; the bench's model of it
 with (b / 'build.log').open('w') as f: subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, check=True)
-with (b / 'run.log').open('w') as f: run = subprocess.run([str(b / 'obj/Vgroup_miter')], stdout=f, stderr=subprocess.STDOUT)
+with (b / 'run.log').open('w') as f: run = subprocess.run([sim, str(b / 'obj/Vgroup_miter')], stdout=f, stderr=subprocess.STDOUT)
 print((b / 'run.log').read_text())
 sys.exit(run.returncode)

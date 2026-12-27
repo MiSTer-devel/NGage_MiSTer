@@ -21,7 +21,8 @@ from pathlib import Path
 import subprocess, sys
 GOLD = '631b6a0'
 root = Path(__file__).resolve().parents[3]
-out = root / 'sim/cpu/build/return-stack-miter'
+sim = root / 'sim/verilator.sh'
+out = root / 'sim/cpu/build/docker/return-stack-miter'
 out.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_predict.sv'], cwd=root, text=True)
 now = (root / 'rtl/cpu/arm925t_predict.sv').read_text()
@@ -99,11 +100,11 @@ endmodule
 (out / 'tb.sv').write_text(tb)
 dut = sys.argv[2] if len(sys.argv) > 2 else str(root / 'rtl/cpu/arm925t_predict.sv')   # (a faulty copy, to try the miter)
 obj = out / ('obj' if len(sys.argv) <= 2 else 'obj-' + Path(dut).stem)   # a build of its own for each unit tried
-args = ['verilator', '--binary', '--timing', '-Wno-fatal', '--top-module', 'miter', '-j', '4', '--Mdir', str(obj),
+args = [sim, 'verilator', '--binary', '--timing', '-Wno-fatal', '--top-module', 'miter', '-j', '4', '--Mdir', str(obj),
         str(out / 'tb.sv'), str(out / 'gold.sv'), dut, str(root / 'rtl/cpu/arm925t_ram_nopipe.sv')]
 with (out / 'build.log').open('w') as f:
     subprocess.run(args, stdout=f, stderr=subprocess.STDOUT, check=True)
-run = subprocess.run([str(obj / 'Vmiter')], capture_output=True, text=True)
+run = subprocess.run([sim, str(obj / 'Vmiter')], capture_output=True, text=True)
 (out / 'run.log').write_text(run.stdout + run.stderr)
 print('\n'.join(l for l in (run.stdout + run.stderr).splitlines() if l and not l.startswith('- ')))
 sys.exit(run.returncode)

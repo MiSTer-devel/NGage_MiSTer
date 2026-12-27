@@ -14,7 +14,8 @@ are driven at random on the golden only.
 from pathlib import Path
 import re, subprocess
 root=Path(__file__).resolve().parents[3]
-b=root/'sim/cpu/build/metadata-miter'; b.mkdir(parents=True,exist_ok=True)
+sim = root / 'sim/verilator.sh'
+b=root/'sim/cpu/build/docker/metadata-miter'; b.mkdir(parents=True,exist_ok=True)
 git=lambda f:subprocess.check_output(['git','show','9037af9:'+f],cwd=root,text=True)
 # The golden revision is from before the CPU's files were renamed: its paths,
 # module names and header files are the old ones (zap_*).
@@ -134,8 +135,8 @@ initial begin wait(&done); $display("PASS: old/new cache edges at 32 KiB, all co
 endmodule
 '''
 (b/'tb.sv').write_text(tb)
-args=['verilator','--binary','--timing','--assert','-Wno-fatal','--top-module','short_miter','-j','6','--Mdir',str(b/'obj'),'-I'+str(root/'rtl/cpu'),'-I'+str(b),str(b/'tb.sv'),str(b/'gold.sv'),str(root/'rtl/cpu/arm925t_cache_tag_ram.sv'),str(root/'rtl/cpu/arm925t_ram.sv'),
+args=[sim, 'verilator','--binary','--timing','--assert','-Wno-fatal','--top-module','short_miter','-j','6','--Mdir',str(b/'obj'),'-I'+str(root/'rtl/cpu'),'-I'+str(b),str(b/'tb.sv'),str(b/'gold.sv'),str(root/'rtl/cpu/arm925t_cache_tag_ram.sv'),str(root/'rtl/cpu/arm925t_ram.sv'),
       str(root/'sim/stubs/altsyncram.sv')]   # the RAMs are Altera's megafunction; the bench's model of it
 with (b/'build.log').open('w') as f:subprocess.run(args,stdout=f,stderr=subprocess.STDOUT,check=True)
-with (b/'run.log').open('w') as f:subprocess.run([str(b/'obj/Vshort_miter')],stdout=f,stderr=subprocess.STDOUT,check=True)
+with (b/'run.log').open('w') as f:subprocess.run([sim, str(b/'obj/Vshort_miter')],stdout=f,stderr=subprocess.STDOUT,check=True)
 print((b/'run.log').read_text())

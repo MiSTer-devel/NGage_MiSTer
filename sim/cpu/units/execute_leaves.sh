@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-build=$root/sim/cpu/build/units-execute-leaves
+build=$root/sim/cpu/build/docker/units-execute-leaves
 mkdir -p "$build"
 sources=("$root/rtl/cpu/arm925t_forward.sv" "$root/rtl/cpu/arm925t_rotate.sv" "$root/sim/cpu/units/arm9_shift.sv")
 dir=$build/obj
