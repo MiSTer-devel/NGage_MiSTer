@@ -566,19 +566,14 @@ module arm925t_decode  (
             end
             default:;
         endcase
-        // Capture the inputs of the address adder before A. A plain
-        // register address and a post-indexed access use Rn directly,
-        // so both can accept a late base. Write-back still uses the ALU.
+        // Capture shifted offsets in S. A can consume a late Rn
+        // for both pre-indexed and post-indexed single transfers.
         case(decoded.kind)
             K_DP:begin
                 decoded.early[1]=decoded.used[1]&&front.ins[11:4]!=0&&!byte_move(front.ins);
                 decoded.early[2]=decoded.reg_shift;
             end
-            K_MEM:begin
-                decoded.early[1]=decoded.used[1];
-                decoded.early[0]=front.ins[24] && (decoded.used[1] ||
-                    (front.ins[26] ? front.ins[11:0]!=0 : {front.ins[11:8],front.ins[3:0]}!=0));
-            end
+            K_MEM:decoded.early[1]=decoded.used[1]&&front.ins[26]&&front.ins[11:5]!=0;
             K_BLOCK,K_SWP:decoded.early[0]=1;
             K_MUL,K_MULL:decoded.early=4'b0110;
             default:;
