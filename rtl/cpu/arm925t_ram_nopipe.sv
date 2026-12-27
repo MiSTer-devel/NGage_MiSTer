@@ -28,44 +28,43 @@
 //
 
 module arm925t_ram_nopipe #(
-        parameter logic [31:0] WIDTH = 32'd60,
-        parameter logic [31:0] DEPTH = 32'd256
-)
-(
-        // Clock
-        input logic                          i_clk,
+	parameter logic [31:0] WIDTH = 32'd60,
+	parameter logic [31:0] DEPTH = 32'd256
+) (
+	// Clock
+	input logic i_clk,
 
-        // Write and read enable.
-        input logic                          i_wr_en,
-        input logic                          i_rd_en,
+	// Write and read enable.
+	input logic i_wr_en,
+	input logic i_rd_en,
 
-        // Write data and address.
-        input logic [WIDTH-1:0]              i_wr_data,
-        input logic[$clog2(DEPTH)-1:0]       i_wr_addr,
+	// Write data and address.
+	input logic [WIDTH-1:0] i_wr_data,
+	input logic [$clog2(DEPTH)-1:0] i_wr_addr,
 
-        // Read address and data.
-        input logic [$clog2(DEPTH)-1:0]      i_rd_addr,
-        output logic [WIDTH-1:0]             o_rd_data
+	// Read address and data.
+	input logic [$clog2(DEPTH)-1:0] i_rd_addr,
+	output logic [WIDTH-1:0] o_rd_data
 );
 
-/////////////////////////////////
-// SRAM (Read First)
-/////////////////////////////////
+	/////////////////////////////////
+	// SRAM (Read First)
+	/////////////////////////////////
 
-// Memory array.
-logic [WIDTH-1:0] mem [DEPTH-1:0];
-// ARM925T: the BTB reserves the zero stamp for untrained entries.
-// Initialize once at configuration. Runtime resets advance the stamp.
-initial for (int i=0; i<DEPTH; i++) mem[i] = {WIDTH{1'b0}};
-(* dont_retime *) logic [WIDTH-1:0] mem_rd_data;
+	// Memory array.
+	logic [WIDTH-1:0] mem[DEPTH-1:0];
+	// ARM925T: the BTB reserves the zero stamp for untrained entries.
+	// Initialize once at configuration. Runtime resets advance the stamp.
+	initial for (int i = 0; i < DEPTH; i++) mem[i] = {WIDTH{1'b0}};
+	(* dont_retime *) logic [WIDTH-1:0] mem_rd_data;
 
-always_ff @ (posedge i_clk) if ( i_rd_en ) mem_rd_data <= mem [ i_rd_addr ];
-always_ff @ (posedge i_clk) if ( i_wr_en ) mem [ i_wr_addr ] <= i_wr_data;
+	always_ff @(posedge i_clk) if (i_rd_en) mem_rd_data <= mem[i_rd_addr];
+	always_ff @(posedge i_clk) if (i_wr_en) mem[i_wr_addr] <= i_wr_data;
 
-// A lookup and update of the same slot take a snapshot of the
-// previous entry. Training is visible from the next lookup. This
-// keeps the address comparison and data bypass off the RAM output.
-assign o_rd_data = mem_rd_data;
+	// A lookup and update of the same slot take a snapshot of the
+	// previous entry. Training is visible from the next lookup. This
+	// keeps the address comparison and data bypass off the RAM output.
+	assign o_rd_data = mem_rd_data;
 
 endmodule
 
