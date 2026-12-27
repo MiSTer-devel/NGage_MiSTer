@@ -17,7 +17,8 @@ Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
 The [release RBF](../releases/NGage_20261227.rbf?raw=true) met 104 MHz
-with fitter seed 5, the default in [NGage.qsf](../NGage.qsf).
+with fitter seed 5. The native SystemVerilog build met 104 MHz with
+seed 30, now the default in [NGage.qsf](../NGage.qsf).
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
