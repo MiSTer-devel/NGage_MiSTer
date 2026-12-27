@@ -598,7 +598,15 @@ module mmc_card #(
 	logic  [3:0] w_m_hit;
 	logic  [3:0] h_m_match;
 
+	// The next block of a multiple read: past the end of the card, or across
+	// a native block. d_addr and bl hold for a whole block before D_REL looks.
+	logic  [9:0] nx_off;
+	logic        nx_oor, nx_misaligned;
+
 	always_ff @(posedge clk) begin
+		nx_off        <= d_addr[9:0] + bl[9:0];
+		nx_misaligned <= read_misaligned(nx_off);
+		nx_oor        <= {1'b0, d_addr} + {22'd0, bl, 1'b0} > cap;
 		f_one     <= {1'b0, d_addr[8:0]} + 10'd1;
 		f_next    <= {1'b0, d_addr[8:0]} + d_pos + 10'd2;
 		f_more    <= ({1'b0, d_pos} + 11'd2 < bl);
@@ -950,10 +958,10 @@ module mmc_card #(
 				end else begin
 					d_addr <= d_addr + {22'd0, bl};
 					d_pos  <= 10'd0;
-					if ({1'b0, d_addr} + {22'd0, bl, 1'b0} > cap) begin
+					if (nx_oor) begin
 						err[E_OUT_OF_RANGE] <= 1'b1;
 						d_state <= D_IDLE;          // stays in the data state until CMD12
-					end else if (read_misaligned(d_addr[9:0] + bl[9:0])) begin
+					end else if (nx_misaligned) begin
 						err[E_MISALIGN] <= 1'b1;
 						d_state <= D_IDLE;
 					end else begin

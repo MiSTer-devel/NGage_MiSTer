@@ -45,6 +45,17 @@ module upp_tone #(
         fold = {angle[8], angle[7:0] == 8'h80, angle[7] ? -angle[6:0] : angle[6:0]};
     endfunction
 
+    // A command acts a clock after its write. The strobes come late, from the
+    // decoder's checks of a PCM buffer, and the pitches sit in the multipliers.
+    logic gain_we, pair_we, level_we;
+    logic [31:0] cmd;
+    always_ff @(posedge clk) begin
+        gain_we  <= set_gain && !reset;
+        pair_we  <= set_pair && !reset;
+        level_we <= set_level && !reset;
+        cmd      <= data;
+    end
+
     logic [14:0] pending_gain, gain;
     logic [15:0] freq_a, freq_b;
     logic [23:0] phase_a, phase_b;
@@ -68,15 +79,15 @@ module upp_tone #(
     end
 
     always_ff @(posedge clk) begin
-        if (set_gain) pending_gain <= data[15] ? 15'h7fff : data[14:0];
-        if (set_pair) begin
+        if (gain_we) pending_gain <= cmd[15] ? 15'h7fff : cmd[14:0];
+        if (pair_we) begin
             gain   <= pending_gain;
-            freq_a <= data[31:16];
-            freq_b <= data[15:0];
+            freq_a <= cmd[31:16];
+            freq_b <= cmd[15:0];
         end
         // Each level is relative to the original Q15 command, so repeated
         // writes never compound and a new tone starts at its own gain.
-        if (set_level) gain <= pending_gain >> data[1:0];
+        if (level_we) gain <= pending_gain >> cmd[1:0];
         // Start a new press at zero phase. Retuning a running oscillator
         // preserves its phase. An unused oscillator contributes exactly zero.
         if (gain == 0 || freq_a == 0) phase_a <= 0;
