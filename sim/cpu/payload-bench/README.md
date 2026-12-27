@@ -1,6 +1,6 @@
 # CPU payload tests
 
-The bench runs 14 ARM and Thumb routines on the generated CPU and checks
+The bench runs 14 ARM and Thumb routines on the native ARM925T RTL and checks
 their output against the guest's expected results and a Unicorn run.
 Use [QDBench](../../../docs/PROGRESS-LOG.md#mister-and-n-gage-qd) on
 hardware to compare all 15 routines, including `transpose4`.
@@ -24,9 +24,9 @@ asphalt_urban_gt/local/6R67.app
 
 ## Run
 
-From the repository root, regenerate the CPU if you changed the
-[SystemVerilog](../../../docs/BUILDING.md#cpu-changes). Use a new
-`--name` for each run.
+Run from the repository root with a new `--name` for each run. The runner
+snapshots the [CPU sources](../../../docs/BUILDING.md#cpu-changes) and
+headers before building the model.
 
 ```sh
 python3 sim/cpu/payload-bench/run.py --list
