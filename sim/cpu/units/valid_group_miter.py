@@ -45,9 +45,11 @@ ram = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_ram.sv'],
 (b / 'gold.sv').write_text((gold + '\n' + ram).replace('arm925t_ram', 'gold_ram'))
 
 def port_list(src):
-    ports = src[src.index(')(\n') + 3:src.index('\n);')]
+    ports = re.search(r'\)\s*\((.*?)\n\);', src, re.S)[1]
     ports = re.sub(r'\(\*.*?\*\)', '', ports, flags=re.S); ports = re.sub(r'/\*.*?\*/', '', ports, flags=re.S); ports = re.sub(r'//[^\n]*', '', ports)
-    return re.findall(r'\b(input|output)\s+logic\s*((?:\[[^\]]+\]\s*)*)([\w,\s]+?)(?=,?\s*\b(?:input|output)\b|$)', ports, re.S)
+    groups = re.findall(r'\b(input|output)\s+logic\s*((?:\[[^\]]+\]\s*)*)([\w,\s]+?)(?=,?\s*\b(?:input|output)\b|$)', ports, re.S)
+    return [(direction, re.sub(r'\s+', '', width), re.sub(r'\s+', '', names))
+            for direction, width, names in groups]
 
 now = (root / 'rtl/cpu/arm925t_cache_tag_ram.sv').read_text()
 assert [p for p in port_list(gold) if 'i_small' not in p[2]] == port_list(now), 'the ports changed'

@@ -27,9 +27,9 @@ gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_predict.
 now = (root / 'rtl/cpu/arm925t_predict.sv').read_text()
 # Isolate the stack comparison from unrelated changes to BTB training,
 # indexing and invalidation. Share only the interface and table logic.
-stack = '    (* dont_retime *) logic [2:0] pointer;'
-table = '    logic [1:0] update_state;'
-target = '    assign o_target ='
+stack = '(* dont_retime *) logic [2:0] pointer;'
+table = 'logic [1:0] update_state;'
+target = 'assign o_target ='
 gold = (now[:now.index(stack)] + gold[gold.index(stack):gold.index(table)] +
         now[now.index(table):now.index(target)] + gold[gold.index(target):])
 (out / 'gold.sv').write_text(gold.replace('module arm925t_predict', 'module gold_predict'))

@@ -28,7 +28,7 @@ for h in ('zap_defines.svh','zap_localparams.svh','zap_functions.svh'):
 # Extract the actual port declarations so every output is compared, including
 # the registered AND next Wishbone ports during clean/line writeback.
 def port_list(src):
- ports=src[src.index(')(\n')+3:src.index('\n);')]
+ ports=re.search(r'\)\s*\((.*?)\n\);', src, re.S)[1]
  ports=re.sub(r'\(\*.*?\*\)','',ports,flags=re.S); ports=re.sub(r'/\*.*?\*/','',ports,flags=re.S); ports=re.sub(r'//[^\n]*','',ports)
  return re.findall(r'\b(input|output)\s+logic\s*((?:\[[^\]]+\]\s*)*)([\w,\s]+?)(?=,?\s*\b(?:input|output)\b|$)',ports,re.S)
 cur=port_list((root/'rtl/cpu/arm925t_cache_tag_ram.sv').read_text())

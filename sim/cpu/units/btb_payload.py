@@ -17,6 +17,7 @@ source read from git:
    with its training fields scrambled in every clock without an update:
    every output is the same in every clock.
 """
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -65,26 +66,24 @@ shadow += '    wire btb_differs=o_btb_update&&{' + ','.join('o_btb_' + f for f i
           ','.join('was_' + f for f in FIELDS) + '};\n'
 assert all(('was_%s<=' % f) in shadow.split('else if(finish)')[1] for f in FIELDS), shadow
 end = now.rindex('endmodule')
+shadow += '    always @* assert(!btb_differs);\n'
 (out / 'execute_proof.sv').write_text(now[:end] + shadow + now[end:])
-srcs = [str(out / 'execute_proof.sv')] + [str(root / 'rtl/cpu' / f) for f in
-        ('arm925t_forward.sv', 'arm925t_rotate.sv', 'arm925t_alu.sv')]
-verilog = subprocess.check_output(['sv2v', '-I', str(root / 'rtl/cpu'), '--top=arm925t_execute'] + srcs, text=True)
-end = verilog.index('endmodule', verilog.index('module arm925t_execute'))
-(out / 'execute_proof.v').write_text(verilog[:end] + '\talways @* assert(!btb_differs);\n' + verilog[end:])
+cpu = root / 'rtl/cpu'
+srcs = ' '.join(str(cpu / f'arm925t_{mod}.sv') for mod in ('forward', 'rotate', 'alu'))
 # From any state (no initial values), after one clock: the assertion holds.
 # Yosys can infer a ROM for the logical ALU table. Lower it for SAT.
-command = 'read_verilog -formal execute_proof.v; prep -top arm925t_execute; flatten; memory_map; chformal -lower; ' \
-          'sat -seq 2 -prove-asserts -prove-skip 1 -verify'
+yosys = ['yosys', '-m', os.environ.get('YOSYS_SLANG', 'slang'), '-p']
+command = (f'read_slang --top arm925t_execute -I{cpu} %s {srcs}; prep -top arm925t_execute; '
+           'flatten; memory_map; chformal -lower; sat -seq 2 -prove-asserts -prove-skip 1 -verify')
 with (out / 'proof.log').open('w') as log:
-    subprocess.run(['yosys', '-p', command], cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True)
+    subprocess.run([*yosys, command % 'execute_proof.sv'], cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True)
 assert 'SUCCESS!' in (out / 'proof.log').read_text()
-# The proof can fail: with the reference loaded a clock late it must.
-late = verilog[:end].replace('if (finish) begin\n\t\t\twas_pc', 'if (a_valid) begin\n\t\t\twas_pc', 1)
-late = late.replace('was_taken <= condition_pass', 'was_taken <= !condition_pass', 1)
-assert late != verilog[:end]
-(out / 'execute_broken.v').write_text(late + '\talways @* assert(!btb_differs);\n' + verilog[end:])
-broken = subprocess.run(['yosys', '-p', command.replace('execute_proof.v', 'execute_broken.v')], cwd=out,
-                        capture_output=True, text=True)
+# The proof must reject a reference with the wrong enable and inverted outcome.
+wrong = shadow.replace('if(finish)begin', 'if(a_valid)begin')
+wrong, count = re.subn(r'was_taken<=\s*condition_pass;', 'was_taken<=!condition_pass;', wrong)
+assert count == 1
+(out / 'execute_broken.sv').write_text(now[:end] + wrong + now[end:])
+broken = subprocess.run([*yosys, command % 'execute_broken.sv'], cwd=out, capture_output=True, text=True)
 assert broken.returncode != 0 and 'FAIL' in broken.stdout.upper(), 'the proof passes on a wrong reference'
 
 # ---------------------------------------------------------------- 3. reader
