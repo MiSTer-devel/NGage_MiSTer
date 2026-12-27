@@ -64,6 +64,7 @@ struct Bench {
 	}
 
 	int rd(int reg) {
+		if (t.busy) tick();  // CBUS waits for the previous write to take effect.
 		t.rd = 1; t.rn = reg; t.eval();
 		CHECK(!t.busy, "unexpected CBUS wait");
 		int data = t.rdata;
