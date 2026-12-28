@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Frontend against the real generated short-read I-cache, tag RAM and TLB.
+// Frontend against the short-read I-cache, tag RAM and TLB.
 // No CPU execution model: verify raw words/PCs, hot prediction cadence,
 // uncached responses, TLB faults, and redirects during an outstanding fill.
 module fetch_cache_tb;
