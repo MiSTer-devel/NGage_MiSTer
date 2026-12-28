@@ -56,20 +56,34 @@ module upp_dsp_pcm (
     wire [16:0] low1 = address1[16:0];
     wire [17:0] end0 = {1'b0, low0} + {1'b0, buffer_bytes};
     wire [17:0] end1 = {1'b0, low1} + {1'b0, buffer_bytes};
-    wire start_valid = received == 24 && header[10] == 8'h82 && header[11] == 2 &&
-                       header[22] == 0 && (header[23] == 8'h32 || header[23] == 8'h46) &&
-                       address0[31:17] == 15'h0503 && address1[31:17] == 15'h0503 &&
-                       low0 >= 17'h01000 && low1 >= 17'h01000 && !low0[0] && !low1[0] &&
-                       frames != 0 && end0 <= 18'h10000 && end1 <= 18'h10000 &&
-                       (end0 <= {1'b0, low1} || end1 <= {1'b0, low0});
-    wire owner = opened && device == header[2] && object_id == header[7] &&
-                           dsp_device == header[1] && dsp_object == header[6];
-    wire half = opcode == 8'h23 ? header[10][0] : requested_half;
+    // The checks on a frame end in the renderer's registers (pcm_write and
+    // its data), so all that is known a byte before the frame ends is
+    // registered. CHECK starts on the edge that stores the last byte. These
+    // registers then hold the checks of the bytes before it, and only the
+    // last byte, the length and full are looked at in CHECK itself.
+    // What else they depend on holds still while a frame comes in.
+    reg start_ok, owner, half, submit_ok;
+    wire owner_now = opened && device == header[2] && object_id == header[7] &&
+                               dsp_device == header[1] && dsp_object == header[6];
+    always @(posedge clk) begin
+        // header[23], the last byte of a start, is left to start_valid
+        start_ok <= header[10] == 8'h82 && header[11] == 2 && header[22] == 0 &&
+                    address0[31:17] == 15'h0503 && address1[31:17] == 15'h0503 &&
+                    low0 >= 17'h01000 && low1 >= 17'h01000 && !low0[0] && !low1[0] &&
+                    frames != 0 && end0 <= 18'h10000 && end1 <= 18'h10000 &&
+                    (end0 <= {1'b0, low1} || end1 <= {1'b0, low0});
+        owner     <= owner_now && !reset;
+        half      <= opcode == 8'h23 ? header[10][0] : requested_half;
+        // a submission ends with header[13], part of the frame count
+        submit_ok <= owner_now && !final_valid &&
+                     ((opcode == 8'h23 && header[10] < 2) ||
+                      (opcode == 8'h27 && requested)) &&
+                     (header[11] == 1 || header[11] == 2);
+    end
+    wire start_valid = received == 24 && start_ok &&
+                       (header[23] == 8'h32 || header[23] == 8'h46);
     wire [1:0] half_mask = half ? 2'b10 : 2'b01;
-    wire submit_valid = received == 14 && owner && !final_valid &&
-                        ((opcode == 8'h23 && header[10] < 2) ||
-                         (opcode == 8'h27 && requested)) &&
-                        !full[half] && (header[11] == 1 || header[11] == 2);
+    wire submit_valid = received == 14 && submit_ok && !full[half];
     wire final_done = final_valid && (done[final_half] || (final_frames == 0 && full == 0));
     wire request_due = free_halves != 0 && !requested && !final_valid;
     wire idle = state == RX && received == 0 && idle_slot && opened;
