@@ -22,10 +22,6 @@ lint_off -rule UNUSEDSIGNAL -file "rtl/upp/upp_pcm.v" -match "*Bits of signal ar
 // hps_io's RTC: the weekday and the last byte are not used
 lint_off -rule UNUSEDSIGNAL -file "rtl/mister/rtc_wall.sv" -match "*Bits of signal are not used: 'rtc'[63:48]*"
 
-// The CPU netlist is generated from the CPU's sources by sv2v (tools/gen_cpu.sh)
-// and checked by the CPU benches (sim/cpu), not by this style lint.
-lint_off -file "rtl/cpu/arm925t_gen.v"
-
 // mmc_card: a transfer with the HPS is one block, so the buffer address
 // within it is 8 bits; the image size counts whole blocks up to 2 TB; the
 // card's busy bit and the command classes it does not act on are kept in the
@@ -115,7 +111,7 @@ lint_off -rule MULTIDRIVEN -file "sys/*"
 lint_off -file "lint/pll.sv"
 lint_off -rule TIMESCALEMOD -file "lint/pll.sv"
 
-// ---- The CPU sources (make lint's "arm925t sources" step) ----
+// ---- ARM925T ----
 // The two caches share arm925t_cache_tag_ram: dirty tracking and the packed data
 // RAM are the D-cache's (TRACK_DIRTY); in the I-cache's instance these are idle.
 lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_cache_tag_ram.sv" -match "*Signal is not used: 'dirty_write_*'*"
@@ -146,7 +142,5 @@ lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_register_file.sv" -match "*Si
 lint_off -rule UNUSEDSIGNAL -file "sim/stubs/altdpram.sv"
 lint_off -rule UNUSEDPARAM -file "sim/stubs/altdpram.sv"
 
-// The posted-store queue compares its counter with the integer depth, and
-// its bus lane is write-only by construction.
-lint_off -rule WIDTHEXPAND -file "rtl/cpu/arm925t_store_queue.sv" -match "*'count*"
+// The posted-store queue owns write-only bus lane 3.
 lint_off -rule UNUSEDSIGNAL -file "rtl/cpu/arm925t_dcache.sv" -match "*'wb_wen'*"

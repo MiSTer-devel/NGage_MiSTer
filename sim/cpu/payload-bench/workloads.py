@@ -12,7 +12,15 @@ EXPECTED_IMAGES = {
     '3DTEST.DLL': '5b918e3d10a8b4e91265325649c98c72fba7260be6cab37a102d7f50cd7eebef',
     'libGLES_CM.dll': '3008a3900a91471200ea00b26733066aad288d589a7f48cefbfc0c6b62ebad2b',
 }
-ROM_SHA = 'be8b2ecdf5ff81f424b58838a8b93a1d1f65c0ae74890d2b96df8d5a7189b524'
+GLES_DIVIDE = (0x199a0, 'EUser.dll', 1514)
+
+
+def link_gles(code, firmware):
+    """Resolve the signed division import used by the triangle setup routine."""
+    slot, dll, ordinal = GLES_DIVIDE
+    if struct.unpack_from('<I', code, slot)[0] != ordinal:
+        raise ValueError('GLES signed divide import differs')
+    struct.pack_into('<I', code, slot, firmware.export(dll, ordinal, 0xb24c))
 
 
 def words(values):

@@ -28,6 +28,7 @@ set_global_assignment -name VERILOG_FILE rtl/upp/upp_nem4_keypad.v
 set_global_assignment -name VERILOG_FILE rtl/upp/upp_simif.v
 set_global_assignment -name VERILOG_FILE rtl/upp/upp_test_sim.v
 set_global_assignment -name VERILOG_FILE rtl/upp/upp_pcm.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/upp/upp_tone.sv
 set_global_assignment -name VERILOG_FILE rtl/upp/upp_dsp_pcm.v
 set_global_assignment -name VERILOG_FILE rtl/board/ngage_aic23.v
 set_global_assignment -name VERILOG_FILE rtl/board/ngage_adsp_bootstrap_tx.v
@@ -47,6 +48,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_trace.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_ddram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_runtime.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister/dbg_counters.sv
-set_global_assignment -name VERILOG_FILE rtl/cpu/arm925t_gen.v
+source rtl/cpu/arm925t.qip
 set_global_assignment -name SDC_FILE NGage.sdc
 set_global_assignment -name SYSTEMVERILOG_FILE NGage.sv

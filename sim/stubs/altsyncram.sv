@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Behavioural altsyncram for Verilator (the benches and lint compile the
-// sv2v netlist, which instantiates Intel's RAM primitive directly). Only the
-// configuration the core uses: DUAL_PORT (simple dual port), one clock
+// Behavioural altsyncram for Verilator. Models the configuration the core
+// uses with DUAL_PORT (simple dual port), one clock
 // (clock0, clocken0 gating both ports' input registers), port A writes with
 // byte enables, port B reads with an optional read enable, the read word
 // unregistered after the address register, and OLD_DATA on a read and

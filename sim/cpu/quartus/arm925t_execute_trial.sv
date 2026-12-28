@@ -2,6 +2,7 @@
 // Real F1/F2/D1/D2/S/A, register file and three registered A/M/W producers.
 // The M/W harness returns arithmetic results only; caches and precise memory
 // retirement are not included. All external inputs/outputs are registered.
+`include "front_execute.sv"
 module cpu_trial(input logic clk,input logic [31:0] serial_in,
     output logic [31:0] address_o,data_o,observe_o);
     (* dont_retime *) logic [159:0] stimulus;

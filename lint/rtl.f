@@ -9,9 +9,8 @@ lint/exclusions.vlt
 
 // Lint-only PLL boundary.
 lint/pll.sv
-// The behavioural altsyncram (the CPU netlist instantiates it).
+// Behavioural models of the CPU RAM primitives.
 sim/stubs/altsyncram.sv
-// The behavioural altdpram (the register file's banks in the CPU netlist).
 sim/stubs/altdpram.sv
 
 // Framework modules that the video output uses and that are not in a file of
@@ -50,6 +49,7 @@ rtl/upp/upp_nem4_keypad.v
 rtl/upp/upp_simif.v
 rtl/upp/upp_test_sim.v
 rtl/upp/upp_pcm.v
+rtl/upp/upp_tone.sv
 rtl/upp/upp_dsp_pcm.v
 rtl/board/ngage_aic23.v
 rtl/board/ngage_adsp_bootstrap_tx.v
@@ -69,5 +69,34 @@ rtl/mister/dbg_trace.sv
 rtl/mister/dbg_ddram.sv
 rtl/mister/dbg_runtime.sv
 rtl/mister/dbg_counters.sv
-rtl/cpu/arm925t_gen.v
++incdir+rtl/cpu
+rtl/cpu/arm925t.sv
+rtl/cpu/arm925t_alu.sv
+rtl/cpu/arm925t_cache_tag_ram.sv
+rtl/cpu/arm925t_core.sv
+rtl/cpu/arm925t_cp15.sv
+rtl/cpu/arm925t_dcache.sv
+rtl/cpu/arm925t_dcache_fsm.sv
+rtl/cpu/arm925t_decode.sv
+rtl/cpu/arm925t_execute.sv
+rtl/cpu/arm925t_fetch.sv
+rtl/cpu/arm925t_forward.sv
+rtl/cpu/arm925t_front_decode.sv
+rtl/cpu/arm925t_icache.sv
+rtl/cpu/arm925t_icache_fsm.sv
+rtl/cpu/arm925t_mode_decoder.sv
+rtl/cpu/arm925t_predict.sv
+rtl/cpu/arm925t_ram.sv
+rtl/cpu/arm925t_ram_nopipe.sv
+rtl/cpu/arm925t_register_file.sv
+rtl/cpu/arm925t_rotate.sv
+rtl/cpu/arm925t_store_queue.sv
+rtl/cpu/arm925t_sync2.sv
+rtl/cpu/arm925t_tlb.sv
+rtl/cpu/arm925t_tlb_buffer.sv
+rtl/cpu/arm925t_tlb_check.sv
+rtl/cpu/arm925t_tlb_fsm.sv
+rtl/cpu/arm925t_top.sv
+rtl/cpu/arm925t_wb_merger.sv
+rtl/cpu/arm925t_writeback.sv
 NGage.sv

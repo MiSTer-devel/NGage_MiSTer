@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the QDBench kernel table from the CPU payload tests.
 
-    mkcases.py --rom core.bin --spmark-dir DIR --fixtures DIR -o cases.c
+    mkcases.py --rom boot0.rom --spmark-dir DIR --fixtures DIR -o cases.c
 
 See sim/cpu/payload-bench/README.md for the input files. This tool
 requires Unicorn and Pillow. It runs each case once in Unicorn to find
@@ -11,51 +11,24 @@ and ordinal or offset. QDBench includes transpose4 because its timing
 depends on the phone's page layout.
 """
 import argparse
-import hashlib
 import struct
 import sys
 import zlib
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / 'sim/cpu/payload-bench'))
-import game  # noqa: E402
-import jpeg_workload  # noqa: E402
-import monkey  # noqa: E402
-import sega_scan  # noqa: E402
-import workloads  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'sim/cpu/payload-bench'))
+import game
+import jpeg_workload
+import monkey
+import sega_scan
+import workloads
+from firmware import DLLS, ROM_BASE, Firmware
 
 RAM, RAM_SIZE = 0x80000000, 0x40000
 LINK, LINK_SPAN = 0x10000000, 0x100000
-ROM = 0x50000000
 PAGE = 0x1000
 SHIM = 16                       # bytes of the way back that bench.c writes behind a loop
 SMALL = 256                     # a blob up to this size is kept whole and may hold addresses
-DLLS = ('EUser.dll', 'FbsCli.dll', 'MediaServerVideo.dll')
-GLES_DIVIDE = (0x199a0, 'EUser.dll', 1514)      # the import slot run.py links by hand
-
-
-def rom_files(rom):
-    """name -> (address, size) of every file in the ROM's directory tree"""
-    u = lambda o: struct.unpack_from('<I', rom, o)[0]
-    out = {}
-
-    def walk(d, depth=0):
-        p, end = d + 4, d + 4 + u(d)
-        while p < end:
-            size, addr = struct.unpack_from('<iI', rom, p)
-            att, nlen = rom[p + 8], rom[p + 9]
-            name = rom[p + 10:p + 10 + 2 * nlen].decode('utf-16-le', 'replace')
-            if att & 0x10:
-                if depth < 16:
-                    walk(addr - ROM, depth + 1)
-            else:
-                out.setdefault(name.lower(), (addr, size))
-            p += (10 + 2 * nlen + 3) & ~3
-
-    walk(u(u(0x94) - ROM + 8) - ROM)
-    return out
 
 
 def e32_relocs(raw):
@@ -164,17 +137,18 @@ def addresses(raw, ranges):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--rom', type=Path, required=True)
+    ap.add_argument('--rom', type=Path, required=True, help='decoded NEM-4 core.bin or QD 4.10 boot0.rom')
     ap.add_argument('--spmark-dir', type=Path, required=True)
     ap.add_argument('--fixtures', type=Path, required=True)
     ap.add_argument('-o', type=Path, required=True)
     a = ap.parse_args()
 
-    rom = a.rom.read_bytes()
-    if hashlib.sha256(rom).hexdigest() != workloads.ROM_SHA:
-        sys.exit('the ROM is not the decoded NEM-4 factory core.bin the bench is made for')
-    files = rom_files(rom)
-    dlls = [(name, *files[name.lower()]) for name in DLLS]
+    try:
+        fw = Firmware(a.rom)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    rom = fw.data
+    dlls = [(name, *fw.dlls[name]) for name in DLLS]
     msv = dlls[DLLS.index('MediaServerVideo.dll')]
     rom_ranges = [(msv[1], msv[1] + msv[2])]
 
@@ -236,14 +210,11 @@ def main():
         code = workloads.image(a.spmark_dir / module)
         index, im = image(module)
         if module == 'libGLES_CM.dll':
-            slot, dll, ordinal = GLES_DIVIDE
-            target = struct.unpack_from('<I', rom, files[dll.lower()][0] - ROM + 0x40)[0]   # the export directory
-            target = struct.unpack_from('<I', rom, target - ROM + 4 * (ordinal - 1))[0]
-            assert struct.unpack_from('<I', code, slot)[0] == ordinal and target == 0x503a2f6c
+            slot, dll, ordinal = workloads.GLES_DIVIDE
             if not im['imports']:
                 im['imports'].append((slot, DLLS.index(dll), ordinal))
             traced = bytearray(code)
-            struct.pack_into('<I', traced, slot, target)
+            workloads.link_gles(traced, fw)
         else:
             traced = code
         for lo, piece in stretches(trace(case, traced, euser), code):
@@ -280,22 +251,22 @@ def main():
         add(name, 'K_LOOP', index, entry, case, loop_regs(case['regs'], game.STACK), shim=last + 4)
 
     # Sega Rally's full-screen loop, which calls two functions of the ROM's FbsCli.dll
-    case, code = sega_scan.fixture(rom, a.fixtures)
+    case, code = sega_scan.fixture(fw, a.fixtures)
     index, im = image('6R12.app')
     im['pieces'][sega_scan.ENTRY] = code[sega_scan.ENTRY:sega_scan.LAST + 4]
     im['pieces'][0x35018] = code[0x35018:0x35038]       # the two import stubs, as sega_scan.payload keeps them
     im['shims'].append(sega_scan.LAST + 4)
-    for slot, (ordinal, target) in sega_scan.IMPORTS.items():
+    for slot, ordinal in sega_scan.IMPORTS.items():
         im['pieces'][slot] = code[slot:slot + 4]
         im['imports'].append((slot, DLLS.index('FbsCli.dll'), ordinal))
     add(case['id'], 'K_LOOP', index, sega_scan.ENTRY, case, loop_regs(case['regs'], case['stack']),
         shim=sega_scan.LAST + 4)
 
     # the JPEG decoder's error diffusion: Thumb code of the ROM's MediaServerVideo.dll
-    case = jpeg_workload.make(a.spmark_dir / 'TEST.JPG')
+    case = jpeg_workload.make(a.spmark_dir / 'TEST.JPG', msv[1])
     entry = jpeg_workload.BASE + case['entry']
     assert msv[1] <= entry < msv[1] + msv[2]
-    guard = rom[(entry & ~1) - ROM:(entry & ~1) - ROM + 16]
+    guard = rom[(entry & ~1) - ROM_BASE:(entry & ~1) - ROM_BASE + 16]
     add(case['id'], 'K_FUNCTION', -1, entry - msv[1], case, list(case['regs']) + [0] * 14,
         dll=DLLS.index('MediaServerVideo.dll'), guard=guard, again=True)
 

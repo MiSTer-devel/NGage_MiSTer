@@ -4,8 +4,7 @@
 // bus and interrupts on ports, which main.cpp drives, plus probes into the
 // writeback stage. The probes show the instruction (or micro-op) that
 // commits at the next rising edge, and the register file and CPSR as they
-// are; main.cpp turns them into a retirement trace. They work on both the
-// generated netlist (rtl/cpu/arm925t_gen.v) and the SystemVerilog sources.
+// are; main.cpp turns them into a retirement trace.
 module tb_cpu (
     input  logic          clk,
 	input  logic          reset,
@@ -132,10 +131,14 @@ module tb_cpu (
 	// Exercise the registered D-cache response with real tag hits.
 	// Suppress only the shortcut. The cache, normal ACK and data
 	// still run unchanged, including background returns.
-	initial if ($test$plusargs("late-dcache")) begin
+	bit late_dcache = $test$plusargs("late-dcache");
+	initial if (late_dcache) begin
 		force dut.u_top.dc_ack_fast = 1'b0;
 		force dut.u_top.dc_err_fast = 1'b0;
 	end
+	always @(posedge clk) if (!reset && late_dcache)
+		assert (!dut.u_top.u_core.i_data_ack_fast && !dut.u_top.u_core.i_data_err_fast)
+			else $fatal(1, "late-dcache failed to suppress the fast response");
 
 	assign p_lock  = dut.u_top.dc_lock_any ? 64'd1 << dut.u_top.dc_lock_tag : 64'd0;
 	assign p_stall = dut.u_top.o_dbg_stall;
@@ -316,8 +319,7 @@ module tb_cpu (
     end
 	`undef A9
 	end
-	// These assertions also run against the baseline netlist: they observe
-	// acknowledged accesses and the real RAM address/permission pipeline.
+	// Check acknowledged accesses and the RAM address and permission pipeline.
 	`define DC dut.u_top.u_data_cache.u_cache_fsm
 	`define DT dut.u_top.u_data_cache.u_cache_tag_ram
 	`define TC dut.u_top.u_data_cache.u_tlb.u_tlb_check
