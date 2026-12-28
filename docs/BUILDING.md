@@ -25,10 +25,13 @@ menu can change placement.
 
 ### Other ways to build
 
-- Pull requests that change build inputs use seeds 1–20. For branches in
-  this repository, add `<!-- quartus-seeds=20x4 -->` to the PR description
-  for automatic retries. If no build meets timing, CI tries seeds 21–40,
-  then 41–60, then 61–80. It stops after the first batch with a
+- Pull requests that change build inputs use seeds 1–10. MiSTer-devel
+  shares its runners, so a run there builds one seed at a time. For a
+  larger sweep, run the workflow in a fork, which uses the runners of its
+  own account. For branches in this repository, add
+  `<!-- quartus-seeds=10x4 -->` to the PR description for automatic
+  retries. If no build meets timing, CI tries seeds 11–20, then 21–30,
+  then 31–40. It stops after the first batch with a
   `timing-met` RBF. One table links all attempted seeds to their reports
   and cores. Editing the description alone does not start a build.
 - In **Actions → CI Build → Run workflow**, leave `seed` blank for the

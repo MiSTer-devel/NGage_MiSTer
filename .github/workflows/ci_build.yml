@@ -15,7 +15,7 @@ on:
         description: Comma-separated Quartus fitter seeds (1 to 2147483647, blank uses NGage.qsf)
         type: string
         required: false
-  # Start with seeds 1–20. Same-repo PRs can opt into three more batches.
+  # Start with seeds 1–10. Same-repo PRs can opt into three more batches.
   pull_request:
     paths:
       - 'rtl/**'
@@ -52,7 +52,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           FITTER_SEEDS: ${{ inputs.seed }}
-          RETRY_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=20x4 -->') }}
+          RETRY_SWEEP: ${{ github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- quartus-seeds=10x4 -->') }}
         run: |
           python3 - <<'PY'
           import json
@@ -61,7 +61,7 @@ jobs:
 
           raw = os.environ['FITTER_SEEDS'].strip()
           if os.environ['EVENT_NAME'] == 'pull_request':
-              count = 80 if os.environ['RETRY_SWEEP'] == 'true' else 20
+              count = 40 if os.environ['RETRY_SWEEP'] == 'true' else 10
               seeds = [str(n) for n in range(1, count + 1)]
           elif not raw:
               seeds = ['']
@@ -79,7 +79,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               if os.environ['EVENT_NAME'] == 'pull_request':
                   for i, name in enumerate(('matrix', 'second', 'third', 'fourth')):
-                      batch = seeds[i * 20 : (i + 1) * 20]
+                      batch = seeds[i * 10 : (i + 1) * 10]
                       if batch:
                           out.write(f'{name}={json.dumps(batch)}\n')
               else:
@@ -90,8 +90,11 @@ jobs:
     name: &build_name ${{ matrix.seed && format('build (seed {0})', matrix.seed) || 'build' }}
     needs: seeds
     runs-on: ubuntu-latest
+    # All of MiSTer-devel shares its runners, so a sweep there builds one
+    # seed at a time. A fork uses the runners of its own account.
     strategy:
       fail-fast: false
+      max-parallel: &max_parallel ${{ github.repository_owner == 'MiSTer-devel' && 1 || 256 }}
       matrix:
         seed: ${{ fromJSON(needs.seeds.outputs.matrix) }}
 
@@ -310,10 +313,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # A negative setup slack is only a warning. Wait for all 20 builds and
+  # A negative setup slack is only a warning. Wait for all 10 builds and
   # check the uploaded cores, including pages beyond the first 30 artifacts.
   check_first:
-    name: Check first 20 seeds
+    name: Check first 10 seeds
     needs: [seeds, build]
     if: ${{ !cancelled() && needs.seeds.outputs.second != '' }}
     runs-on: ubuntu-latest
@@ -339,12 +342,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: *max_parallel
       matrix:
         seed: ${{ fromJSON(needs.seeds.outputs.second) }}
     steps: *build_steps
 
   check_second:
-    name: Check first 40 seeds
+    name: Check first 20 seeds
     needs: build_second
     if: ${{ !cancelled() && needs.build_second.result != 'skipped' }}
     runs-on: ubuntu-latest
@@ -359,12 +363,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: *max_parallel
       matrix:
         seed: ${{ fromJSON(needs.seeds.outputs.third) }}
     steps: *build_steps
 
   check_third:
-    name: Check first 60 seeds
+    name: Check first 30 seeds
     needs: build_third
     if: ${{ !cancelled() && needs.build_third.result != 'skipped' }}
     runs-on: ubuntu-latest
@@ -379,6 +384,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: *max_parallel
       matrix:
         seed: ${{ fromJSON(needs.seeds.outputs.fourth) }}
     steps: *build_steps
