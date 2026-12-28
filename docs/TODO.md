@@ -6,8 +6,9 @@
   “App. closed Main” and “Device start-up failed”. Cards with one, two
   and six games worked. Check startup separately from [MMC response
   ordering](UPP_WD2.md#r2-interrupt-order).
-- **Bluetooth.** The [QD controller](BLUETOOTH.md) handles discovery
-  with no peers. Multiplayer would need a link between cores.
+- **Bluetooth.** Test the [QD bridge](BLUETOOTH.md) between two physical
+  MiSTers and over higher-latency links. Check more games, a full race,
+  recovery after a dropped connection and the original N-Gage separately.
 - **Clock.** MiSTer supplies the date and time on each boot. The phone's
   clock-setting sequence waits for UEM interrupts 15 and 12 that the
   core does not generate. Alarm and power-off behavior need testing.
