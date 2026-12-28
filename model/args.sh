@@ -59,6 +59,11 @@ qemu=(model/.build/qemu-system-arm "${audiodev[@]}" -M "$machine" -serial none
 # is (medint.pdd programs C: one word per 14.7 us timer FIQ) and runs repeat.
 # NGAGE_ICOUNT=none uses wall-clock time instead.
 icount=${NGAGE_ICOUNT:-shift=4,sleep=off}
+if [[ -n "${NGAGE_BT_PORT:-}" ]]; then
+    qemu+=(-chardev "socket,id=ngage-bt,host=${NGAGE_BT_HOST:-127.0.0.1},port=$NGAGE_BT_PORT,nodelay=on")
+    # The bridge and the other players use wall time, including during WFI.
+    icount=${NGAGE_ICOUNT:-shift=4,sleep=on,align=on}
+fi
 [[ "$icount" != none ]] && qemu+=(-icount "$icount")
 # NGAGE_EXCLOG=FILE: every exception, interrupt and CP15 write with the
 # count of instructions executed (plugins/excprof.c; tools/excstat.py).

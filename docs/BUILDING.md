@@ -16,9 +16,10 @@ quartus_sta -t tools/report_timing.tcl
 Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
-The [release RBF](../releases/NGage_20261227.rbf?raw=true) met 104 MHz
-with fitter seed 5. The native SystemVerilog build met 104 MHz with
-seed 30, now the default in [NGage.qsf](../NGage.qsf).
+The [December 27 release](../releases/NGage_20261227.rbf?raw=true) met
+104 MHz with fitter seed 5. The native SystemVerilog build on `main` met
+104 MHz with seed 30. [NGage.qsf](../NGage.qsf) sets the default seed
+for the Bluetooth build.
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
@@ -133,6 +134,8 @@ Yosys run on the host.
 | --- | --- |
 | `make lint` | Top level, peripherals and CPU SystemVerilog |
 | `make test` | Board devices, memory system and MiSTer integration |
+| `make -C sim bt bt-serial bt-setup` | Offline QD controller, setup screen and [Bluetooth bridge](BLUETOOTH.md) UART at the CBUS registers |
+| `python3 test_bt_bridge.py` [on MiSTer](BLUETOOTH.md#verification) | Native bridge, setup, discovery, connection, data and disconnect |
 | `make -C sim save pmm-save pmm-date` | Flash writeback and date records on both phones |
 | `make -C sim flash-slots` | Clock enables and register holds for the three-cycle NOR paths in [NGage.sdc](../NGage.sdc). Requires sv2v and Yosys. |
 | `make -C sim flashcopy hps-read-test` | CPU flash copy and HPS disk reads. Requires ARM bare-metal binutils. |
