@@ -334,8 +334,9 @@ a media type other than `EMediaFlash` (6).
 [ngage_mem.sv](../rtl/upp/ngage_mem.sv) clocks the three x16 interfaces
 with a shared enable every third 104 MHz cycle. The rate comes from
 the NEM-4 service manual (issue 2, section 7, page 7-7). The QD wait
-states are unknown. Full words take two flash slots once DDR data is
-available. The three-cycle constraints in [NGage.sdc](../NGage.sdc)
+states are unknown. Full words take two flash slots once SDRAM data is
+available. The images are in the [upper half of a 64 MB module](../rtl/mem/flash_store.sv).
+Array reads go straight to the SDRAM controller. The three-cycle constraints in [NGage.sdc](../NGage.sdc)
 apply only between registers on this enable. Run `make -C sim upp`
 to check chip selection and timing.
 
@@ -360,8 +361,9 @@ byte and the first byte after it. The core checks for ordered, in-range
 `[0xA000, 0x2AD000)`. On NEM-4 it ends at `0x2B3000`.
 
 Array reads use Andrea Bogazzi's [16 address-dependent formulas](../tools/nos_scramble.py)
-to decode each halfword. Status, autoselect and CFI reads bypass
-decoding. The QD bootstrap's MD5 entry at `0x8F18` verifies the decoded
+to decode each halfword. The [loader](../rtl/mister/flash_loader.sv) applies
+them once and stores the decoded image. Status, autoselect and CFI reads
+have no decoding. The QD bootstrap's MD5 entry at `0x8F18` verifies the decoded
 bytes starting at virtual address `0x50009000`. The firmware does
 not program this region, so writes remain unverified.
 

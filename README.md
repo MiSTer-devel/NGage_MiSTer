@@ -20,7 +20,7 @@ Nokia's original firmware.
 
 ## Requirements
 
-- MiSTer with at least 32 MB of SDRAM
+- MiSTer with at least 64 MB of SDRAM
 - Keyboard or gamepad
 - `N-GageQD RH-29.zip` (QD 4.10) from the Internet Archive's
   *Nokia DCT4 firmwares* collection ([other firmware](docs/FIRMWARE-PROFILES.md))

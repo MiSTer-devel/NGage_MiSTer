@@ -51,7 +51,7 @@ set_multicycle_path -hold -end 1 -from $periph_payload -to $periph_slow
 # ngage_mem drives the same flash_ce every third edge on UPP and the
 # three NOR dies. Only the registers below change exclusively on that
 # edge, including during reset. The slot assertions in both modules
-# check the contract. Keep DDR, timers, request control, Wishbone and
+# check the contract. Keep SDRAM, timers, request control, Wishbone and
 # the first/last system-clock registers on single-cycle timing.
 set flash_index [get_registers {*upp_bus:bus|fl_widx[*]}]
 set flash_word  [get_registers {*upp_bus:bus|fl_word_q[*]}]

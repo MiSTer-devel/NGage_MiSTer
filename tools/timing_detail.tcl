@@ -35,7 +35,7 @@ set families {
     {execute_a           ""  {*u_execute|a[*]}}
     {fetch_queue         ""  {*u_fetch|queue*}}
     {return_stack        ""  {*u_predict|stack* *u_predict|ras_top*}}
-    {flash_cache_ram     ""  {*ddram_flash:ddram_flash|*}}
+    {flash_store         ""  {*flash_store:flash_store|*}}
     {from_mmu_en         {*u_cp15|o_mmu_en*}  ""}
     {from_bus_ack_err    {*upp_bus:bus|ack_q* *upp_bus:bus|err_q*}  ""}
     {decode_d2           ""  {*u_decode|d2_q*}}

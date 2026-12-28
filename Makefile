@@ -1,7 +1,7 @@
 # Modules linted as tops of their own, so that a block is checked with its
 # default parameters even where the shell ties ports off.
-LINT_TOPS := emu arm925t lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_input ddram_loader dbg_trace dbg_runtime dbg_counters \
-             sdram ddram_flash upp_bus ngage_mem flash_save pmm_date rtc_wall \
+LINT_TOPS := emu arm925t lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_input flash_loader dbg_trace dbg_runtime dbg_counters dbg_ddram \
+             sdram flash_store upp_bus ngage_mem flash_save pmm_date rtc_wall \
              upp_periph upp_intc upp_timers upp_dma upp_mmc upp_lcdif upp_uif upp_cbus upp_gpio upp_dsp_pcm upp_pcm upp_tone \
              upp_mdi upp_mdi_peer upp_nem4_keypad upp_simif upp_test_sim wb_arb2
 
@@ -10,7 +10,7 @@ LINT_TOPS := emu arm925t lcd_panel video_out keypad_matrix nor_flash mmc_card ng
 help:
 	@echo "make lint   Lint the RTL with Verilator in Docker (-Wall)"
 	@echo "make test   Build and run every Verilator bench in sim/ (one at a time)"
-	@echo "make -C sim <bench>   One bench: lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace runtime upp"
+	@echo "make -C sim <bench>   One bench: lcd video keypad flash mmc bt sdram sdram-faults store loader trace runtime upp"
 	@echo "                      intc timers periph save pmm-save pmm-date top top-debugger"
 	@echo "make clean  Remove sim/build/docker"
 	@echo "make -C sim/cpu     CPU tests (see sim/cpu/Makefile)"

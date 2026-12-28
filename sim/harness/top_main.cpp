@@ -1,6 +1,6 @@
 // Bench for the whole core (module emu of NGage.sv): the shell with the board
-// devices, stand-ins for hps_io and video_mixer (sim/stubs), and a model of
-// the DDRAM port.
+// devices, stand-ins for hps_io and video_mixer (sim/stubs), the SDRAM chip
+// model and, for the debug recorders, a model of the DDRAM port.
 //
 //   Vemu [--out DIR] [--firmware-only]
 //
@@ -8,22 +8,22 @@
 //    frame;
 //  * held joystick buttons and keyboard keys reach the key vector at their
 //    matrix positions;
-//  * flash images loaded through ioctl land in DDR3 at 0x31000000 (CS0) and
-//    0x32000000 (CS1), byte for byte, with the port busy at random;
+//  * flash images loaded through ioctl land in their places in the SDRAM
+//    (rtl/mem/flash_store.sv), byte for byte, and nothing else does;
 //  * the CPU waits for both images and the RTC (or its timeout), then runs the small
 //    program at the start of the CS0 image (a store to SDRAM, a load back, a
 //    second store);
 //  * mounting an MMC image makes the card read its last block (the sidecar);
 //  * one OSD opening writes both mounted flash images through the shared
-//    DDR port, with no repeated saves while the menu stays open;
+//    memory port, with no repeated saves while the menu stays open;
 //  * a second program wakes the panel and draws a picture through the UPP's
 //    LCD interface as the firmware does (MADCTL 0xD4, 12-bit pixels): it
 //    comes out of the MiSTer video outputs upright, against the picture built
 //    here from the same formula; the first frame is the boot milestone;
 //  * rotation turns the frame and the aspect ratio with it; the aspect, scale
 //    and vertical crop options go through video_freak;
-//  * the SDRAM chip model on the SDRAM pins and the DDRAM port model behind
-//    DDR3 see no timing or protocol error.
+//  * the SDRAM chip model sees no timing error; the DDRAM port is used by
+//    the debug recorders of an NGAGE_DEBUG build and by nothing else.
 // Frames go to DIR as PPM.
 #include "Vemu.h"
 #include "Vemu___024root.h"
@@ -31,6 +31,7 @@
 #include "common.h"
 #include "ddram_model.h"
 #include "sdram_model.h"
+#include "flash_images.h"
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -57,11 +58,9 @@ struct Bench {
 	Vemu___024root *r;
 	sim::Rng rng{11};
 	uint64_t clocks = 0;
-	// DDR3, 0x31000000 to 0x327FFFFF
-	static constexpr uint32_t DDR_BASE = 0x31000000u, DDR_SIZE = 0x01800000u;
+	// DDR3: the debug recorders' windows, 0x33000000 to 0x331FFFFF
 	DdramModel dm{51u << 20, 5};
-	uint8_t *ddr;                    // the flash windows in dm
-	uint64_t ddr_writes = 0, debug_writes = 0;
+	uint64_t debug_writes = 0;
 	bool ddr_stray = false;
 	SdramChip chip{9};
 	// OSD info messages
@@ -83,8 +82,7 @@ struct Bench {
 	std::vector<std::pair<uint32_t, uint32_t>> cpu_writes;
 
 	Bench() : r(t->rootp) {
-		ddr = &dm.mem[DDR_BASE - DdramModel::BASE];
-		memset(ddr, 0x5A, DDR_SIZE);
+		for (uint32_t at = FLASH_CS0; at < 0x4000000u; at += 2) chip.lin(sdram_physical_halfword(at)) = 0x5A5A;
 		dm.prof.busy_pct = 25;
 		t->CLK_50M = 0; t->RESET = 1; t->DDRAM_BUSY = 0; t->DDRAM_DOUT = 0; t->DDRAM_DOUT_READY = 0;
 		t->HDMI_WIDTH = 0; t->HDMI_HEIGHT = 0; t->OSD_STATUS = 0; t->SD_MISO = 1; t->SD_CD = 1;
@@ -94,6 +92,13 @@ struct Bench {
 		t->RESET = 0;
 	}
 	~Bench() { t->final(); delete t; }
+
+	bool holds(uint32_t at, const void *data, size_t n) { return !memcmp(mem_get(chip, at, n).data(), data, n); }
+	// the flash images' part of the module from at up to end is as at power-up
+	bool untouched(uint32_t at, uint32_t end) {
+		for (; at < end; at += 2) if (mem16(chip, at) != 0x5A5A) return false;
+		return true;
+	}
 
 	void download(int index, const std::vector<uint8_t> &data, bool complete = true, uint32_t bytes = 0, uint32_t offset = 0) {
 		auto &h = *r;
@@ -233,13 +238,17 @@ struct Bench {
 				for (int i = 0; i < 8; i++) {
 					if (!(t->DDRAM_BE >> i & 1)) continue;
 					uint64_t a = byte + i;
-					if (a >= 0x331F0000u && a < 0x33200000u) continue;
-					if ((a < DDR_BASE || a >= 0x33100000u) && // flash and exception trace
-					    (a < 0x33200000u || a >= 0x33210000u)) ddr_stray = true;
+					if (a >= 0x331F0000u && a < 0x33200000u) continue;      // runtime recorder
+					if (a < 0x33000000u || a >= 0x33100000u) ddr_stray = true; // exception trace
 				}
 				if (byte >= 0x331F0000u && byte < 0x33200000u) debug_writes++;
-				else ddr_writes++;
+#ifndef NGAGE_DEBUG
+				ddr_stray = true;
+#endif
 			}
+#ifndef NGAGE_DEBUG
+			if (t->DDRAM_RD) ddr_stray = true;
+#endif
 			dm.step(t->DDRAM_RD, t->DDRAM_WE, t->DDRAM_ADDR, t->DDRAM_BURSTCNT, t->DDRAM_DIN, t->DDRAM_BE);
 		}
 		t->CLK_50M = 1; t->eval();
@@ -429,7 +438,7 @@ int main(int argc, char **argv) {
 	CHECK(R.emu__DOT__cpu_reset, "the CPU out of reset with no flash image");
 	CHECK(!(R.emu__DOT__hps_io__DOT__sim_menumask & 2), "MGL file slots visible before upload");
 	for (int index : {1, 2, 0x80, 0xC0}) b.download(index, {0x11, 0x22}, false);
-	CHECK_EQ(b.ddr_writes, 0u, "the former service-file indexes, boot2.rom and boot3.rom do not write DDR");
+	CHECK(b.untouched(FLASH_CS0, 0x4000000u), "the former service-file indexes, boot2.rom and boot3.rom write nothing");
 	CHECK(R.emu__DOT__cpu_reset, "those downloads do not release reset");
 	CHECK(b.infos.empty(), "a notice for a download the core does not take");
 	// a file of another size as boot0.rom (the firmware file of earlier
@@ -439,7 +448,6 @@ int main(int argc, char **argv) {
 	CHECK(R.emu__DOT__cpu_reset, "a boot0.rom of the wrong size must hold reset");
 	CHECK(b.infos == std::vector<int>{5}, "the notice for a boot0.rom of the wrong size");
 	b.infos.clear();
-	b.ddr_writes = 0;
 	b.download(3, {}, false);
 	b.ticks(20);
 	CHECK(R.emu__DOT__cpu_reset, "incomplete flash upload must hold reset");
@@ -451,18 +459,17 @@ int main(int argc, char **argv) {
 	CHECK(b.cpu_writes.empty(), "CPU writes before CS1 is loaded");
 	download(0x40, cs1);                 // boot1.rom
 	CHECK(R.emu__DOT__hps_io__DOT__sim_menumask & 2, "MGL shortcuts hidden after both ROMs load");
-	CHECK(memcmp(&b.ddr[0], cs0.data(), cs0.size()) == 0, "CS0 image in DDR3 at 0x31000000");
-	CHECK(memcmp(&b.ddr[0x01000000], cs1.data(), cs1.size()) == 0, "CS1 image in DDR3 at 0x32000000");
-	CHECK_EQ(b.ddr[cs0.size()], 0x5A, "byte after the CS0 image");
-	CHECK_EQ(b.ddr[0x01000000 + cs1.size()], 0x5A, "byte after the CS1 image");
-	CHECK(!b.ddr_stray, "DDR3 write outside the flash windows");
-	CHECK_EQ(b.ddr_writes, (cs0.size() + cs1.size()) / 2 + 2, "DDR3 writes");
-	printf("flash images: %llu DDR3 writes\n", (unsigned long long)b.ddr_writes);
+	b.ticks(20);
+	CHECK(b.holds(FLASH_CS0, cs0.data(), cs0.size()), "CS0 image in the SDRAM");
+	CHECK(b.holds(FLASH_CS1, cs1.data(), cs1.size()), "CS1 image in the SDRAM");
+	CHECK(b.untouched(FLASH_CS0 + cs0.size(), FLASH_CS1) && b.untouched(FLASH_CS1 + cs1.size(), 0x4000000u), "writes past the images");
+	CHECK(!b.ddr_stray, "DDR3 used outside the debug recorders");
+	printf("flash images: in place\n");
 	// No RTC transfer yet. The bench shortens the three-second timeout
 	// to 256 clocks. download() already waited a few clocks after upload.
-	b.ticks(240);
+	b.ticks(220);
 	CHECK(R.emu__DOT__cpu_reset, "CPU started without a clock before the RTC timeout");
-	b.ticks(24);
+	b.ticks(40);
 	CHECK(!R.emu__DOT__cpu_reset, "no RTC transfer must not block boot forever");
 
 	// Restart and send 2004-06-01 12:00:00 during the wait. Writing the
@@ -515,7 +522,7 @@ int main(int argc, char **argv) {
 	if (!b.sd_lbas.empty()) CHECK_EQ(b.sd_lbas[0], 4096, "SD block read on mounting (the sidecar)");
 	CHECK(b.disk_led, "LED_DISK never lit");
 
-	// the CS1 save file on slot 1: copied into DDR3 at 0x32000000 while the
+	// the CS1 save file on slot 1: copied into the SDRAM while the
 	// board is held, with no message; nothing changes it here, so nothing goes back
 	{
 		b.img1.resize(8u << 20);
@@ -533,8 +540,9 @@ int main(int argc, char **argv) {
 		CHECK(!R.emu__DOT__fs_loading, "the CS1 save loaded");
 		printf("CS1 save: loaded in %llu clocks, %llu requests\n", (unsigned long long)(b.clocks - t1), (unsigned long long)b.s1_reads);
 		CHECK_EQ(b.s1_reads, 1024, "4 KB requests for upper 4 MB of legacy save");
-		CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "C: save image in DDR3 at 0x32400000");
-		CHECK(memcmp(&b.ddr[0x01000000], cs1.data(), cs1.size()) == 0, "save did not overwrite CS1 firmware");
+		b.ticks(20);                 // the last word is on its way into the chip
+		CHECK(b.holds(FLASH_C, b.img1.data() + (4u << 20), 4u << 20), "C: save image in the SDRAM");
+		CHECK(b.holds(FLASH_CS1, cs1.data(), cs1.size()), "save did not overwrite CS1 firmware");
 		b.ticks(20);
 		CHECK(b.infos.empty(), "a message for a C: save that mounted, or for the start after it");
 		CHECK(b.disk_led, "LED_DISK while the save loads");
@@ -558,7 +566,8 @@ int main(int argc, char **argv) {
 	while (R.emu__DOT__pm_loading && b.clocks < pmm_deadline) b.tick();
 	CHECK(!R.emu__DOT__pm_loading, "PMM restore completed");
 	CHECK_EQ(b.pmm_reads, 16, "PMM reads from slot 2");
-	CHECK(memcmp(&b.ddr[0x02200000], b.img2.data(), b.img2.size()) == 0, "PMM mounted in its shared DDR window");
+	b.ticks(20);
+	CHECK(b.holds(FLASH_PMM, b.img2.data(), b.img2.size()), "PMM mounted in its own window");
 
 	// The phone's date (rtl/mister/pmm_date.sv): a PMM with the two date
 	// records has MiSTer's date in both before the CPU starts again; the
@@ -601,22 +610,23 @@ int main(int argc, char **argv) {
 		const uint64_t day = (731958ull + 152) * 86400000000ull;   // 2004-06-01, the bench's RTC
 		uint64_t got[3];
 		const size_t data = base + first + 12;
-		for (int n = 0; n < 3; n++) memcpy(&got[n], &b.ddr[0x02200000 + data + 20 * n], 8);
+		for (int n = 0; n < 3; n++) memcpy(&got[n], mem_get(b.chip, FLASH_PMM + data + 20 * n, 8).data(), 8);
 		CHECK_EQ(got[0], day, "the date in record 0");
 		CHECK_EQ(got[1], day, "the date in record 1");
 		CHECK_EQ(got[2], 0x3333333333333333ull, "record 2 (the alarm)");
 		memcpy(&pm[data], &day, 8);
 		memcpy(&pm[data + 20], &day, 8);
-		CHECK(memcmp(&b.ddr[0x02200000], pm.data(), pm.size()) == 0, "nothing else in PMM changed");
+		CHECK(b.holds(FLASH_PMM, pm.data(), pm.size()), "nothing else in PMM changed");
 		CHECK_EQ(b.s1_writes, writes_before, "the date is not written to the file");
 		// a reset of the phone writes it again
-		memset(&b.ddr[0x02200000 + data], 0x77, 8);
+		const std::vector<uint8_t> other(8, 0x77);
+		mem_put(b.chip, FLASH_PMM + data, other.data(), other.size());
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 1;
 		b.ticks(200);
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
 		t1 = b.clocks;
 		while (b.clocks < t1 + 2000000 && !(R.emu__DOT__pd_done && !R.emu__DOT__cpu_reset)) b.tick();
-		memcpy(&got[0], &b.ddr[0x02200000 + data], 8);
+		memcpy(&got[0], mem_get(b.chip, FLASH_PMM + data, 8).data(), 8);
 		CHECK_EQ(got[0], day, "the date in record 0 after a reset");
 		// back to the plain image for the checks below
 		b.img2 = plain;
@@ -625,14 +635,15 @@ int main(int argc, char **argv) {
 		b.ticks(30);
 		t1 = b.clocks;
 		while (R.emu__DOT__pm_loading && b.clocks < t1 + 500000) b.tick();
-		CHECK(memcmp(&b.ddr[0x02200000], b.img2.data(), b.img2.size()) == 0, "the plain PMM mounted again");
+		b.ticks(20);
+		CHECK(b.holds(FLASH_PMM, b.img2.data(), b.img2.size()), "the plain PMM mounted again");
 		b.cpu_writes.clear();
 	};
 	check_date(false);
 	download(4, cs1);
-	CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "CS1 reload preserves C:");
+	CHECK(b.holds(FLASH_C, b.img1.data() + (4u << 20), 4u << 20), "CS1 reload preserves C:");
 
-	// Exercise both debug writers through the shared DDR3 loader. Send
+	// Exercise both debug writers through the DDR3 port they share. Send
 	// "TEST" to STI, then read the date register to trigger a trace dump.
 	{
 		const uint32_t debug_prog[] = {
@@ -647,7 +658,7 @@ int main(int argc, char **argv) {
 			CHECK_EQ(b.dm.half(0x331F0008u), 1, "first runtime STI record");
 			CHECK(!memcmp(&b.dm.byte(0x331F0130u), "TEST", 4), "runtime STI byte order");
 			CHECK_EQ(b.dm.byte(0x331F0134u), 15, "all four STI lanes");
-			CHECK(memcmp(&b.ddr[0x02000000], "NGAGETRC", 8) == 0, "hardware trace header in DDR3");
+			CHECK(memcmp(&b.dm.byte(0x33000000u), "NGAGETRC", 8) == 0, "hardware trace header in DDR3");
 		}
 		CHECK(!b.ddr_stray, "unexpected DDR3 write during debug capture");
 	}
@@ -668,8 +679,8 @@ int main(int argc, char **argv) {
 		memcpy(rom.data(), save_prog, sizeof save_prog);
 		download(3, rom);
 		b.ticks(50000);
-		CHECK_EQ(b.dm.half(0x32400000 + c), 0, "guest changed C:");
-		CHECK_EQ(b.dm.half(0x33200000 + pm), 0, "guest changed PMM");
+		CHECK_EQ(mem16(b.chip, FLASH_C + c), 0, "guest changed C:");
+		CHECK_EQ(mem16(b.chip, FLASH_PMM + pm), 0, "guest changed PMM");
 		CHECK_EQ(b.s1_writes, i * 2, "no writes without a new OSD opening");
 		b.disk_led = false;
 		if (i < 2) {
@@ -681,11 +692,11 @@ int main(int argc, char **argv) {
 			b.ticks(20);
 			R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
 		}
-		b.ticks(30000);
+		b.ticks(60000);
 		CHECK(b.disk_led && !(b.t->LED_DISK & 1), "disk activity during OSD save finished");
 		CHECK_EQ(b.s1_writes, (i + 1) * 2, "one 4 KiB write per drive");
-		CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "OSD saved C:");
-		CHECK(memcmp(&b.ddr[0x02200000], b.img2.data(), b.img2.size()) == 0, "OSD saved PMM");
+		CHECK(b.holds(FLASH_C, b.img1.data() + (4u << 20), 4u << 20), "OSD saved C:");
+		CHECK(b.holds(FLASH_PMM, b.img2.data(), b.img2.size()), "OSD saved PMM");
 		CHECK(b.infos.empty(), "no message for automatic or manual saves");
 	}
 	b.t->OSD_STATUS = 0;
@@ -711,8 +722,8 @@ int main(int argc, char **argv) {
 		const std::vector<uint8_t> cs2_prefix = {0x78, 0x56, 0x34, 0x12};
 		b.download(4, cs2_prefix, true, 16u << 20, 8u << 20);
 		CHECK(R.emu__DOT__nem4 && R.emu__DOT__images_in, "8 + 16 MiB selects NEM-4");
-		CHECK(memcmp(&b.ddr[0x01800000], cs2_prefix.data(), cs2_prefix.size()) == 0, "F4 second half lands in CS2");
-		CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "NEM-4 CS2 load preserves C:");
+		CHECK(b.holds(FLASH_CS2, cs2_prefix.data(), cs2_prefix.size()), "F4 second half lands in CS2");
+		CHECK(b.holds(FLASH_C, b.img1.data() + (4u << 20), 4u << 20), "NEM-4 CS2 load preserves C:");
 		b.ticks(50000);
 		R.emu__DOT__hps_io__DOT__sim_joy0 = 0;
 		CHECK_EQ(b.cpu_writes.size(), 5, "NEM-4 test program executes");
@@ -789,7 +800,7 @@ int main(int argc, char **argv) {
 	b.infos.clear();
 	b.cpu_writes.clear();
 	download(3, cs0);
-	CHECK(memcmp(&b.ddr[0x02200000], b.img2.data(), b.img2.size()) == 0, "CS0 reload preserves PMM");
+	CHECK(b.holds(FLASH_PMM, b.img2.data(), b.img2.size()), "CS0 reload preserves PMM");
 	b.ticks(20000);
 	printf("LCD program: the frame drawn in %llu clocks\n", (unsigned long long)draw("the LCD program's frame"));
 	CHECK(b.infos.empty(), "a message for the start or for the first frame");
@@ -911,6 +922,7 @@ int main(int argc, char **argv) {
 	}
 	if (b.chip.errors) sim::fail("the SDRAM chip model reported %d error(s)", b.chip.errors);
 	CHECK(debugger || !b.debug_writes, "no debugger writes in the default build");
+	CHECK(!b.ddr_stray, "DDR3 used outside the debug recorders");
 	if (b.dm.protocol_errors) sim::fail("%d DDRAM port protocol error(s)", b.dm.protocol_errors);
 	CHECK(!b.dm.bad_access, "DDR3 access outside the model");
 	printf("SDRAM: %llu refreshes, %llu reads, %llu writes; DDR3: %llu reads\n", (unsigned long long)b.chip.refreshes,

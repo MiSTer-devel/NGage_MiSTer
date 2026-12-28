@@ -139,7 +139,7 @@ The two halves of Thumb `BL` can be interrupted independently.
 ## Differences from the phone
 
 The pipeline predicts branches and uses fixed multiply latency. Memory
-timing depends on MiSTer's SDRAM and DDR3. The phone has smaller caches
+timing depends on MiSTer's SDRAM, which also holds the flash images. The phone has smaller caches
 and two 64-entry TLBs. Cycle counts can differ substantially by workload.
 Use [hardware benchmarks](PROGRESS-LOG.md) to measure the difference.
 

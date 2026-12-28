@@ -39,10 +39,13 @@
 //   * SDRAM write: posted. A classic write is answered as soon as the
 //     request register is free; a burst's beats are gathered (a beat every
 //     2 clocks) into one line write with byte enables;
-//   * flash: the UPP side runs at one halfword per three system clocks
-//     at most. Bursts and full words in array mode use the wide DDR
-//     path. The buffer delivers each word in two flash slots. Commands,
-//     status and partial accesses use only the selected halfwords.
+//   * flash: the images are in the SDRAM module too, and a read of a chip
+//     that is in array mode is an SDRAM read like the RAM's, a word or a
+//     line (as a pair, with the same read-ahead line). What the phone's x16
+//     flash bus allows is kept on the way out of the line buffer: a word is
+//     two slots of three system clocks, or one for a halfword. Commands,
+//     status reads and reads during a chip's operations go through
+//     nor_flash, a selected halfword at a time.
 //   * peripherals: one access a beat; EMIF writes: answered the clock after.
 //
 // Peripheral register bus (for the UPP peripheral models): p_sel rises with
@@ -56,8 +59,9 @@
 // masters only then). After a beat with CTI other than 010 has been answered,
 // the bus is idle in the following clock.
 //
-// SDRAM port: see rtl/mem/sdram.sv. Flash ports: nor_flash's bus port (a
-// request is held until the clock in which ack is high).
+// SDRAM port: see rtl/mem/sdram.sv; the module's map is in
+// rtl/mem/flash_store.sv. Flash ports: nor_flash's bus port (a request is
+// held until the clock in which ack is high).
 //
 // Unknowns include the full physical on-chip RAM layout, what an empty chip
 // select and an unmapped address read
@@ -76,6 +80,7 @@ module upp_bus #(
 	input  logic              flash_ce,
 	input  logic              reset,
 	input  logic              nem4,
+	input  logic              pmm_overlay,    // CS0's last 64 KB are the mounted PMM's
 
 	input  logic              wb_cyc,
 	input  logic              wb_stb,
@@ -102,12 +107,6 @@ module upp_bus #(
 	input  logic [15:0]       fl0_rdata,
 	input  logic              fl0_ack,
 	input  logic              fl0_array,
-	output logic              fl0_lreq,
-	output logic [CS0_AW-1:2] fl0_laddr,
-	input  logic              fl0_ltaken,
-	input  logic              fl0_lrvalid,
-	input  logic              fl0_lrbeat,
-	input  logic [63:0]       fl0_lrdata,
 
 	output logic              fl1_req,
 	output logic              fl1_we,
@@ -116,12 +115,6 @@ module upp_bus #(
 	input  logic [15:0]       fl1_rdata,
 	input  logic              fl1_ack,
 	input  logic              fl1_array,
-	output logic              fl1_lreq,
-	output logic [CS1_AW-1:2] fl1_laddr,
-	input  logic              fl1_ltaken,
-	input  logic              fl1_lrvalid,
-	input  logic              fl1_lrbeat,
-	input  logic [63:0]       fl1_lrdata,
 
 	output logic              fl2_req,
 	output logic              fl2_we,
@@ -130,18 +123,12 @@ module upp_bus #(
 	input  logic [15:0]       fl2_rdata,
 	input  logic              fl2_ack,
 	input  logic              fl2_array,
-	output logic              fl2_lreq,
-	output logic [CS1_AW-1:2] fl2_laddr,
-	input  logic              fl2_ltaken,
-	input  logic              fl2_lrvalid,
-	input  logic              fl2_lrbeat,
-	input  logic [63:0]       fl2_lrdata,
 
 	output logic              sdr_req,
 	output logic              sdr_we,
 	output logic              sdr_line,
 	output logic              sdr_pair,
-	output logic [24:2]       sdr_addr,
+	output logic [25:2]       sdr_addr,
 	output logic [127:0]      sdr_wdata,
 	output logic [15:0]       sdr_wbe,
 	input  logic              sdr_busy,
@@ -224,12 +211,11 @@ module upp_bus #(
 		endcase
 	endfunction
 
-	// the SDRAM module's word address of a guest address
-	function automatic logic [24:2] sdr_word(input logic [31:0] a, input logic oc);
-		logic [24:0] b;
-		if (oc) b = {4'b1000, a[20:0]};
-		else    b = {1'b0, a[23:0]};
-		return b[24:2];
+	// The SDRAM module's word address of a guest RAM address: main RAM in the
+	// first 16 MB, the on-chip RAM and the MDI rings above it. Between those
+	// two windows address bit 26 alone tells which.
+	function automatic logic [25:2] sdr_word(input logic [31:0] a);
+		return {1'b0, a[26], a[23:2]};
 	endfunction
 
 	tgt_t      tgt;
@@ -309,7 +295,6 @@ module upp_bus #(
 	logic [31:0] lb [4];
 	logic [3:0]  lb_v;
 	logic [27:0] blk;                    // the block (bus address 31:4) being read or gathered
-	logic        blk_oc;                 // ... in the on-chip RAM's SDRAM copy
 	logic [3:0]  rd_pend = 4'd0;         // read words still to come
 	wire         sdr_free = !sdr_req;
 
@@ -338,23 +323,24 @@ module upp_bus #(
 	// controller then cuts the pair short and the line is dropped, as it is
 	// when a refresh cuts the pair short (sdr_rdrop). So a live line is
 	// whole whenever rd_pend is 0, and it is only used then.
+	// Flash lines use it in the same way. A chip changes its array only on
+	// a command, and is not read here again until it has finished; every
+	// write to a chip drops the line.
 	logic [31:0] pb [4];
-	logic [24:4] pb_addr;                // its block in the module
+	logic [25:4] pb_addr;                // its block in the module
 	logic        pb_live = 1'b0;
-	// For SDRAM (CS5) and the SDRAM copy of on-chip RAM (CS6),
-	// address bit 26 alone selects the mapping. Only is_sdr
-	// transactions can use this address or invalidate the buffer.
-	wire [24:2]  rd_word = sdr_word(wb_adr, wb_adr[26]);
+	// Only is_sdr transactions can use this address or invalidate the buffer.
+	wire [25:2]  rd_word = sdr_word(wb_adr);
 	// synthesis translate_off
 	always @(posedge clk) if (!reset && is_sdr)
-		assert (rd_word == sdr_word(wb_adr, tgt == T_ONCHIP))
+		assert (wb_adr[26] == (tgt == T_ONCHIP) && (!wb_adr[26] || wb_adr[23:21] == 3'd0))
 			else $fatal(1, "SDRAM mapping disagrees with the decoded window");
 	// synthesis translate_on
 	wire         line_rd = burst && wb_bte == 2'b01;               // a cache line fill
-	wire         pb_hit  = line_rd && pb_live && rd_word[24:4] == pb_addr;
+	wire         pb_hit  = line_rd && pb_live && rd_word[25:4] == pb_addr;
 	wire         pair_ok = line_rd && wb_adr[9:4] != 6'h3F;      // the row has a next block
 	wire         lb_in   = sdr_rvalid && !sdr_rsecond;             // a word for the line buffer
-	wire         pb_wr   = is_sdr && rd_word[24:4] == pb_addr;
+	wire         pb_wr   = is_sdr && rd_word[25:4] == pb_addr;
 	// the words still to come are all of a pair's second block
 	wire         rd_tail = sdr_pair && rd_pend <= 4'd4;
 	wire         rd_go   = sdr_free && (rd_pend == 4'd0 || (rd_tail && !pb_hit));
@@ -381,15 +367,15 @@ module upp_bus #(
 `endif
 
 	// ------------------------------------------------------------------
-	// Flash bridge. Keep DDR, NOR busy timers and Wishbone at 104 MHz.
+	// Flash bridge. Keep SDRAM, NOR busy timers and Wishbone at 104 MHz.
 	// Use a synchronous 104/3 MHz enable for the modeled x16 transfers.
 
 	// Capture the bus payload before selecting the NOR mode. A scalar
 	// request crosses to NOR through a dedicated set of slot registers.
-	logic [1:0] fl_chip;
+	logic [1:0] fl_chip;                 // 0 CS0, 1 CS1, 2 CS2
 	logic [FL_AW:2] fl_addr;
 	logic [31:0] fl_data;
-	logic fl_we, fl_line_read, fl_wrap4, fl_full;
+	logic fl_we, fl_burst, fl_wrap4, fl_full;
 	logic fl_hi, fl_both;
 	logic fl_req = 1'b0;
 	logic [15:0] fl_lo;
@@ -426,42 +412,44 @@ module upp_bus #(
 	assign fl2_addr  = fl_cmd_addr[CS1_AW-1:0];
 	assign fl2_wdata = fl_cmd_wdata;
 
-	// Flash wide line read (16-byte line = two 64-bit beats in read-array mode)
-	logic              fl_lreq = 1'b0;
-	wire [FL_AW-1:2]   fl_laddr = fl_addr[FL_AW:3];
-	logic [31:0]       fl_lb [4];
-	logic [3:0]        fl_lb_v;
-	logic [1:0]        fl_lpend = 2'd0;
+	// Array reads. The request is made from the captured address, and the
+	// line buffer's words leave at the flash bus's pace.
+	// A chip leaves array mode only on a command, which is answered several
+	// clocks before the next request can be here: a registered copy will do.
+	logic [2:0] fl_arrays = 3'b000;
+	always_ff @(posedge clk) fl_arrays <= {fl2_array, fl1_array, fl0_array};
+	// (the second halfword of a word goes the way of its first)
+	wire fl_direct = !fl_we && fl_arrays[fl_chip] && !(fl_hi && fl_both);
+	// synthesis translate_off
+	always @(posedge clk) if (!reset && state == S_FLASH_START && fl_direct)
+		assert (fl_chip == 2'd2 ? fl2_array : fl_chip == 2'd1 ? fl1_array : fl0_array)
+			else $fatal(1, "Array read of a busy flash chip");
+	// synthesis translate_on
+	// The chip's place in the module, address bits 24:23 there: CS0 at 0 (its
+	// upper half, on the QD only, at 1), CS2 at 1, CS1 at 2 and the mounted
+	// PMM in the last 64 KB of 3. The bits below are the bus address's.
+	wire fl_pmm = pmm_overlay && fl_chip == 2'd0 && (&fl_addr[22:16]) && (nem4 || fl_addr[23]);
+	wire [1:0] fl_area = {fl_chip[0] || fl_pmm,
+	                      fl_chip[1] || fl_pmm || (fl_chip == 2'd0 && fl_addr[23] && !nem4)};
+	wire [25:4] fl_block = {1'b1, fl_area, fl_addr[22:4]};
+	wire fl_pb_hit  = fl_wrap4 && pb_live && fl_block == pb_addr;
+	wire fl_pair_ok = fl_wrap4 && fl_addr[9:4] != 6'h3F;
+	wire fl_go      = rd_pend == 4'd0 || (rd_tail && !fl_pb_hit);
+
 	// The index-to-word path uses the same slot enable as the scalar port.
-	// The DDR return buffer and its valid bits can change on every edge.
+	// The line buffer and its valid bits can change on every edge.
 	(* preserve, dont_retime *) logic [1:0] fl_widx;
 	(* preserve, dont_retime *) logic [31:0] fl_word_q;
+	logic              fl_first;         // fl_widx is still to be loaded
 	logic              fl_in_blk;
-	logic              fl_second;
-
-	wire               fl_lfree   = !fl_lreq && fl_lpend == 2'd0;
-	wire               fl_ltaken  = fl_lreq && (fl_chip == 2'd2 ? fl2_ltaken : fl_chip == 2'd1 ? fl1_ltaken : fl0_ltaken);
-	wire               fl_lrvalid = fl_chip == 2'd2 ? fl2_lrvalid : fl_chip == 2'd1 ? fl1_lrvalid : fl0_lrvalid;
-	wire               fl_lrbeat  = fl_chip == 2'd2 ? fl2_lrbeat : fl_chip == 2'd1 ? fl1_lrbeat : fl0_lrbeat;
-	wire [63:0]        fl_lrdata  = fl_chip == 2'd2 ? fl2_lrdata : fl_chip == 2'd1 ? fl1_lrdata : fl0_lrdata;
-
-	assign fl0_lreq  = fl_lreq && fl_chip == 2'd0;
-	assign fl1_lreq  = fl_lreq && fl_chip == 2'd1;
-	assign fl0_laddr = fl_laddr[CS0_AW-1:2];
-	assign fl1_laddr = fl_laddr[CS1_AW-1:2];
-	assign fl2_lreq  = fl_lreq && fl_chip == 2'd2;
-	assign fl2_laddr = fl_laddr[CS1_AW-1:2];
-
-	wire fl_array = fl_chip == 2'd2 ? fl2_array : fl_chip == 2'd1 ? fl1_array : fl0_array;
-	wire fl_start = state == S_FLASH_START && flash_ce && wb_cyc && wb_stb;
-	wire fl_line_start = fl_start && fl_line_read && fl_array;
+	logic              fl_second;        // fl_word_q holds the word; its second slot
 
 	// Both ends advance exclusively on flash_ce, including the initial
-	// word index. A return on the sampling edge is usable next slot.
+	// word index. A word on the sampling edge is usable next slot.
 	always_ff @(posedge clk) if (flash_ce) begin
-		if (fl_line_start) fl_widx <= fl_addr[3:2];
-		else if (state == S_FLASH_LINE && fl_second) fl_widx <= fl_widx + 2'd1;
-		fl_word_q <= fl_lb[fl_widx];
+		if (state != S_FLASH_LINE || fl_first) fl_widx <= fl_addr[3:2];
+		else if (fl_second) fl_widx <= fl_widx + 2'd1;
+		fl_word_q <= lb[fl_widx];
 	end
 
 	// synthesis translate_off
@@ -530,19 +518,8 @@ module upp_bus #(
 		end
 		if (sdr_rvalid && !lb_in) pb[sdr_rword] <= sdr_rdata;
 
-		// flash: wide line read in read-array mode
-		if (fl_ltaken) fl_lreq <= 1'b0;
-		fl_lpend <= fl_lpend + (fl_line_start ? 2'd2 : 2'd0)
-		                     - ((fl_lrvalid && fl_lpend != 2'd0) ? 2'd1 : 2'd0);
-		if (fl_lrvalid) begin
-			fl_lb[{fl_lrbeat, 1'b0}]   <= fl_lrdata[31:0];
-			fl_lb[{fl_lrbeat, 1'b1}]   <= fl_lrdata[63:32];
-			fl_lb_v[{fl_lrbeat, 1'b0}] <= 1'b1;
-			fl_lb_v[{fl_lrbeat, 1'b1}] <= 1'b1;
-		end
-		// Once selected, the chip and address stay fixed until all line
-		// responses have drained, even if a burst exits the line early.
-		if (state == S_IDLE && fl_lfree) begin
+		// flash: capture the request ahead of its target
+		if (state == S_IDLE) begin
 			fl_chip       <= wb_adr[26:25];
 			fl_addr       <= wb_adr[FL_AW:2];
 			fl_data       <= wb_dat_i;
@@ -550,10 +527,7 @@ module upp_bus #(
 			fl_both       <= &fl_halves;
 			fl_we         <= wb_we;
 			fl_full       <= &wb_sel;
-			// A full classic read also needs two x16 slots. Reuse the
-			// buffered array port for its one word. Command/status and
-			// partial reads still use the selected scalar halfwords.
-			fl_line_read  <= !wb_we && (burst || &wb_sel);
+			fl_burst      <= burst;
 			fl_wrap4      <= burst && wb_bte == 2'b01;
 		end
 		if (fl_ready) fl_req <= 1'b0;
@@ -576,9 +550,8 @@ module upp_bus #(
 			S_IDLE: begin
 				if (wb_cyc && wb_stb) begin
 					// Registered with target acceptance, ahead of its first ACK.
-					// A wrap-4 fill cannot cross a decode boundary. RAM and
-					// ASIC ROM reads have no ERR return channel. The flash wide
-					// array port also has none (DDR3 wait/data-valid only).
+					// A wrap-4 fill cannot cross a decode boundary. RAM, flash
+					// array and ASIC ROM reads have no ERR return channel.
 					// Command/status/query/program/erase accesses, EMIF,
 					// peripherals, empty CS and unmapped targets stay gated.
 					// Flash eligibility is set from the held request at launch.
@@ -595,7 +568,8 @@ module upp_bus #(
 							state    <= S_ACK;
 						end
 						T_CS0, T_CS1, T_CS2: begin
-							if (fl_lfree) state <= S_FLASH_START;
+							// (the SDRAM request register is staged below)
+							if (sdr_free) state <= S_FLASH_START;
 						end
 						T_PERIPH: begin
 							p_sel_q <= 1'b1;
@@ -623,7 +597,6 @@ module upp_bus #(
 							end else if (is_sdr && wb_we) begin
 								if (sdr_free) begin
 									blk    <= wb_adr[31:4];
-									blk_oc <= tgt == T_ONCHIP;
 									sdr_we <= 1'b1;
 									ack_q    <= 1'b1;
 									if (burst) begin
@@ -638,7 +611,6 @@ module upp_bus #(
 							end else if (is_sdr) begin
 								if (rd_go) begin
 									blk      <= wb_adr[31:4];
-									blk_oc   <= tgt == T_ONCHIP;
 									sdr_we   <= 1'b0;
 									state    <= S_SDR_RD;
 									if (pb_hit) begin
@@ -651,7 +623,7 @@ module upp_bus #(
 										sdr_line <= burst;
 										sdr_pair <= pair_ok;
 										if (pair_ok) begin
-											pb_addr <= rd_word[24:4] + 21'd1;
+											pb_addr <= rd_word[25:4] + 22'd1;
 											pb_live <= 1'b1;
 										end else if (rd_pend != 4'd0) begin
 											pb_live <= 1'b0;       // cut short
@@ -701,7 +673,7 @@ module upp_bus #(
 					sdr_req  <= 1'b1;
 					sdr_line <= 1'b1;
 					sdr_pair <= 1'b0;
-					sdr_addr <= sdr_word(tb_start, blk_oc);
+					sdr_addr <= sdr_word(tb_start);
 				end
 			end
 
@@ -726,7 +698,7 @@ module upp_bus #(
 					// the next beat
 					if (wr_new_block) begin
 						blk      <= wb_adr[31:4];
-						sdr_addr <= sdr_word(wb_adr, blk_oc);
+						sdr_addr <= sdr_word(wb_adr);
 						sdr_wbe  <= 16'(wb_sel) << (4 * wb_adr[3:2]);
 					end else begin
 						sdr_wbe  <= sdr_wbe | (16'(wb_sel) << (4 * wb_adr[3:2]));
@@ -736,18 +708,38 @@ module upp_bus #(
 			end
 
 			S_FLASH_START: begin
+				// Nothing has asked for the SDRAM since S_IDLE: its request
+				// register is free and holds this address but for the area.
+				fl_in_blk <= 1'b1;
+				fl_second <= 1'b0;
+				fl_first  <= !flash_ce;
+				if (fl_we) pb_live <= 1'b0;
 				if (!wb_cyc || !wb_stb) begin
 					state <= S_IDLE;
-				end else if (fl_line_start) begin
-					no_late_error_q <= fl_wrap4 && fl_full;
-					fl_lreq   <= 1'b1;
-					fl_lb_v   <= 4'b0000;
-					fl_in_blk <= 1'b1;
-					fl_second <= 1'b0;
-					state     <= S_FLASH_LINE;
+				end else if (fl_direct) begin
+					if (fl_go) begin
+						no_late_error_q <= fl_wrap4 && fl_full;
+						state <= S_FLASH_LINE;
+						if (fl_pb_hit) begin
+							for (int i = 0; i < 4; i++) lb[i] <= pb[i];
+							lb_v <= 4'b1111;
+						end else begin
+							lb_v     <= 4'b0000;
+							sdr_req  <= 1'b1;
+							sdr_we   <= 1'b0;
+							sdr_addr[25:23] <= {1'b1, fl_area};
+							sdr_line <= fl_burst;
+							sdr_pair <= fl_pair_ok;
+							if (fl_pair_ok) begin
+								pb_addr <= fl_block + 22'd1;
+								pb_live <= 1'b1;
+							end else if (rd_pend != 4'd0) begin
+								pb_live <= 1'b0;       // cut short
+							end
+						end
+					end
 				end else if (flash_ce) begin
 					fl_req <= 1'b1;
-					fl_line_read <= 1'b0;
 					state  <= S_FLASH;
 				end
 			end
@@ -776,15 +768,15 @@ module upp_bus #(
 				ack_q <= 1'b0;
 				if (!tb_ok || !fl_in_blk) begin
 					state <= S_IDLE;
+				end else if (fl_second && (flash_ce || !fl_both)) begin
+					// (a single halfword does not wait for a second slot)
+					dat_q     <= fl_word_q;
+					ack_q     <= 1'b1;
+					fl_second <= 1'b0;
+					if (fl_widx == 2'd3 && !fl_wrap4) fl_in_blk <= 1'b0;
 				end else if (flash_ce) begin
-					if (fl_second) begin
-						dat_q     <= fl_word_q;
-						ack_q     <= 1'b1;
-						fl_second <= 1'b0;
-						if (fl_widx == 2'd3 && !fl_wrap4) fl_in_blk <= 1'b0;
-					end else if (fl_lb_v[fl_widx]) begin
-						fl_second <= 1'b1;
-					end
+					fl_first  <= 1'b0;
+					fl_second <= !fl_first && lb_v[fl_widx];
 				end
 			end
 
@@ -813,8 +805,6 @@ module upp_bus #(
 			// be busy with a pair read's second block, which a write waits for
 			if (!sdr_we) sdr_req <= 1'b0;
 			fl_req   <= 1'b0;
-			fl_lreq  <= 1'b0;
-			fl_lpend <= 2'd0;
 			p_sel_q  <= 1'b0;
 		end
 

@@ -20,7 +20,7 @@ one plaintext bit. An absent partner contributes zero.
     P[i] = C[i] ^ C[j(i)] ^ k(i) ^ parity(A & amask(i)) ^ (A[a]&A[b]) ^ (A[c]&A[d])
 
 Only address bits 1–21 enter the formula. Addresses above 4 MiB are
-untested. rtl/mem/ddram_flash.sv and model/hw/ngage_scramble.h implement
+untested. rtl/mister/flash_loader.sv and model/hw/ngage_scramble.h implement
 the same transformation. Run the self-test to compare the fast path
 against the formulas and check that encoding reverses decoding.
 """

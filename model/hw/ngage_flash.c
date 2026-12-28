@@ -37,7 +37,7 @@
  * the host copy holds that area decoded, from the image load on; everything
  * that looks at the chip's data (the patches, the integrity digests) sees
  * what the CPU reads. A program or an erase there leaves what the core's
- * flash leaves (rtl/mem/ddram_flash.sv): the stored word becomes the word
+ * flash leaves (rtl/mister/flash_loader.sv): the stored word becomes the word
  * read before, ANDed with the data (FFFF for an erase), and reads back
  * decoded. [A chip would AND the data into the stored word; nothing in the
  * firmware programs this area.]

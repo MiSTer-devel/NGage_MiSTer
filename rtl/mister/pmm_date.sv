@@ -17,7 +17,7 @@
 // behind in any case: its day counter starts at 0 here.
 //
 // So this block, on start, puts today's date (at 00:00:00) into both records
-// of the PMM copy in DDR3, as the stand-in for NOS once handed rtc.dll the
+// of the PMM copy in SDRAM, as the stand-in for NOS once handed rtc.dll the
 // date of MiSTer's clock (docs/NOS_STANDIN.md, "Clock"). The time of day is
 // the UEMK's, which is MiSTer's (rtl/mister/rtc_wall.sv). It is an emulator's
 // convenience and changes data the firmware wrote, nothing the firmware
@@ -34,11 +34,10 @@
 // record would start, at an offset that does not go forward, or at the
 // sector's end.
 //
-// The loader port (rtl/mem/ddram_flash.sv): a command is held until ld_busy
-// is low in a clock; a read's beat comes with ld_valid. A write into the PMM
-// window empties that module's cache, so the CPU reads what was written.
+// The memory port (rtl/mem/flash_store.sv): a request is held until the clock
+// mem_ack is high, and a read's word is valid in it.
 module pmm_date #(
-	parameter logic [28:0] PMM_BASE = 29'h0664_0000,   // 0x33200000 / 8
+	parameter logic [25:16] PMM_BASE = 10'h3FF,        // the 64 KiB at 0x3FF0000 of the SDRAM module
 	// EUser's day number of 2000-01-01: the proleptic Gregorian count from
 	// 0000-01-01 plus the 12 days of its Julian leap years up to 1600
 	parameter logic [19:0] DAY_2000 = 20'd730497
@@ -53,14 +52,13 @@ module pmm_date #(
 	output logic [3:0]  patched,        // records written in the last walk
 `endif
 
-	output logic        ld_rd = 1'b0,
-	output logic        ld_we = 1'b0,
-	output logic [28:0] ld_addr,
-	output logic [63:0] ld_din,
-	output logic  [7:0] ld_be,
-	input  logic        ld_busy,
-	input  logic        ld_valid,
-	input  logic [63:0] ld_data
+	output logic        mem_req = 1'b0,
+	output logic        mem_we,
+	output logic [25:2] mem_addr,
+	output logic [31:0] mem_wdata,
+	output logic  [3:0] mem_be,
+	input  logic        mem_ack,
+	input  logic [31:0] mem_rdata
 );
 
 	localparam logic [24:0] DAY_US_4K = 25'd21_093_750;   // microseconds a day / 4096
@@ -105,9 +103,9 @@ module pmm_date #(
 	logic        head;                  // the twelve bytes are a sector's start, not a record's
 	logic [3:0]  idx;                   // the byte being fetched, then written
 	logic [95:0] hdr;
-	logic        have = 1'b0;           // beat_q holds beat have_beat
-	logic [12:0] have_beat;
-	logic [63:0] beat_q;
+	logic        have = 1'b0;           // word_q holds word have_word
+	logic [13:0] have_word;
+	logic [31:0] word_q;
 
 	wire        last_sect = sect == (nem4_q ? 3'd3 : 3'd7);
 	wire [15:0] sector_size = nem4_q ? 16'h4000 : 16'h2000;
@@ -130,7 +128,7 @@ module pmm_date #(
 	wire unused = &{1'b0, hdr[47:32]};
 
 	always_ff @(posedge clk) begin
-		if (ld_rd && !ld_busy) ld_rd <= 1'b0;
+		if (mem_ack) mem_req <= 1'b0;
 
 		case (st)
 			S_IDLE: if (start) begin
@@ -170,22 +168,23 @@ module pmm_date #(
 				end
 			end
 
-			// twelve bytes at fetch_pos, a beat at a time
+			// twelve bytes at fetch_pos, a word at a time
 			S_FETCH: begin
-				if (have && have_beat == fetch_pos[15:3]) begin
-					hdr[8 * idx +: 8] <= beat_q[8 * fetch_pos[2:0] +: 8];
+				if (have && have_word == fetch_pos[15:2]) begin
+					hdr[8 * idx +: 8] <= word_q[8 * fetch_pos[1:0] +: 8];
 					if (idx == 4'd11) st <= S_EVAL;
 					else idx <= idx + 4'd1;
 				end else begin
-					ld_rd   <= 1'b1;
-					ld_addr <= PMM_BASE + 29'(fetch_pos[15:3]);
-					st      <= S_READ;
+					mem_req  <= 1'b1;
+					mem_we   <= 1'b0;
+					mem_addr <= {PMM_BASE, fetch_pos[15:2]};
+					st       <= S_READ;
 				end
 			end
-			S_READ: if (ld_valid) begin
-				beat_q       <= ld_data;
+			S_READ: if (mem_ack) begin
+				word_q    <= mem_rdata;
 				have      <= 1'b1;
-				have_beat <= fetch_pos[15:3];
+				have_word <= fetch_pos[15:2];
 				st        <= S_FETCH;
 			end
 
@@ -211,14 +210,14 @@ module pmm_date #(
 
 			// the eight bytes of the time, one a write
 			S_WRITE: begin
-				ld_we   <= 1'b1;
-				ld_addr <= PMM_BASE + 29'(write_pos[15:3]);
-				ld_din  <= {8{ttime[8 * idx[2:0] +: 8]}};
-				ld_be   <= 8'd1 << write_pos[2:0];
-				st      <= S_WAIT;
+				mem_req   <= 1'b1;
+				mem_we    <= 1'b1;
+				mem_addr  <= {PMM_BASE, write_pos[15:2]};
+				mem_wdata <= {4{ttime[8 * idx[2:0] +: 8]}};
+				mem_be    <= 4'd1 << write_pos[1:0];
+				st        <= S_WAIT;
 			end
-			S_WAIT: if (!ld_busy) begin
-				ld_we <= 1'b0;
+			S_WAIT: if (mem_ack) begin
 				have  <= 1'b0;
 				if (idx == 4'd7) begin
 `ifdef NGAGE_DEBUG
@@ -243,9 +242,8 @@ module pmm_date #(
 
 		if (reset) begin
 			st    <= S_IDLE;
-			ld_rd <= 1'b0;
-			ld_we <= 1'b0;
-			have  <= 1'b0;
+			mem_req <= 1'b0;
+			have    <= 1'b0;
 		end
 	end
 
