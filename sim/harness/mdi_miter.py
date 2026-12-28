@@ -32,7 +32,8 @@ ap.add_argument('--clocks', type=int, default=2000000)
 ap.add_argument('--seed', type=int, default=1)
 a = ap.parse_args()
 root = Path(__file__).resolve().parents[2]
-b = Path(a.build).resolve() if a.build else root / 'sim/build/mdi-miter'
+sim = root / 'sim/verilator.sh'
+b = Path(a.build).resolve() if a.build else root / 'sim/build/docker/mdi-miter'
 b.mkdir(parents=True, exist_ok=True)
 ref = subprocess.check_output(['git', 'show', a.ref + ':rtl/upp/upp_mdi.v'], cwd=root, text=True)
 assert ref.count('module upp_mdi (') == 1
@@ -312,7 +313,7 @@ endmodule
 '''
 (b / 'tb.sv').write_text(tb)
 rtl = root / 'rtl/upp'
-args = ['verilator', '--binary', '--timing', '--assert', '-Wno-fatal', '-Wno-lint', '-Wno-style', '--x-assign', 'unique', '--x-initial', 'unique',
+args = [sim, 'verilator', '--binary', '--timing', '--assert', '-Wno-fatal', '-Wno-lint', '-Wno-style', '--x-assign', 'unique', '--x-initial', 'unique',
         '--top-module', 'mdi_miter', '-j', '6', '--Mdir', str(b / 'obj'), str(b / 'tb.sv'), str(b / 'upp_mdi_ref.v'),
         a.dut or str(rtl / 'upp_mdi.v'), str(rtl / 'upp_mdi_peer.v'), str(rtl / 'upp_dsp_pcm.v')]
 with (b / 'build.log').open('w') as f:
@@ -320,7 +321,7 @@ with (b / 'build.log').open('w') as f:
 if r.returncode:
     print((b / 'build.log').read_text()[-3000:]); raise SystemExit('build failed')
 with (b / 'run.log').open('w') as f:
-    r = subprocess.run([str(b / 'obj/Vmdi_miter'), f'+clocks={a.clocks}', f'+seed={a.seed}', f'+verilator+seed+{a.seed}', '+verilator+rand+reset+2'] + ([f'+only_{a.only}'] if a.only else []),
+    r = subprocess.run([sim, str(b / 'obj/Vmdi_miter'), f'+clocks={a.clocks}', f'+seed={a.seed}', f'+verilator+seed+{a.seed}', '+verilator+rand+reset+2'] + ([f'+only_{a.only}'] if a.only else []),
                        stdout=f, stderr=subprocess.STDOUT)
 print((b / 'run.log').read_text()[-3000:])
 raise SystemExit(r.returncode)

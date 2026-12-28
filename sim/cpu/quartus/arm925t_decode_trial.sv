@@ -9,6 +9,8 @@ module cpu_trial(input logic clk,input logic [31:0] serial_in,
     logic i_clk, i_reset, i_flush;
     logic o_ready;
     logic [4:0] i_mode;
+    logic [3:0] i_block_flags, o_ahead;
+    logic i_block_flags_stable, o_writer_m;
     logic i_wen;
     logic [39:0] i_wr_addr_c;
     logic [6:0] i_locked;
@@ -70,6 +72,8 @@ module cpu_trial(input logic clk,input logic [31:0] serial_in,
     assign i_flush=stimulus[1:1];
     assign i_mode=stimulus[6:2];
     assign i_wen=stimulus[7:7];
+    assign i_block_flags=stimulus[11:8];
+    assign i_block_flags_stable=stimulus[12];
     wire [6:0] i_wr_tag_c=stimulus[94:88];
     assign i_wr_addr_c=i_wr_tag_c[6] ? 40'd1<<i_wr_tag_c[5:0] : 40'd0;
     assign i_locked=stimulus[134:128];
@@ -105,7 +109,7 @@ module cpu_trial(input logic clk,input logic [31:0] serial_in,
     assign serial_continue=stimulus[467:467];
     assign i_ready_payload=i_ready;
     wire [127:0] flat_o_value=o_value;
-    wire unused = &{1'b0,stimulus[479:468],stimulus[453:450],stimulus[87:8]};
+    wire unused = &{1'b0,stimulus[479:468],stimulus[453:450],stimulus[87:13]};
     always_ff @(posedge clk) begin
         stimulus<={stimulus[447:0],serial_in};
         address_o<=o_address_nxt;data_o<=o_instruction;
@@ -148,6 +152,8 @@ module cpu_trial(input logic clk,input logic [31:0] serial_in,
             32'(o_ras_pointer) ^
             32'(o_ras_count) ^
             32'(o_hazard) ^
+            32'(o_writer_m) ^
+            32'(o_ahead) ^
             32'(o_redirect) ^
             32'(o_redirect_thumb) ^
             32'(o_redirect_target) ^

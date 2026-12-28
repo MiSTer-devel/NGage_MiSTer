@@ -24,42 +24,32 @@
 // place these close esp. when using multibit synchros.
 //
 
-module arm925t_sync2
-#(
-        parameter logic [31:0] WIDTH = 32'd2
-)
-(
-        input  logic             i_clk,
-        input  logic             i_reset,
-        input  logic [WIDTH-1:0] i_async,
-        output logic [WIDTH-1:0] o_sync
+module arm925t_sync2 #(
+	parameter logic [31:0] WIDTH = 32'd2
+) (
+	input logic i_clk,
+	input logic i_reset,
+	input logic [WIDTH-1:0] i_async,
+	output logic [WIDTH-1:0] o_sync
 );
 
-logic [WIDTH-1:0] meta;
+	logic [WIDTH-1:0] meta;
 
-always_ff @ ( posedge i_clk )
-begin
-        if ( i_reset )
-        begin
-                meta <= '0;
-        end
-        else
-        begin
-                meta <= i_async;
-        end
-end
+	always_ff @(posedge i_clk) begin
+		if (i_reset) begin
+			meta <= '0;
+		end else begin
+			meta <= i_async;
+		end
+	end
 
-always_ff @ ( posedge i_clk )
-begin
-        if ( i_reset )
-        begin
-                o_sync <= '0;
-        end
-        else
-        begin
-                o_sync <= meta;
-        end
-end
+	always_ff @(posedge i_clk) begin
+		if (i_reset) begin
+			o_sync <= '0;
+		end else begin
+			o_sync <= meta;
+		end
+	end
 
 endmodule : arm925t_sync2
 

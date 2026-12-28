@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Build QDBench for the N-Gage QD and MiSTer.
 #
-#   tools/phonebench/build.sh --rom core.bin --spmark-dir DIR --fixtures DIR
+#   tools/phonebench/build.sh --rom boot0.rom --spmark-dir DIR --fixtures DIR
+# Use the QD 4.10 boot0.rom or the original N-Gage's decoded core.bin.
 #
 # Requires arm-none-eabi-gcc and Python with Unicorn and Pillow (PYTHON
 # defaults to python3). See sim/cpu/payload-bench/README.md for inputs.

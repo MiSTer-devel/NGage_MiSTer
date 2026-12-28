@@ -7,13 +7,14 @@ response data, victims and owner changes. The CPU can read or write in
 one clock. A new lock can replace a returning one on the same edge.
 """
 
+import os
 from pathlib import Path
 import subprocess
 
 root = Path(__file__).resolve().parents[3]
-source = (root / 'rtl/cpu/arm925t_gen.v').read_text()
-start = source.index('module arm925t_dcache_fsm (')
-fsm = source[start:source.index('endmodule', start)]
+cpu = root / 'rtl/cpu'
+source = (cpu / 'arm925t_dcache_fsm.sv').read_text()
+fsm = source[:source.rindex('endmodule')]
 out = root / 'sim/cpu/build/lock-summary'
 out.mkdir(parents=True, exist_ok=True)
 proof = """
@@ -60,14 +61,13 @@ always @* begin
 end
 endmodule
 """
-(out / 'proof.v').write_text(fsm + proof)
+(out / 'proof.sv').write_text(fsm + proof)
 for line in (16, 32):
-    command = 'read_verilog -formal -sv proof.v; '
-    command += f'chparam -set CACHE_LINE {line} arm925t_dcache_fsm; '
+    command = f'read_slang --top arm925t_dcache_fsm -G CACHE_LINE={line} -I{cpu} proof.sv; '
     command += 'prep -top arm925t_dcache_fsm; flatten; chformal -lower; '
     command += 'memory_map; opt -full; '
     command += 'sat -seq 2 -tempinduct -maxsteps 4 -set-assumes -prove-asserts -verify'
     with (out / f'proof-{line}.log').open('w') as log:
-        subprocess.run(['yosys', '-p', command], cwd=out, stdout=log,
+        subprocess.run(['yosys', '-m', os.environ.get('YOSYS_SLANG', 'slang'), '-p', command], cwd=out, stdout=log,
                        stderr=subprocess.STDOUT, check=True)
     print(f'PASS: {line}-byte fills have one load owner and match the bitmap on every edge')

@@ -17,8 +17,9 @@ Quartus writes `output_files/NGage.rbf`. Check `build/timing-corners.tsv`
 for negative slack at any corner.
 
 The [December 27 release](../releases/NGage_20261227.rbf?raw=true) met
-104 MHz with fitter seed 5. [NGage.qsf](../NGage.qsf) sets the default
-seed for the current sources.
+104 MHz with fitter seed 5. The native SystemVerilog build on `main` met
+104 MHz with seed 30. [NGage.qsf](../NGage.qsf) sets the default seed
+for the Bluetooth build.
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
@@ -110,13 +111,21 @@ Run `make -C sim runtime top-debugger` to test the recorder and reader
 under stalls, overflow, wrap and reset, then boot the whole-core test
 programs with the debugger. The normal `top` bench also checks the
 overlay. For offline decoding use
-`python3 tools/ngage_runtime_diag.py --file sim/build/runtime/sample.bin`.
+`python3 tools/ngage_runtime_diag.py --file sim/build/docker/runtime/sample.bin`.
 
 ## Tests
 
-RTL simulation uses Verilator 5 and a C++17 compiler. `make help` lists
-the individual benches. The board tests run sequentially and write to
-`sim/build/`.
+Install Docker for RTL lint and simulation. The Make targets build and
+run the models with the official `verilator/verilator:v5.054` image,
+pinned in [sim/verilator.image](../sim/verilator.image). Docker fetches
+it on first use. Check the version with
+`sim/verilator.sh verilator --version`.
+
+The [runner](../sim/verilator.sh) mounts the checkout at its original
+path and runs as your user. Keep bench inputs and outputs in the checkout.
+Board tests run sequentially and write to `sim/build/docker/`.
+Use `make help` to list the benches. Python, the ARM tools, QEMU and
+Yosys run on the host.
 
 | Command | Checks |
 | --- | --- |
@@ -131,19 +140,15 @@ the individual benches. The board tests run sequentially and write to
 
 ### CPU changes
 
-Edit the SystemVerilog under [rtl/cpu](../rtl/cpu/). Quartus uses
-`arm925t_gen.v`, which [gen_cpu.sh](../tools/gen_cpu.sh) generates with
-sv2v. Regenerate it after edits. The local CPU suite needs Python 3
-and `arm-none-eabi` binutils.
+Quartus Prime Lite 17.0.2 and Verilator read the SystemVerilog under
+[rtl/cpu](../rtl/cpu/) directly. Add new compilation units to
+[arm925t.qip](../rtl/cpu/arm925t.qip) and [lint/rtl.f](../lint/rtl.f). The local
+CPU suite needs Python 3 and `arm-none-eabi` binutils.
 
 ```sh
-LC_ALL=en_US.UTF-8 make cpu-gen
-LC_ALL=en_US.UTF-8 make cpu-gen-check
+make lint
 make -C sim/cpu bins run
 ```
-
-The locale controls the order in which Bash passes source files to
-sv2v. On macOS, `en_US.UTF-8` and sv2v 0.0.13 reproduce the checked-in file.
 
 See [CPU verification](CPU.md#verification) for targeted checks, QEMU
 comparisons and the tests that require older Git history. Use
