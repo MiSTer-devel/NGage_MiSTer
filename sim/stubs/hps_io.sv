@@ -38,6 +38,12 @@ module hps_io #(
 	input  wire  [15:0] joystick_3_rumble,
 	input  wire  [15:0] joystick_4_rumble,
 	input  wire  [15:0] joystick_5_rumble,
+	input  wire  [55:0] joystick_0_ffb,
+	input  wire  [55:0] joystick_1_ffb,
+	input  wire  [55:0] joystick_2_ffb,
+	input  wire  [55:0] joystick_3_ffb,
+	input  wire  [55:0] joystick_4_ffb,
+	input  wire  [55:0] joystick_5_ffb,
 
 	output wire  [10:0] ps2_key,
 	output wire  [31:0] joystick_0,

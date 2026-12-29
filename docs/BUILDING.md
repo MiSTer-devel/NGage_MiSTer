@@ -18,8 +18,9 @@ for negative slack at any corner.
 
 The [release RBF](../releases/NGage_20261227.rbf?raw=true) met 104 MHz
 with fitter seed 5. The native SystemVerilog build on `main` met
-104 MHz with seed 30. [NGage.qsf](../NGage.qsf) sets the default seed
-for the SDRAM flash build.
+104 MHz with seed 30, and the SDRAM flash build with seed 10.
+[NGage.qsf](../NGage.qsf) sets the default, seed 47, for the build with
+the MiSTer framework of 28 December 2026.
 To reproduce a fit, keep the Quartus version, sources, seed and
 [menu version](../rtl/version.vh) fixed. Even a different date in the
 menu can change placement.
