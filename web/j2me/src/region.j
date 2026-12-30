@@ -1,7 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-.method public static drawRegion(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIIIIIII)V
-    .limit stack 9
-    .limit locals 19
+; General drawRegion path for all MIDP anchors and transforms.
     aload_0
     invokevirtual javax/microedition/lcdui/Graphics/getClipX()I
     istore 10
@@ -129,4 +127,3 @@
     iload 13
     invokevirtual javax/microedition/lcdui/Graphics/setClip(IIII)V
     return
-.end method

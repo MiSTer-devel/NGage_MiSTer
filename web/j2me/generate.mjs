@@ -20,12 +20,28 @@ const read = (bytes) => unzipSync(bytes, { filter: (f) => !f.name.endsWith('/') 
 const header = 'META-INF/MANIFEST.MF';
 const helpers = {};
 
+const source = (name) => readFileSync(new URL('src/' + name + '.j', import.meta.url), 'utf8');
+// Inline both paths in Castlevania to avoid an extra call for every tile.
+function drawRegion(stack, locals, ...body) {
+	return `.method public static drawRegion(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIIIIIII)V
+    .limit stack ${stack}
+    .limit locals ${locals}
+${body.join('\n')}
+.end method\n`;
+}
+const clip = source('clip'), region = source('region');
+const methods = {
+	clip: drawRegion(5, 14, clip),
+	region: drawRegion(9, 19, region),
+	castle: drawRegion(7, 19, source('castle'), clip, 'general:', region),
+};
+
 // Keep the exact helper variants tested on the phone firmware. In particular,
 // Wolfenstein RPG needs ordinary clipped draws even when using ARGB pixels.
 const variants = {
 	doom: ['opaque', 'clip', 'screen'],
 	basic: ['opaque', 'clip', 'screen', 'platform'],
-	regions: ['alpha', 'region', 'screen', 'platform'],
+	castle: ['alpha', 'castle', 'screen', 'platform'],
 	doom2: ['alpha', 'region', 'screen', 'platform', 'pixels'],
 	wolf: ['alpha', 'clip', 'screen', 'platform'],
 	slug: ['map-fields', 'opaque', 'clip', 'screen', 'platform', 'map'],
@@ -40,11 +56,10 @@ function assemble(name, source, id = name) {
 	const data = readFileSync(join(scratch, name + '.class'));
 	compiled.set(sha(data), id);
 }
-const source = (name) => readFileSync(new URL('src/' + name + '.j', import.meta.url), 'utf8');
 try {
 	for (const name of ['DGC', 'GowTile', 'LTile']) assemble(name, source(name));
 	for (const [id, parts] of Object.entries(variants)) {
-		assemble('DSH', '.class public DSH\n.super java/lang/Object\n' + parts.map(source).join('\n'), id);
+		assemble('DSH', '.class public DSH\n.super java/lang/Object\n' + parts.map((part) => methods[part] ?? source(part)).join('\n'), id);
 	}
 } finally {
 	rmSync(scratch, { recursive: true });

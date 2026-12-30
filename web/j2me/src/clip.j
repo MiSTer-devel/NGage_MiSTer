@@ -1,8 +1,5 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ; Untransformed, top-left regions. Doom RPG uses its own slow path for the rest.
-.method public static drawRegion(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIIIIIII)V
-    .limit stack 5
-    .limit locals 14
     aload_0
     invokevirtual javax/microedition/lcdui/Graphics/getClipX()I
     istore 10
@@ -38,4 +35,3 @@
     iload 13
     invokevirtual javax/microedition/lcdui/Graphics/setClip(IIII)V
     return
-.end method

@@ -1,12 +1,33 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ; Native DirectGraphics flips can leak the whole atlas outside the clip
 ; of a mutable bitmap. Limit the target itself to the sprite dimensions.
+.bytecode 47.0
 .class public final GowTile
 .super java/lang/Object
 
 .method public static a(Lc;Lb;III)V
     .limit stack 5
     .limit locals 11
+    ; The game's unflipped path uses ordinary MIDP clipping. Draw straight
+    ; to the terrain without allocating a scratch image for every tile.
+    iload 4
+    ifne flipped
+    aload_0
+    aload_1
+    getfield b/g Ljavax/microedition/lcdui/Graphics;
+    iload_2
+    iload_3
+    iconst_0
+    invokevirtual c/a(Ljavax/microedition/lcdui/Graphics;III)V
+    return
+flipped:
+    .stack
+        locals Object c
+        locals Object b
+        locals Integer
+        locals Integer
+        locals Integer
+    .end stack
     aload_0
     iload 4
     invokevirtual c/a(I)I
