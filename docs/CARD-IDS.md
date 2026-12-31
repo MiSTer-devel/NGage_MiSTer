@@ -16,9 +16,10 @@ For an old image with a generated ID, it replaces just the 16 CID bytes
 in the final sector. For a shared image, start again from the individual
 game archives. Older shared cards omitted the root files needed for a match.
 
-**Unknown card ID** means the files have no matching entry. You can still
-save the image. If it fails, use an Aaru dump with the card registers or
-supply the original ID with the game.
+**Missing card ID for copy protection** means the dump is one of the
+[games known to fail](#games-without-a-known-id) without their original ID.
+The files themselves are fine. The card maker leaves the game out until you
+use an Aaru dump with the card registers or supply the original ID with it.
 
 - Drop `game.img` and `game.img.cid` together, or `game.zip` and
   `game.zip.cid`. The CID can be 15 or 16 bytes in card order, in binary
@@ -57,7 +58,7 @@ pair of files and the ID verified with retail v1.0 on MiSTer.
 
 Additional entries use card dumps and the four-word IDs preserved in
 the [Mega Collection listing](https://archive.org/metadata/Nokia_N-Gage_Mega_Collection_Mirror).
-Two flags distinguish the less certain entries.
+Three flags mark entries without a confirmed original ID.
 
 - `recovered` marks Atari Masterpieces Vol. 1 v0.41 and Glimmerati v0.50
   press. Each published ID had a missing leading hex digit. A single
@@ -66,6 +67,9 @@ Two flags distinguish the less certain entries.
   The original ID is unknown. The converter only applies a substitute
   to a listed build with matching executable bytes. It labels the result
   and accepts a supplied original ID in preference to the substitute.
+- `missing` marks a program that failed its card check in testing and has
+  no known ID. The converter refuses it unless an ID is supplied. Replace
+  the flag with the `cid` once somebody reads one from an original card.
 
 To add an entry, compare the markers and executable against a dump with
 verified sector checksums. Read its CID from the dump, keep the original
@@ -80,16 +84,39 @@ This includes 127 No-Intro archives, 61 archives with recorded MMC IDs
 and 83 more releases, prototypes and demos. Some builds occur more than
 once. Filesystem checks cannot establish that a game's own ID check passes.
 
-The No-Intro set still lacks IDs for 13 variants. These include FIFA
-Football 2004, MLB Slam!, MotoGP v1.0.26, NCAA Football 2004, Puyo Pop
-(promo and retail), Puzzle Bobble VS, Red Faction, SonicN (promo),
-System Rush (retail), Splinter Cell Team Stealth Action, Tomb Raider
-and Warhammer 40,000 (retail). A review kit can use a different card
-from the retail release even when the version numbers agree.
+### Games without a known ID
+
+The No-Intro set lacks IDs for 13 variants. On 31 December 2026 each ran
+in the QEMU model with QD 4.10 and a generated ID. These 12 showed
+“Memory card corrupted” within about 20 seconds of launch:
+
+- FIFA Football 2004 v1.1
+- MLB Slam! v1.0.10
+- MotoGP v1.0.26
+- NCAA Football 2004 v0.16
+- Puyo Pop v0.43 and the promo version
+- Puzzle Bobble VS v1.0.29
+- Red Faction v1.19
+- SonicN v1.0.1 promo
+- Splinter Cell Team Stealth Action v1.2.8
+- System Rush v5.19
+- Tomb Raider v1.0
+
+The other is Warhammer 40,000 v0.6.9. It closed at launch, even in a test
+copy with the calls to the card check removed, so the cause is something
+else. The converter accepts it.
+
+The firmware's `GD1ENG.DLL` makes the check. Games reach it through
+`NOKIAFC.DLL` and through extra exports in `CONE`, `BITGDI`, `FBSCLI` and
+the media client libraries. Those imports can't identify a game that will
+fail, because modified copies that run without the ID can still have them.
+The converter therefore only refuses exact matches.
+
+A review kit can use a different card from the retail release even when
+the version numbers agree.
 
 On the December 14, 2026 core with QD 4.10, changing only the CID let
 Nikki run and jump in Skull Fortress in Pandemonium! v1.0 and Rayman
 collect the first Lum in Rayman 3 v2.3. Virtua Cop v1.0.5.27a reached
 the Docks. Asphalt Urban GT Review Kit Demo 299 and Rifts Review Kit 29
-reached gameplay with substitute IDs. MotoGP v1.0.26 returned to the
-phone after the title screen. The cause is unconfirmed.
+reached gameplay with substitute IDs.

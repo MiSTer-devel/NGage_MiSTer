@@ -50,6 +50,7 @@
 			case 'unsupported':
 			case 'too-large': return name + ' (' + error.message + '). ' + self;
 			case 'names': return name + ' (' + error.message + ').';
+			case 'card-id': return name + ' is missing card ID for copy protection. If you have the ID, add it as a .cid file.';
 			case 'clash': return name + ' needs a separate card (' + error.message + ').';
 			case 'too-big': return name + ' does not fit (' + error.message + ').';
 			default: return 'Could not read ' + name + '. ' + error.message;

@@ -127,5 +127,17 @@
 	"63085c90db8d22302dd88ccd080a35b793cdc0f8dd2ada9cd3f8c3b96711ea24": {"name": "The Sims Bustin' Out (v0.03.015-Production-1104PAO) (NOT FOR SALE)", "cid": "060004000b37d817d8011850214e97", "app": "system/apps/6rak/6rak.app", "profile": true},
 	"353f2083194ee175a6854614273c9df0269ddeaf0afbc0b1c94138252309784f": {"name": "Tiger Woods PGA Tour 2004 (v1.0-RC-1004PAO) (NOT FOR SALE)", "cid": "060004000b37d817d8011850214e97", "app": "system/apps/6ray/6ray.app", "profile": true},
 	"9f3125df5df5767d6187cee85cfd1c0987c0afbc532d2dd151358ed3fd170cb6": {"name": "WWE Aftershock (v041203-4904PAO) (G2.0 NOT FOR SALE)", "cid": "060004000b37d817d8011850214e97", "app": "system/apps/6raa/6raa.app", "profile": true},
-	"e2c874fb628b9e6e7bd19970768f6a02db4942953f97c35543c965bf32477c5f": {"name": "Xanadu Next (v0.1.08-3304PAO) (G1.5 NOT FOR SALE)", "cid": "060004000b37d817d8011850214e97", "app": "system/apps/6r56/6r56.app", "profile": true}
+	"e2c874fb628b9e6e7bd19970768f6a02db4942953f97c35543c965bf32477c5f": {"name": "Xanadu Next (v0.1.08-3304PAO) (G1.5 NOT FOR SALE)", "cid": "060004000b37d817d8011850214e97", "app": "system/apps/6r56/6r56.app", "profile": true},
+	"ebf032b1285941c31b43b1f7742d03af00218ebb551c6fae3496f1580da734cd": {"name": "FIFA Football 2004 (v1.1)", "app": "system/apps/6rav/6rav.app", "missing": true},
+	"ae17bcf3339e6e1bc79710f4d276ca1074201dd678db67db77095815148d4e22": {"name": "MLB Slam! (v1.0.10)", "app": "system/apps/mlbslam/mlbslam.app", "missing": true},
+	"7f17b7f13df6eff6883530cf8e8c1dc4e6bcb080ff26a30ae63efd15cf92a2c5": {"name": "MotoGP (v1.0.26)", "app": "system/apps/motogp/motogp.app", "missing": true},
+	"8222560fd9ebf392420ecb91f0e6dc7a2f08d70e93bc0ac6bbf3b561ce5e7dd0": {"name": "NCAA Football 2004 (v0.16)", "app": "system/apps/6raz/6raz.app", "missing": true},
+	"f2e69e6baff231ce21bec1307c31e37c83fcb6212369159dcd9ef85b5770761d": {"name": "Puyo Pop (Promo)", "app": "system/apps/puyo/puyo.app", "missing": true},
+	"d8a4a2e303bfc307e9d7bf4310bf9cdb5f0ab01c76ac561386788d1a39bb679d": {"name": "Puyo Pop (v0.43)", "app": "system/apps/puyo/puyo.app", "missing": true},
+	"916990e989893f2762b31486cb3b1fbc090652307c88b37825f1520dd9ee2c5e": {"name": "Puzzle Bobble VS (v1.0.29)", "app": "system/apps/puzzlebobblevs/puzzlebobblevs.app", "missing": true},
+	"0f7fe9cb6106a857ff71ce8e807158d84eb2a1112a92c528bb7cc99efa8d0473": {"name": "Red Faction (v1.19)", "app": "system/apps/6r09/6r09.app", "missing": true},
+	"2081db3ba94f590b890442116c5407040d0a7e9c58b6bbf758e23b4552e2509e": {"name": "SonicN (Promo) (v1.0.1)", "app": "system/apps/sonicn/sonicn.app", "missing": true},
+	"34ebfb75437ff82e0e14a50cc8f51835d9d4fe75f94d5250f210c26e51d975ff": {"name": "Tom Clancy's Splinter Cell - Team Stealth Action (v1.2.8)", "app": "system/apps/splintercell/splintercell.app", "missing": true},
+	"7e4585456074e56b98c321a8186cba85f30ec50c519af05879c52d335f3c01ff": {"name": "System Rush (v5.19)", "app": "system/apps/6r63/6r63.exe", "missing": true},
+	"aa2749d060e9b135bca3af7acf4dc9f47fb4a350549d011f348450c12a4b8b1c": {"name": "Tomb Raider Starring Lara Croft (v1.0)", "app": "system/apps/tombraider/tombraider.nax", "missing": true}
 }

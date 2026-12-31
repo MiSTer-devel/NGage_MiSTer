@@ -114,6 +114,7 @@
 	// Review kits can share *both* files. Their keys include the executable
 	// bytes too. Never select a release from a title or an app path alone.
 	// card-ids.json contains the first 15 CID bytes. sidecar adds the CRC7.
+	// Entries marked missing failed the check in testing and have no known ID.
 	const cardIds = typeof module !== 'undefined' && module.exports ? require('./card-ids.json') : root.NGageCardIds;
 	const idApps = new Set(Object.values(cardIds).map((r) => r.app).filter(Boolean));
 	async function matchCard(g, dat, id) {
@@ -153,6 +154,7 @@
 		return printedCid(text);
 	}
 	async function identifyCards(out, cidFile) {
+		const missing = new Set();
 		for (const g of out.games) {
 			const dat = g.files.get('nokia.dat'), id = g.files.get('game.id');
 			const d = g.dump;
@@ -186,15 +188,17 @@
 			const match = await matchCard(g, dat, id);
 			if (!match && (dat?.size !== 20 || !id?.size)) continue;
 			g.needsOwnCard = true;
-			if (match) {
+			if (match?.missing) {
+				missing.add(g);
+				out.problems.push({ name: g.name, error: new CardError('card-id', 'missing card ID') });
+			} else if (match) {
 				g.cardId = Uint8Array.from(match.cid.match(/../g), (s) => parseInt(s, 16));
 				const note = match.profile ? 'Using an ID from a similar card. Original ID unknown.'
 					: match.recovered ? 'Card ID reconstructed from the recorded checksum.' : 'Card ID restored';
 				g.notes.push(note + ' · ' + match.name);
-			} else {
-				g.notes.push('Unknown card ID. If the game reports “Memory card corrupted”, use an Aaru dump or add the original .cid file.');
 			}
 		}
+		out.games = out.games.filter((g) => !missing.has(g));
 		return out;
 	}
 
