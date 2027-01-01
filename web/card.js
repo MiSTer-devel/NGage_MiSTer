@@ -115,6 +115,7 @@
 	// bytes too. Never select a release from a title or an app path alone.
 	// card-ids.json contains the first 15 CID bytes. sidecar adds the CRC7.
 	// Entries marked missing have no known ID and patchCardCheck cannot help them.
+	// A few games also compare the CSD, which holds the card's size and timing.
 	const cardIds = typeof module !== 'undefined' && module.exports ? require('./card-ids.json') : root.NGageCardIds;
 	const idApps = new Set(Object.values(cardIds).map((r) => r.app).filter(Boolean));
 	async function matchCard(g, dat, id) {
@@ -146,6 +147,7 @@
 		const cid = Uint8Array.from(hex.match(/../g), (s) => parseInt(s, 16));
 		if (withCrc(cid)[15] === cid[15]) return cid.slice(0, 15);
 	}
+	const bytesOfHex = (s) => Uint8Array.from(s.match(/../g), (x) => parseInt(x, 16));
 	async function suppliedCid(file) {
 		if (file.size > 4096) return;
 		if (file.size === 15 || file.size === 16) return (await bytesOf(file)).slice(0, 15);
@@ -215,6 +217,16 @@
 			// Keep original registers. Only repair images with the card maker's
 			// synthetic manufacturer, product name and revision (see madeCid).
 			if (d?.cid && (!d.trailer || !isGeneratedCid(d.cid))) {
+				const original = d.trailer && isMadeCsd(d.csd) && await matchCard(g, dat, id);
+				if (original?.csd) {
+					g.needsOwnCard = true;
+					g.cardId = bytesOfHex(original.cid);
+					g.csd = bytesOfHex(original.csd);
+					g.dump = null;      // build it again at the original card's size
+					g.notes.push('Original card size restored · ' + original.name);
+					if (original.note) g.notes.push(original.note);
+					continue;
+				}
 				g.needsOwnCard = true;
 				g.notes.push('Original card ID preserved.');
 				continue;
@@ -245,10 +257,12 @@
 				missing.add(g);
 				out.problems.push({ name: g.name, error: new CardError('card-id', 'missing card ID') });
 			} else if (match) {
-				g.cardId = Uint8Array.from(match.cid.match(/../g), (s) => parseInt(s, 16));
+				g.cardId = bytesOfHex(match.cid);
+				if (match.csd) g.csd = bytesOfHex(match.csd);
 				const note = match.profile ? 'Using an ID from a similar card. Original ID unknown.'
 					: match.recovered ? 'Card ID reconstructed from the recorded checksum.' : 'Card ID restored';
 				g.notes.push(note + ' · ' + match.name);
+				if (match.note) g.notes.push(match.note);
 			} else if (await patchCardCheck(g)) {
 				g.dump = null;          // an older image: build it again with the changed files
 				g.notes.push('Patched to run without its original card ID.');
@@ -1131,9 +1145,9 @@
 
 	// ------------------------------------------------- the card
 
-	function geometry([mb, heads, mult, spc]) {
+	function geometry([mb, heads, mult, spc], exact) {
 		const blockSize = readBlockSize(mb * 1048576);
-		const sectors = (C_SIZE + 1) * 2 ** (mult + 2) * blockSize / SECTOR;
+		const sectors = exact || (C_SIZE + 1) * 2 ** (mult + 2) * blockSize / SECTOR;
 		const total = Math.floor(sectors / (heads * SPT)) * heads * SPT - PART_START;     // the partition ends on a cylinder
 		for (const bits of [12, 16]) {
 			let fatSize = 1, clusters;
@@ -1198,7 +1212,8 @@
 	// two FATs, 512 root entries, long names where a name needs one. Every
 	// folder and file is in one piece, folders first. Returns the sectors as
 	// Blob parts and the layout.
-	function fatCard(files, dirs, stamp) {
+	// size: the card's sectors when it must be exactly that large
+	function fatCard(files, dirs, stamp, size) {
 		const top = { name: '', kids: new Map(), files: [], parent: null };
 		const dirAt = (parts) => {
 			let n = top;
@@ -1238,14 +1253,15 @@
 		if (top.count > ROOT_ENTRIES) throw new CardError('too-big', 'too many files in the root directory');
 		const content = files.reduce((s, f) => s + f.size, 0);
 		let g = null, cb = 0, need = 0;
-		for (const row of SIZES) {
-			g = geometry(row);
+		const mb = Math.ceil(size / 2048), row = SIZES.find((r) => r[0] >= mb);
+		for (const r of size ? [8, 4, 2, 1].map((spc) => [mb, row[1], row[2], spc]) : SIZES) {
+			g = geometry(r, size);
 			cb = g.spc * SECTOR;
 			need = files.reduce((s, f) => s + Math.ceil(f.size / cb), 0) + order.slice(1).reduce((s, n) => s + Math.max(1, Math.ceil(n.count * 32 / cb)), 0);
-			if (g.clusters - need >= Math.ceil(FREE / cb)) break;
+			if (g.clusters - need >= (size ? 0 : Math.ceil(FREE / cb))) break;
 			g = null;
 		}
-		if (!g) throw new CardError('too-big', Math.ceil(content / 1048576) + ' MB of files, and the largest card is 2 GB');
+		if (!g) throw new CardError('too-big', Math.ceil(content / 1048576) + ' MB of files, and the ' + (size ? 'original card holds ' + mb + ' MB' : 'largest card is 2 GB'));
 
 		// clusters: the folders, then the files, each in one run
 		let nextCluster = 2;
@@ -1400,6 +1416,9 @@
 		c[14] &= ~0x30;                                   // no write protection
 		return c;
 	}
+	// madeCsd's TAAC, NSAC and command classes, which no retail card has together
+	const isMadeCsd = (c) => c[1] === 0x0F && !c[2] && c[4] === 0x01 && (c[5] & 0xF0) === 0x70;
+	const csdSectors = (c) => ((((c[6] & 3) << 10) | (c[7] << 2) | (c[8] >> 6)) + 1) * 2 ** ((((c[9] & 3) << 1) | (c[10] >> 7)) + 2 + (c[5] & 15) - 9);
 	function sidecar(cid, csd) {
 		const s = new Uint8Array(SECTOR);
 		s.set(utf8('NGAGEMMC'), 0);
@@ -1443,9 +1462,9 @@
 		}
 		const { files, dirs, notes } = await merge(games);
 		const stamp = files.reduce((t, f) => Math.max(t, f.time), 0) || NO_TIME;
-		const card = fatCard(files, dirs, stamp);
+		const card = fatCard(files, dirs, stamp, one?.csd && csdSectors(one.csd));
 		return {
-			blob: new Blob([...card.parts, sidecar(one?.cardId || madeCid(name, stamp), madeCsd(card.mult, C_SIZE, card.blockSize))]), save, name,
+			blob: new Blob([...card.parts, sidecar(one?.cardId || madeCid(name, stamp), one?.csd || madeCsd(card.mult, C_SIZE, card.blockSize))]), save, name,
 			mb: card.mb, files: card.files, content: card.content, free: card.free, kept: false, notes,
 		};
 	}

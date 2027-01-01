@@ -241,6 +241,22 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const matched = await preview(build);
 	check(equal(matched.cardId, known.cardId) && matched.notes.some((s) => s.includes('Original ID unknown'))
 		&& !(await preview(rnd(32, 8))).cardId, 'review kits with the same markers require the right executable and disclose a substitute ID');
+	{
+		// a game that compares its card's CSD as well gets that register and a card of exactly that size
+		const csd = Buffer.from('8c45102a005983ffb6fd0000064030', 'hex'), source = zip([['nokia.dat', dat], ['game.id', id], [app, build]]);
+		const regOf = async (c) => (await bytesOf(c.blob.slice(-480, -465)));
+		ids[key] = { name: 'Sized', app, cid: expected.subarray(0, 15).toString('hex') };
+		const plain = await card.make([await read(source, 'sized.zip')]);
+		ids[key].csd = csd.toString('hex');
+		ids[key].note = 'A remark';
+		const sized = await read(source, 'sized.zip'), exact = await card.make([sized]);
+		check(equal(await regOf(exact), csd) && exact.blob.size === 33546240 + 512 && sized.notes.includes('A remark'), 'a game that needs its original CSD gets it on a card of that size');
+		await readBack(exact, wantOf(sized), 'card of the original size');
+		const older = await card.make([await read(plain.blob, 'sized.mmc')]);
+		check(plain.blob.size !== exact.blob.size && equal(await bytesOf(older.blob), await bytesOf(exact.blob)), 'an older card of that game is built again at the original size');
+		const dump = await bytesOf(exact.blob);
+		check(equal(await bytesOf((await card.make([await read(new Blob([dump]), 'dump.mmc')])).blob), dump), 'a card with its original registers is kept as it is');
+	}
 	ids[key] = { name: 'No ID', app, missing: true };
 	const noId = zip([['nokia.dat', dat], ['game.id', id], [app, build]]);
 	await refused(() => card.read(noId, 'noid.zip', opts), 'card-id', 'a program known to need a missing ID');

@@ -76,6 +76,17 @@ Three flags mark entries without a confirmed original ID.
   converter refuses it unless an ID is supplied. Replace the flag with the
   `cid` once somebody reads one from an original card.
 
+`csd` holds the first 15 bytes of the original card's capacity register. Asphalt
+Urban GT 2, Civilization, Glimmerati, ONE and Warhammer 40,000 compare it
+with their own record and close at launch if it differs. The card maker
+writes that register and builds a card of exactly that size. Drop an
+`.mmc` of one of these games made before January 2027 on the page again to
+correct it. `note` is a remark shown with the game.
+
+Asphalt Urban GT 2, Civilization and Glimmerati can still close at launch on
+the 27 December core, even from an original card image. The same images
+start in the QEMU model. Starting the game again can help.
+
 To add an entry, compare the markers and executable against a dump with
 verified sector checksums. Read its CID from the dump, keep the original
 game files intact and test past the game's card check. A matching title
