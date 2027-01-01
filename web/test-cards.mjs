@@ -118,6 +118,24 @@ const e32 = (time, exportsN, imports) => {
 	}
 	return b;
 };
+// A program with an address table, as a game has it: [[library, [ordinal, ...]], ...]
+const program = (libs) => {
+	const words = libs.flatMap(([, o]) => o), text = 16, code = 0x7C, at = code + text + 4 * words.length;
+	const names = 4 + 8 * libs.length + 4 * words.length, b = new Uint8Array(at + names + libs.reduce((s, [n]) => s + n.length + 1, 0)), v = new DataView(b.buffer);
+	b.set(new TextEncoder().encode('EPOC'), 0x10);
+	for (const [o, x] of [[0x30, at - code], [0x54, libs.length], [0x60, text], [0x64, code], [0x6C, at]]) v.setUint32(o, x, true);
+	words.forEach((x, i) => v.setUint32(code + text + 4 * i, x, true));
+	let p = at + 4, n = names;
+	for (const [name, ords] of libs) {
+		v.setUint32(p, n, true);
+		v.setUint32(p + 4, ords.length, true);
+		ords.forEach((x, i) => v.setUint32(p + 8 + 4 * i, x, true));
+		b.set(new TextEncoder().encode(name), at + n);
+		p += 8 + 4 * ords.length;
+		n += name.length + 1;
+	}
+	return b;
+};
 const tree = (app, libTime, extra) => [
 	['System/Apps/' + app + '/' + app + '.app', e32(5, 1, ['GAMECOMMS[10005a3e].DLL'])],
 	['System/Apps/' + app + '/' + app + '.rsc', rnd(700, 1)],
@@ -137,15 +155,15 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 // a synthetic pair with a known CID and compare the complete register, CRC7 included.
 {
 	const ids = require('./card-ids.json');
-	check(Object.entries(ids).every(([key, v]) => /^[a-f0-9]{64}$/.test(key) && v.name && /^[a-f0-9]{30}$/.test(v.cid)),
-		'card IDs have a SHA-256 key and 15 bytes before CRC7');
+	check(Object.entries(ids).every(([key, v]) => /^[a-f0-9]{64}$/.test(key) && v.name && (v.missing ? v.app && !v.cid : /^[a-f0-9]{30}$/.test(v.cid))),
+		'card IDs have a SHA-256 key and 15 bytes before CRC7, or name the program known to need one');
 	const dat = rnd(20, 15), id = rnd(24, 6);
 	const marker = createHash('sha256').update(dat).update(id).digest('hex');
 	const files = tree('Test', 1, [['NoKiA.Dat', dat], ['GAME.id', id]]);
 	const source = zip(files);
 	const read = async (blob, name) => (await card.read(blob, name, opts)).games[0];
 	const unknown = await read(source, 'Rayman 3.zip');
-	check(!unknown.cardId && unknown.notes.some((s) => s.includes('Unknown card ID')), 'a game name alone never selects an ID');
+	check(!unknown.cardId && !unknown.notes.length, 'a game name alone never selects an ID or causes a warning');
 	const old = await bytesOf((await card.make([unknown])).blob);
 	old[old.length - 1] = 42; // unrelated field in the existing trailer
 	const expected = Buffer.from('070004000b34d818dd0100c40022a623', 'hex');
@@ -188,6 +206,28 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const shortInfo = await read(zip([...files, ['MmcInfo.txt', Buffer.from('No ID available.')]]), 'short.zip');
 	check(equal(blank.games[0].cardId, known.cardId) && equal(shortInfo.cardId, known.cardId),
 		'empty registers and short metadata do not displace a known ID');
+	{
+		// a game that checks its card and has no known ID runs on the plain functions instead
+		const E = 'EUSER[100039e5].DLL', F = 'NOKIAFC[101f8a5b].DLL', C = 'CONE[10003a41].DLL', B = 'BITGDI[10003b18].DLL', A = 'MEDIACLIENTAUDIOSTREAM[10003996].DLL';
+		const checks = program([[B, [88, 170]], [C, [3, 318, 214]], [E, [1, 91]], [A, [2]], [F, [1]]]);
+		const plain = program([[B, [88, 86]], [C, [3, 214, 214]], [E, [1, 91]], [A, [1]], [E.padEnd(F.length, '\0'), [931]]]);
+		const game = (app) => zip([['nokia.dat', rnd(20, 31)], ['game.id', rnd(9, 32)], ['System/Apps/Leak/Leak.app', app], ['System/Apps/Leak/data.bin', rnd(900, 33)]]);
+		const appOf = async (g) => bytesOf(g.files.get('system/apps/leak/leak.app').data);
+		const leak = await read(game(checks), 'leak.zip');
+		check(equal(await appOf(leak), plain) && leak.notes.some((s) => s.startsWith('Patched')), 'a game without a known ID loses only its calls to the card check');
+		check(equal(await bytesOf(leak.files.get('system/apps/leak/data.bin').data), rnd(900, 33)), 'the patch leaves the other files alone');
+		const clean = await read(game(plain), 'leak.zip');
+		check(equal(await appOf(clean), plain) && !clean.notes.length, 'a game without the check is neither changed nor remarked on');
+		const odd = checks.slice();
+		odd[0x7C + 16] ^= 1;
+		check(equal(await appOf(await read(game(odd), 'leak.zip')), odd), 'a program with an unfamiliar layout is left alone');
+		const own = await card.read(game(checks), 'leak.zip', { ...opts, cid: new Blob([provided]) });
+		check(equal(await appOf(own.games[0]), checks), 'a game with its original ID stays untouched');
+		const image = await card.make(own.games), before = await bytesOf(image.blob);
+		before.set((await bytesOf((await card.make([await read(zip(alpha), 'x.zip')])).blob)).subarray(-496, -480), before.length - 496);
+		const again = await card.make([await read(new Blob([before]), 'leak.mmc')]), fat = await card.readFat(again.blob.slice(0, -512));
+		check(!again.kept && equal(await bytesOf(fat.files.get('system/apps/leak/leak.app').data), plain), 'an older image with a made-up ID is built again with the patch');
+	}
 	for (const index of [files.length - 1, files.length - 2]) {
 		const changed = files.map(([path, data], i) => [path, i === index ? rnd(data.length, 85) : data]);
 		check(!(await read(zip(changed), 'renamed.zip')).cardId, 'a different ' + files[index][0] + ' prevents a match');
@@ -201,6 +241,33 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const matched = await preview(build);
 	check(equal(matched.cardId, known.cardId) && matched.notes.some((s) => s.includes('Original ID unknown'))
 		&& !(await preview(rnd(32, 8))).cardId, 'review kits with the same markers require the right executable and disclose a substitute ID');
+	{
+		// a game that compares its card's CSD as well gets that register and a card of exactly that size
+		const csd = Buffer.from('8c45102a005983ffb6fd0000064030', 'hex'), source = zip([['nokia.dat', dat], ['game.id', id], [app, build]]);
+		const regOf = async (c) => (await bytesOf(c.blob.slice(-480, -465)));
+		ids[key] = { name: 'Sized', app, cid: expected.subarray(0, 15).toString('hex') };
+		const plain = await card.make([await read(source, 'sized.zip')]);
+		ids[key].csd = csd.toString('hex');
+		ids[key].note = 'A remark';
+		const sized = await read(source, 'sized.zip'), exact = await card.make([sized]);
+		check(equal(await regOf(exact), csd) && exact.blob.size === 33546240 + 512 && sized.notes.includes('A remark'), 'a game that needs its original CSD gets it on a card of that size');
+		await readBack(exact, wantOf(sized), 'card of the original size');
+		const older = await card.make([await read(plain.blob, 'sized.mmc')]);
+		check(plain.blob.size !== exact.blob.size && equal(await bytesOf(older.blob), await bytesOf(exact.blob)), 'an older card of that game is built again at the original size');
+		const dump = await bytesOf(exact.blob);
+		check(equal(await bytesOf((await card.make([await read(new Blob([dump]), 'dump.mmc')])).blob), dump), 'a card with its original registers is kept as it is');
+	}
+	ids[key] = { name: 'No ID', app, missing: true };
+	const noId = zip([['nokia.dat', dat], ['game.id', id], [app, build]]);
+	await refused(() => card.read(noId, 'noid.zip', opts), 'card-id', 'a program known to need a missing ID');
+	const given = await card.read(noId, 'noid.zip', { ...opts, cid: new Blob([provided]) });
+	check(!given.problems.length && equal(await cidOf(await card.make(given.games)), provided), 'a supplied ID makes that game usable');
+	const patched = await card.read(zip([['nokia.dat', dat], ['game.id', id], [app, rnd(32, 8)]]), 'patched.zip', opts);
+	check(!patched.problems.length && patched.games.length === 1 && !patched.games[0].notes.length,
+		'another build of its program is accepted without a warning');
+	const mixed = await card.read(zip([['a.zip', await bytesOf(noId)], ['b.zip', await bytesOf(zip(alpha))]]), 'mixed.zip', opts);
+	check(mixed.games.length === 1 && mixed.problems.length === 1 && mixed.problems[0].error.code === 'card-id',
+		'the other games in the same archive are still read');
 	delete ids[key];
 	const byApp = createHash('sha256').update(build).digest('hex');
 	const collection = await card.make([await read(zip([[app, build]]), 'one.zip'), await read(zip(alpha), 'two.zip')]);
