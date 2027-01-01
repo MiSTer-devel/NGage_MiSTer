@@ -84,8 +84,11 @@ writes that register and builds a card of exactly that size. Drop an
 correct it. `note` is a remark shown with the game.
 
 Asphalt Urban GT 2, Civilization and Glimmerati can still close at launch on
-the 27 December core, even from an original card image. The same images
-start in the QEMU model. Starting the game again can help.
+the 27 December core, even from an original card image. They decrypt code
+at run time without flushing the caches. In a simulation of both designs
+the core's 32 KiB caches could still hold the old code, while the phone's
+smaller ones never did. Starting the game again can help, and cracked
+copies aren't affected.
 
 To add an entry, compare the markers and executable against a dump with
 verified sector checksums. Read its CID from the dump, keep the original
