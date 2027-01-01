@@ -16,10 +16,15 @@ For an old image with a generated ID, it replaces just the 16 CID bytes
 in the final sector. For a shared image, start again from the individual
 game archives. Older shared cards omitted the root files needed for a match.
 
-**Missing card ID for copy protection** means the dump is one of the
-[games known to fail](#games-without-a-known-id) without their original ID.
-The files themselves are fine. The card maker leaves the game out until you
-use an Aaru dump with the card registers or supply the original ID with it.
+**Patched to run without its original card ID** means the game checks its
+card and has no matching entry. The card maker changed about 30 bytes in
+the game so that it [skips the check](#games-without-a-known-id). Graphics,
+sound and levels stay as they were.
+
+**Missing card ID for copy protection** means the patch isn't enough for
+that game. Use a cracked copy, an Aaru dump with the card registers, or
+supply the original ID with the game. A supplied ID is always used in
+place of the patch.
 
 - Drop `game.img` and `game.img.cid` together, or `game.zip` and
   `game.zip.cid`. The CID can be 15 or 16 bytes in card order, in binary
@@ -67,9 +72,9 @@ Three flags mark entries without a confirmed original ID.
   The original ID is unknown. The converter only applies a substitute
   to a listed build with matching executable bytes. It labels the result
   and accepts a supplied original ID in preference to the substitute.
-- `missing` marks a program that failed its card check in testing and has
-  no known ID. The converter refuses it unless an ID is supplied. Replace
-  the flag with the `cid` once somebody reads one from an original card.
+- `missing` marks a game with no known ID that the patch cannot help. The
+  converter refuses it unless an ID is supplied. Replace the flag with the
+  `cid` once somebody reads one from an original card.
 
 To add an entry, compare the markers and executable against a dump with
 verified sector checksums. Read its CID from the dump, keep the original
@@ -86,31 +91,35 @@ once. Filesystem checks cannot establish that a game's own ID check passes.
 
 ### Games without a known ID
 
-The No-Intro set lacks IDs for 13 variants. On 31 December 2026 each ran
-in the QEMU model with QD 4.10 and a generated ID. These 12 showed
-“Memory card corrupted” within about 20 seconds of launch:
+The No-Intro set lacks IDs for 13 variants. Unpatched, they stop with
+“Memory card corrupted” about 20 seconds after launch. Warhammer 40,000
+closes at once instead.
+
+The firmware's `GD1ENG.DLL` makes the check. `CONE`, `BITGDI`, `FBSCLI` and
+the two media client libraries each have a second version of some functions
+that does the normal work and also requests the check. The card maker
+points the game's imports at the plain versions. It replaces the import
+from `NOKIAFC.DLL`, which only checks the card, with a function that returns
+at once. Games with a known or supplied ID aren't patched.
+
+On 31 December 2026 these 11 ran past the check on MiSTer with the patch, a
+made-up ID, QD 4.10 and the 27 December core:
 
 - FIFA Football 2004 v1.1
 - MLB Slam! v1.0.10
 - MotoGP v1.0.26
 - NCAA Football 2004 v0.16
-- Puyo Pop v0.43 and the promo version
+- Puyo Pop v0.43
+- Puyo Pop promo, which shows “Effect Buffer Error” in a round
 - Puzzle Bobble VS v1.0.29
 - Red Faction v1.19
 - SonicN v1.0.1 promo
 - Splinter Cell Team Stealth Action v1.2.8
 - System Rush v5.19
-- Tomb Raider v1.0
 
-The other is Warhammer 40,000 v0.6.9. It closed at launch, even in a test
-copy with the calls to the card check removed, so the cause is something
-else. The converter accepts it.
-
-The firmware's `GD1ENG.DLL` makes the check. Games reach it through
-`NOKIAFC.DLL` and through extra exports in `CONE`, `BITGDI`, `FBSCLI` and
-the media client libraries. Those imports can't identify a game that will
-fail, because modified copies that run without the ID can still have them.
-The converter therefore only refuses exact matches.
+Two need a cracked copy. Tomb Raider v1.0 keeps its program packed, out of
+the patch's reach. Warhammer 40,000 v0.6.9 has a second check of its own
+that also reads the card's capacity.
 
 A review kit can use a different card from the retail release even when
 the version numbers agree.

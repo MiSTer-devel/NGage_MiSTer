@@ -118,6 +118,24 @@ const e32 = (time, exportsN, imports) => {
 	}
 	return b;
 };
+// A program with an address table, as a game has it: [[library, [ordinal, ...]], ...]
+const program = (libs) => {
+	const words = libs.flatMap(([, o]) => o), text = 16, code = 0x7C, at = code + text + 4 * words.length;
+	const names = 4 + 8 * libs.length + 4 * words.length, b = new Uint8Array(at + names + libs.reduce((s, [n]) => s + n.length + 1, 0)), v = new DataView(b.buffer);
+	b.set(new TextEncoder().encode('EPOC'), 0x10);
+	for (const [o, x] of [[0x30, at - code], [0x54, libs.length], [0x60, text], [0x64, code], [0x6C, at]]) v.setUint32(o, x, true);
+	words.forEach((x, i) => v.setUint32(code + text + 4 * i, x, true));
+	let p = at + 4, n = names;
+	for (const [name, ords] of libs) {
+		v.setUint32(p, n, true);
+		v.setUint32(p + 4, ords.length, true);
+		ords.forEach((x, i) => v.setUint32(p + 8 + 4 * i, x, true));
+		b.set(new TextEncoder().encode(name), at + n);
+		p += 8 + 4 * ords.length;
+		n += name.length + 1;
+	}
+	return b;
+};
 const tree = (app, libTime, extra) => [
 	['System/Apps/' + app + '/' + app + '.app', e32(5, 1, ['GAMECOMMS[10005a3e].DLL'])],
 	['System/Apps/' + app + '/' + app + '.rsc', rnd(700, 1)],
@@ -188,6 +206,28 @@ const wantOf = (g) => new Map([...g.files].map(([low, f]) => [low, f]));
 	const shortInfo = await read(zip([...files, ['MmcInfo.txt', Buffer.from('No ID available.')]]), 'short.zip');
 	check(equal(blank.games[0].cardId, known.cardId) && equal(shortInfo.cardId, known.cardId),
 		'empty registers and short metadata do not displace a known ID');
+	{
+		// a game that checks its card and has no known ID runs on the plain functions instead
+		const E = 'EUSER[100039e5].DLL', F = 'NOKIAFC[101f8a5b].DLL', C = 'CONE[10003a41].DLL', B = 'BITGDI[10003b18].DLL', A = 'MEDIACLIENTAUDIOSTREAM[10003996].DLL';
+		const checks = program([[B, [88, 170]], [C, [3, 318, 214]], [E, [1, 91]], [A, [2]], [F, [1]]]);
+		const plain = program([[B, [88, 86]], [C, [3, 214, 214]], [E, [1, 91]], [A, [1]], [E.padEnd(F.length, '\0'), [931]]]);
+		const game = (app) => zip([['nokia.dat', rnd(20, 31)], ['game.id', rnd(9, 32)], ['System/Apps/Leak/Leak.app', app], ['System/Apps/Leak/data.bin', rnd(900, 33)]]);
+		const appOf = async (g) => bytesOf(g.files.get('system/apps/leak/leak.app').data);
+		const leak = await read(game(checks), 'leak.zip');
+		check(equal(await appOf(leak), plain) && leak.notes.some((s) => s.startsWith('Patched')), 'a game without a known ID loses only its calls to the card check');
+		check(equal(await bytesOf(leak.files.get('system/apps/leak/data.bin').data), rnd(900, 33)), 'the patch leaves the other files alone');
+		const clean = await read(game(plain), 'leak.zip');
+		check(equal(await appOf(clean), plain) && !clean.notes.length, 'a game without the check is neither changed nor remarked on');
+		const odd = checks.slice();
+		odd[0x7C + 16] ^= 1;
+		check(equal(await appOf(await read(game(odd), 'leak.zip')), odd), 'a program with an unfamiliar layout is left alone');
+		const own = await card.read(game(checks), 'leak.zip', { ...opts, cid: new Blob([provided]) });
+		check(equal(await appOf(own.games[0]), checks), 'a game with its original ID stays untouched');
+		const image = await card.make(own.games), before = await bytesOf(image.blob);
+		before.set((await bytesOf((await card.make([await read(zip(alpha), 'x.zip')])).blob)).subarray(-496, -480), before.length - 496);
+		const again = await card.make([await read(new Blob([before]), 'leak.mmc')]), fat = await card.readFat(again.blob.slice(0, -512));
+		check(!again.kept && equal(await bytesOf(fat.files.get('system/apps/leak/leak.app').data), plain), 'an older image with a made-up ID is built again with the patch');
+	}
 	for (const index of [files.length - 1, files.length - 2]) {
 		const changed = files.map(([path, data], i) => [path, i === index ? rnd(data.length, 85) : data]);
 		check(!(await read(zip(changed), 'renamed.zip')).cardId, 'a different ' + files[index][0] + ' prevents a match');
