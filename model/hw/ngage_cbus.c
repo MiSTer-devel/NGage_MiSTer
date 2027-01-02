@@ -19,8 +19,8 @@
  * Devices seen (cbus.dll register table at 0x5037E544: {device, type,
  * register, shadow, width} x 69):
  *   1  UEMK (TriX names the same register numbers on the DCT4 UEM)
- *   4  unknown, 25 registers, widths 2..20 bits; probably ZOCUS (LM3820)
- *      because of the 20-bit counters (guess). cbus.dll self-test 0x5037E008:
+ *   4  Zocus current sensor, 25 registers, widths 2..20 bits.
+ *      cbus.dll self-test 0x5037E008:
  *      register 0 must read 0x04xx, register 0x0D must read back what is written.
  *   5  the Bluetooth module (ngage_bt.c, ngage_bt_chip.h).
  * Register values come from model/cbus-regs.txt; every transaction is logged

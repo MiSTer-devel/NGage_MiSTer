@@ -276,7 +276,7 @@ byte clears them. The driver also writes zero at `+0x18` (`0x5041CCFC`).
 [upp_cbus.sv](../rtl/upp/upp_cbus.sv) handles each transfer in two clocks.
 The [QEMU model](../model/hw/ngage_cbus.c) completes it immediately.
 `cbus.dll` lists 69 entries at `0x5037E544`. See the
-[register list](../model/cbus-regs.txt) for their reset values.
+[register list](../model/cbus-regs.txt) for the QD defaults.
 
 | Offset | Function | Evidence |
 | --- | --- | --- |
@@ -285,9 +285,10 @@ The [QEMU model](../model/hw/ngage_cbus.c) completes it immediately.
 | `+0x04` | Data bits 31:16 | `0x5037D388`, `0x5037D074` |
 | `+0x06` | Data bits 15:0. Writing starts a transfer. | Boot `0x3604`, `0x5037D39C` |
 
-Device 1 is the UEMK. Device 4 must return `0x04xx` from register zero
+Device 1 is the UEMK. Device 4, the [Zocus current sensor](FIRMWARE-PROFILES.md#current-sensor-and-bluetooth),
+must return `0x04xx` from register zero
 or the self-test at `0x5037E008` raises fault 25. Device 5 is the
-[Bluetooth controller](BLUETOOTH.md) on QD and plain storage on NEM-4.
+[Bluetooth controller](BLUETOOTH.md) on both models.
 
 ### UEMK
 
