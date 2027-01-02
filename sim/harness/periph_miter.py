@@ -66,6 +66,11 @@ def renamed(text, pairs):
 ref = renamed(show('upp_periph.sv'), [('module upp_periph #(', 'module upp_periph_ref #('),
                                       ('\tupp_simif simif (', '\tupp_simif_ref simif ('),
                                       ('\tupp_euart euart1 (', '\tupp_euart_ref euart1 (')])
+# Both sides use today's UIF and timers. Keep the old 64 Hz MDI wire.
+if '.nos_tick(nos_tick)' in ref:
+    ref = renamed(ref, [('.nos_tick(nos_tick)', '.mdi_tick(nos_tick), .sleep_tick(sleep_tick)'),
+                        ('upp_timers #(', 'logic sleep_tick;\n\tupp_timers #('),
+                        ('.acc(access_word && s_tmr)', '.sleep_tick(sleep_tick), .acc(access_word && s_tmr)')])
 # The reference instantiates today's LCD and SIM. Drop their retired monitor pins.
 ref = ref.replace('\t\t.active(lcd_active),\n', '').replace('\t\t.overflow(),\n', '')
 (b / 'upp_periph_ref.sv').write_text(ref)

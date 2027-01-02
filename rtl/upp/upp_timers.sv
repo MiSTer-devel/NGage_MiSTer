@@ -3,10 +3,10 @@
 // UPP_WD2 timers 0-5 (0x0C120A00 + 0x20n), as the reference model has them
 // (model/hw/ngage_intc.c; docs/UPP_WD2.md). The QD clock is 104/3 MHz = 34.67 MHz:
 // the kernel converts microseconds with x34666/1000 (ekern 0x5031CB74) and its
-// tick reload 0x843E2 (0x5031C6F0) gives the EKA1 1/64 s tick. Each timer
-// counts down once every TIMER_DIV clocks, the phase counted from the write
-// that (re)started it, as the model counts from the moment of the write.
-// NEM-4 uses the 26 MHz general timer clock with its 406,250-tick reload.
+// tick reload 0x843E2 (0x5031C6F0) gives the EKA1 1/64 s tick.
+// NEM-4 uses 26 MHz with its 406,250-tick reload on Timer 0. The fast
+// timers start their divider at the write that (re)starts them. Timer 5
+// in mode 1 counts the shared 32.768 kHz sleep clock on both models.
 //
 //   +0x04 control: bit 1 = run, reloading from +0x18 on underflow (kernel tick
 //         timer 0, 0x5031C6E4; boot timer 0, 0x31AC); bit 0 alone = run once
@@ -28,7 +28,7 @@
 // (bit 1 set) or 0 with the timer stopped (bit 1 clear). A count of 0 runs
 // for 2^32 ticks. An explicit zero load on the configured Timer 1 one-shot
 // is due on its next tick, as required by QD NOS's zero-delay callback.
-// Otherwise the interrupt comes TIMER_DIV * C clocks after the start.
+// Otherwise the interrupt comes after C ticks of the selected clock.
 // An underflow and a register write at the same clock edge are taken in that
 // order (the model's timer fires before the next instruction runs): an
 // acknowledge then clears the new interrupt, a write of +0x10 restarts from
@@ -43,6 +43,7 @@ module upp_timers #(
 	input  logic        clk,
 	input  logic        reset,
 	input  logic        nem4,
+	input  logic        sleep_tick,
 
 	input  logic        acc,
 	input  logic        wr,
@@ -80,7 +81,8 @@ module upp_timers #(
 	generate
 		for (t = 0; t < 6; t++) begin : g_timer
 			wire hit  = wr && n == 3'(t);
-			wire tick = running[t] && pre[t] == last_phase;
+			wire slow = t == 5 && ctrl[t] == 2'd1;
+			wire tick = running[t] && (slow ? sleep_tick : pre[t] == last_phase);
 
 			always_ff @(posedge clk) begin
 				logic [31:0]   c;
@@ -93,7 +95,7 @@ module upp_timers #(
 
 				// the tick: an underflow comes before a write at the same edge,
 				// as the model's timer fires before the next instruction
-				if (run) p = tick ? '0 : p + 1'd1;
+				if (run) p = (slow || tick) ? '0 : p + 1'd1;
 				if (tick) begin
 					if (c == 32'd1) begin
 						irq_n = 1'b1;

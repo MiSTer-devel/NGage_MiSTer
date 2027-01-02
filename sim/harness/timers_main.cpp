@@ -2,6 +2,8 @@
 // reference model's timer (model/hw/ngage_intc.c), which runs in continuous
 // time: a timer started at clock edge s with count C reads C - floor((t - s) /
 // 3) after edge t and underflows at edge s + 3C (3 * 2^32 for C = 0).
+// Timer 5 mode 1 instead counts the free-running sleep clock. Use a short
+// period here to stress transitions. The peripheral bench tests the rate.
 // An explicit zero load on the configured Timer 1 one-shot expires in one tick.
 //
 //   Vupp_timers [--seed N] [--cycles N]
@@ -23,16 +25,24 @@
 namespace {
 
 constexpr uint64_t DIV = 3;
+constexpr uint64_t SLEEP_DIV = 17;
 
 struct Timer {
-	bool high_resolution = false;
+	bool high_resolution = false, timer5 = false;
 	bool running = false, irq = false;
 	uint64_t start = 0;        // the edge it was (re)started at
 	uint32_t start_count = 0;
 	uint32_t ctrl = 0, reload = 0, stored = 0;   // stored: +0x10 while stopped
 
-	uint64_t expiry() const { return start + DIV * (start_count ? (uint64_t)start_count : (1ull << 32)); }
-	uint32_t count(uint64_t t) const { return start_count - (uint32_t)((t - start) / DIV); }
+	bool slow() const { return timer5 && (ctrl & 3) == 1; }
+	uint64_t expiry() const {
+		uint64_t ticks = start_count ? start_count : (1ull << 32);
+		return slow() ? (start / SLEEP_DIV + ticks) * SLEEP_DIV : start + ticks * DIV;
+	}
+	uint32_t count(uint64_t t) const {
+		uint64_t ticks = slow() ? t / SLEEP_DIV - start / SLEEP_DIV : (t - start) / DIV;
+		return start_count - (uint32_t)ticks;
+	}
 	// the underflows up to and including edge t
 	void advance(uint64_t t) {
 		while (running && expiry() <= t) {
@@ -59,6 +69,10 @@ struct Timer {
 				running = true; start = t; start_count = stored;
 			} else if (!(v & 3) && running) {
 				stored = count(t); running = false;
+			} else if (running && timer5 && slow() != ((v & 3) == 1)) {
+				// Switch sources after accounting for the edge on the old clock.
+				start_count = count(t);
+				start = t;
 			}
 			ctrl = v;
 			break;
@@ -85,7 +99,8 @@ struct Bench {
 
 	explicit Bench(uint32_t seed) : rng(seed) {
 		m[1].high_resolution = true;
-		t->reset = 1; t->nem4 = 0; t->acc = 0; t->wr = 0; t->off = 0; t->wdata = 0;
+		m[5].timer5 = true;
+		t->reset = 1; t->nem4 = 0; t->sleep_tick = 0; t->acc = 0; t->wr = 0; t->off = 0; t->wdata = 0;
 		for (int i = 0; i < 3; i++) clock();
 		t->reset = 0;
 	}
@@ -93,6 +108,7 @@ struct Bench {
 
 	// one clock edge with the inputs as set; checks the lines after it
 	void clock() {
+		t->sleep_tick = (edge_n + 1) % SLEEP_DIV == 0;
 		t->clk = 0; t->eval();
 		t->clk = 1; t->eval();
 		edge_n++;
